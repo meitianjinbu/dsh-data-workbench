@@ -1,7 +1,7 @@
 export interface AnalysisPrincipal {tenantId:string;actorId:string;roles:string[]}
 export interface SourceHit {
  id:string
- kind:'HISTORY'|'ASSET'|'LINEAGE'|'EXPERIENCE'
+ kind:'HISTORY'|'ASSET'|'SEMANTIC'|'LINEAGE'|'EXPERIENCE'
  revision:number
  summary:string
  locator:string
