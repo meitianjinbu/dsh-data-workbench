@@ -6,7 +6,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { createAnalysisSession } from './analysis.mjs'
+import { createAnalysisSession, AnalysisError } from './analysis.mjs'
 
 export interface SourceHit {
   id: string
@@ -67,7 +67,7 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
         output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
         isConcurrencySafe:()=>true,
         async execute({demandId,intakeJson},exec) {
-          if(exec.signal.aborted) throw new Error('ABORTED')
+          exec.signal.throwIfAborted()
           const principal=await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal})
           if(!principal) throw new Error('UNAUTHENTICATED')
           let intake: unknown
@@ -80,8 +80,18 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
             if(Buffer.byteLength(intakeJson,'utf8')>131072)throw new Error('INTAKE_TOO_LARGE')
             try{intake=JSON.parse(intakeJson)}catch{throw new Error('INVALID_INTAKE_JSON')}
           }
-          if(exec.signal.aborted) throw new Error('ABORTED')
-          return JSON.stringify(await analysis.analyze({principal,demandId,intake,signal:exec.signal}))
+          exec.signal.throwIfAborted()
+          try {
+            return JSON.stringify(await analysis.analyze({principal,demandId,intake,signal:exec.signal}))
+          } catch(error) {
+            // The domain cancellation code is portable across hosts. At the DSH
+            // boundary preserve the native signal reason for registry classification.
+            // Do not mask unrelated failures, including resource cleanup failures.
+            if(exec.signal.aborted && error instanceof AnalysisError && error.code==='ABORTED') {
+              exec.signal.throwIfAborted()
+            }
+            throw error
+          }
         }
       }))
     }
