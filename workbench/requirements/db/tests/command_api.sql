@@ -122,4 +122,41 @@ BEGIN
   THEN RAISE EXCEPTION 'RESTART_ADDED_EVENT'; END IF;
 END $test$;
 
+
+-- Complete first-message intake is an immutable artifact in the same command transaction.
+SET workbench.tenant_id = 'tenant-a';
+SET workbench.actor_id = 'requester-a';
+SET workbench.actor_role = 'BUSINESS';
+DO $rich$
+DECLARE
+  payload jsonb := jsonb_build_object(
+    'message','完整诉求：续约率按月查看，销售与财务口径需确认；历史合同重签；要看 BI 趋势并支持 Agent 消费',
+    'sourceRefs',jsonb_build_array(jsonb_build_object('id','chat1','version','1','locator','chat/5#message')),
+    'attachments',jsonb_build_array(jsonb_build_object('id','image1','kind','IMAGE','version','2','locator','screenshot#2'))
+  );
+  a jsonb;
+  b jsonb;
+  conflict boolean := false;
+BEGIN
+  a := workbench.submit_demand('d-rich','续约率分析需求',NULL,'cmd-rich','key-rich',payload);
+  b := workbench.submit_demand('d-rich','续约率分析需求',NULL,'cmd-rich','key-rich',payload);
+  IF a IS DISTINCT FROM b THEN RAISE EXCEPTION 'RICH_REPLAY_CHANGED'; END IF;
+  IF (SELECT count(*) FROM workbench.artifact_revision
+    WHERE tenant_id='tenant-a' AND demand_id='d-rich' AND kind='InitialIntake') <> 1 THEN
+    RAISE EXCEPTION 'RICH_INTAKE_NOT_PERSISTED';
+  END IF;
+  IF (SELECT content #>> '{attachments,0,locator}' FROM workbench.artifact_revision
+    WHERE tenant_id='tenant-a' AND demand_id='d-rich' AND kind='InitialIntake') <> 'screenshot#2' THEN
+    RAISE EXCEPTION 'RICH_ATTACHMENT_LOST';
+  END IF;
+  BEGIN
+    PERFORM workbench.submit_demand('d-rich','续约率分析需求',NULL,'cmd-rich','key-rich',
+      jsonb_set(payload,'{message}','"changed"'::jsonb));
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'IDEMPOTENCY_CONFLICT' THEN RAISE; END IF;
+    conflict := true;
+  END;
+  IF NOT conflict THEN RAISE EXCEPTION 'RICH_PAYLOAD_CONFLICT_NOT_DETECTED'; END IF;
+END $rich$;
+
 SELECT 'P1_TRANSACTION_COMMAND_API_PASS' AS result;
