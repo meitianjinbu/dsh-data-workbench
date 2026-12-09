@@ -70,7 +70,7 @@ export function createAnalysisSession({connector,maxCandidates=30}={}) {
      const key=kind+':'+candidate.id
      if(seen.has(key))continue
      seen.add(key)
-     if(candidate.access!=='ALLOW'){rejections.push({sourceId:candidate.id,kind,reason:'NOT_AUTHORIZED'});continue}
+     if(candidate.access!=='ALLOW'){rejections.push({kind,reason:'NOT_AUTHORIZED'});continue}
      if(!['ACTIVE','VERIFIED'].includes(candidate.status)){rejections.push({sourceId:candidate.id,kind,reason:'STALE_SOURCE'});continue}
      if(!text(candidate.locator)||!Number.isSafeInteger(candidate.revision)||candidate.revision<1||!text(candidate.summary)){
       rejections.push({sourceId:candidate.id,kind,reason:'INCOMPLETE_PROVENANCE'});continue
