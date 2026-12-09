@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - 'workbench/requirements/**'
+      - 'apps/cli/tests/workbench-requirements.spec.ts'
       - '.github/workflows/workbench-requirements-p0.yml'
   push:
     branches:
       - 'feat/requirement-spec-v11-p0'
     paths:
       - 'workbench/requirements/**'
+      - 'apps/cli/tests/workbench-requirements.spec.ts'
       - '.github/workflows/workbench-requirements-p0.yml'
 
 permissions:
@@ -33,3 +35,20 @@ jobs:
           package-manager-cache: false
       - name: Test requirement diagnostic rules (no model or secrets)
         run: node --test workbench/requirements/tests/domain.test.mjs
+
+  native-tool:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '^24.22.3'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v5.0.0
+      - name: Install pinned workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Exercise actual Cordis tool registry and disposal
+        run: pnpm exec vitest run apps/cli/tests/workbench-requirements.spec.ts
