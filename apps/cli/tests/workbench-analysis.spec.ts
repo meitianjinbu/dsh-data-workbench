@@ -257,3 +257,72 @@ describe('analysis host budget configuration',()=>{
   }finally{await ctx.fiber.dispose()}
  })
 })
+
+describe('trusted execution context end to end',()=>{
+ it('passes a detached immutable authenticated principal for every source ACL decision',async()=>{
+  const ctx=new Context()
+  const principal={tenantId:'t1',actorId:'alice',roles:['BUSINESS']}
+  const observed:unknown[]=[]
+  const controller=new AbortController()
+  try{
+   await ctx.plugin(PersistedSessionDataService)
+   await ctx.plugin(SessionProjectionRegistry)
+   await ctx.plugin(SystemPrompt)
+   await ctx.plugin(ToolRuntime)
+   await ctx.plugin(NativeToolRegistry)
+   await ctx.plugin(createRequirementAnalysisPlugin({
+    resolvePrincipal:()=>principal,
+    loadInitialIntake:()=>({message:'Need KPI',sourceRefs:[],attachments:[]}),
+    connector:{async search(input){
+     const actor=input.principal
+     observed.push(actor ? {tenantId:actor.tenantId,actorId:actor.actorId,roles:[...actor.roles],
+       detached:actor!==principal,frozen:Object.isFrozen(actor)&&Object.isFrozen(actor.roles)} : null)
+     if(observed.length===1){principal.actorId='mutated';principal.roles.push('DATA_BP')}
+     return []
+    }}
+   }))
+   const result=await ctx.tools.execute({
+    calls:[{type:'tool-call',id:brandString<ToolCallId>('actor-scope'),name:'requirement_context_analyze',
+      arguments:JSON.stringify({demandId:'d1',principal:{tenantId:'evil',actorId:'mallory',roles:['DATA_BP']}})}],
+    signal:controller.signal
+   })
+   expect(result.results[0]?.result.isError).toBe(false)
+   expect(observed).toEqual(Array.from({length:5},()=>({tenantId:'t1',actorId:'alice',roles:['BUSINESS'],detached:true,frozen:true})))
+  }finally{await ctx.fiber.dispose()}
+ })
+ it('forwards cancellation to the intake loader and waits for cleanup without starting retrieval',async()=>{
+  const ctx=new Context()
+  const controller=new AbortController()
+  let received:AbortSignal|undefined
+  let cleaned=false
+  let searches=0
+  try{
+   await ctx.plugin(PersistedSessionDataService)
+   await ctx.plugin(SessionProjectionRegistry)
+   await ctx.plugin(SystemPrompt)
+   await ctx.plugin(ToolRuntime)
+   await ctx.plugin(NativeToolRegistry)
+   await ctx.plugin(createRequirementAnalysisPlugin({
+    resolvePrincipal:()=>({tenantId:'t1',actorId:'alice',roles:['BUSINESS']}),
+    async loadInitialIntake(_actor,_demandId,signal){
+     received=signal
+     controller.abort({kind:'user'})
+     if(signal?.aborted){await Promise.resolve();cleaned=true;throw signal.reason}
+     return {message:'Need KPI',sourceRefs:[],attachments:[]}
+    },
+    connector:{async search(){searches++;return []}}
+   }))
+   const result=await ctx.tools.execute({
+    calls:[{type:'tool-call',id:brandString<ToolCallId>('intake-cancel'),name:'requirement_context_analyze',arguments:JSON.stringify({demandId:'d1'})}],
+    signal:controller.signal
+   })
+   const outcome=result.results[0]?.result
+   expect(outcome?.isError).toBe(true)
+   if(!outcome?.isError)throw new Error('Expected cancelled intake')
+   expect(outcome.error.info).toMatchObject({name:'AbortError',code:'ABORTED'})
+   expect(received?.aborted).toBe(true)
+   expect(cleaned).toBe(true)
+   expect(searches).toBe(0)
+  }finally{await ctx.fiber.dispose()}
+ })
+})
