@@ -136,3 +136,38 @@ test('semantic definition candidates are versioned and treated as conflicts, not
  assert.ok(r.issues.some(i=>i.type==='SEMANTIC'&&i.ownerRole==='BUSINESS'))
  assert.equal(r.authorized,false)
 })
+
+test('pre-aborted analysis does not call connectors',async()=>{
+ const controller=new AbortController()
+ controller.abort()
+ let calls=0
+ const s=createAnalysisSession({connector:{async search(){calls++;return []}}})
+ await assert.rejects(()=>s.analyze({principal:business,demandId:'d1',intake:{message,sourceRefs:[],attachments:[]},signal:controller.signal}),e=>e.code==='ABORTED')
+ assert.equal(calls,0)
+})
+
+test('cancelled connector rejection is not converted into a recoverable retrieval failure',async()=>{
+ const controller=new AbortController()
+ const calls=[]
+ const signals=[]
+ const s=createAnalysisSession({connector:{async search({kind,signal}){
+  calls.push(kind);signals.push(signal)
+  controller.abort()
+  throw new Error('transport cancelled')
+ }}})
+ await assert.rejects(()=>s.analyze({principal:business,demandId:'d1',intake:{message,sourceRefs:[],attachments:[]},signal:controller.signal}),e=>e.code==='ABORTED')
+ assert.deepEqual(calls,['HISTORY'])
+ assert.equal(signals[0],controller.signal)
+})
+
+test('cancellation after a successful connector return also stops analysis',async()=>{
+ const controller=new AbortController()
+ const calls=[]
+ const s=createAnalysisSession({connector:{async search({kind,signal}){
+  calls.push(kind)
+  controller.abort()
+  return candidates.filter(x=>x.kind===kind)
+ }}})
+ await assert.rejects(()=>s.analyze({principal:business,demandId:'d1',intake:{message,sourceRefs:[],attachments:[]},signal:controller.signal}),e=>e.code==='ABORTED')
+ assert.deepEqual(calls,['HISTORY'])
+})
