@@ -1,0 +1,61 @@
+/** Trusted host entry, not a model tool or an identity provider. */
+import { createSqliteDemandStore } from './sqlite-commands.mjs'
+import { ReviewGatewayError } from './review-gateway.mjs'
+
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const text = value => typeof value === 'string' && value.trim().length > 0
+const fail = code => { throw new ReviewGatewayError(code) }
+
+export function createSqliteReviewGateway({ path, authenticate } = {}) {
+  if (typeof authenticate !== 'function') fail('ADAPTER_REQUIRED')
+  const store = createSqliteDemandStore(path)
+  async function identity(context, role) {
+    const p = await authenticate(context)
+    if (!object(p) || !text(p.tenantId) || !text(p.actorId) ||
+        !Array.isArray(p.roles) || !p.roles.length || !p.roles.every(text)) fail('UNAUTHENTICATED')
+    if (role && !p.roles.includes(role)) fail('FORBIDDEN')
+    return { tenantId: p.tenantId, actorId: p.actorId, roles: [...p.roles] }
+  }
+  function requestFields(request, fields) {
+    if (!object(request) || !fields.every(field => text(request[field]))) fail('INVALID_INPUT')
+  }
+  function envelope(request, payload) {
+    return { commandId: request.commandId, idempotencyKey: request.idempotencyKey,
+      demandId: request.demandId, payload }
+  }
+  return {
+    async submitDemand(context, request) {
+      requestFields(request, ['demandId','title','commandId','idempotencyKey'])
+      if (!object(request.intake) || !text(request.intake.message) ||
+          !Array.isArray(request.intake.sourceRefs) || !Array.isArray(request.intake.attachments)) fail('INVALID_INTAKE')
+      const command = envelope(request, { title: request.title, projectId: request.projectId ?? null,
+        intake: structuredClone(request.intake) })
+      return store.submit(await identity(context,'BUSINESS'), command)
+    },
+    async advanceDemand(context, request) {
+      requestFields(request, ['demandId','next','commandId','idempotencyKey'])
+      if (!Number.isSafeInteger(request.expectedRevision) || request.expectedRevision < 1) fail('INVALID_INPUT')
+      const command = { ...envelope(request,{ next: request.next }), expectedRevision: request.expectedRevision }
+      return store.advance(await identity(context,'DATA_BP'), command)
+    },
+    async getDemand(context, request) {
+      requestFields(request,['demandId'])
+      const id = request.demandId
+      return store.get(await identity(context),id)
+    },
+    async getInitialIntake(context, request) {
+      requestFields(request,['demandId'])
+      const id = request.demandId
+      return store.getInitialIntake(await identity(context),id)
+    },
+    async openAnalysisReview(context) {
+      await identity(context,'DATA_BP')
+      fail('CAPABILITY_UNAVAILABLE')
+    },
+    async answerCollaboration(context) {
+      await identity(context)
+      fail('CAPABILITY_UNAVAILABLE')
+    },
+    close() { store.close() },
+  }
+}
