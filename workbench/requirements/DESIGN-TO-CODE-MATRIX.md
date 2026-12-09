@@ -65,3 +65,22 @@ Tested SHA: `0c0bd8f85012d16545d3f1272ae5186ffb541c25`. GREEN CI https://github.
 Architecture basis at tested SHA: docs/architecture.md, docs/cookbook/adding-a-tool.md, packages/core/tools/README.md, packages/guard/timeout-policy/src/index.ts, packages/bundle/base/cordis.patch.yml, packages/jobs/jobs/README.md, packages/storage/storage-sqlite/src/unit.ts. No core changes; default analysis deadline 30000ms, host override 1–300000ms, provisional engineering defaults not measured enterprise SLA.
 
 Open for current review: host budget characterization tests pending CI; actor-specific connector ACL context (tenant alone is insufficient); asynchronous intake loader cancellation contract; final review and evidence. Real connector qualification, production identity/assignment, full durable collaboration, profile assembly, DB parity and M1 remain unaccepted. Existing test connectors are synthetic. No claim of independent reviewer or real enterprise integration. Prior test-only runs 48309576122 and 48310307537 were cancelled, not valid RED evidence.
+
+## 2026-12-09 I03.3 Loop 04 scoped engineering acceptance
+
+Tested immutable SHA: `65341a7991dee00a5c686c77c2ed01fed08c16c5`; CI https://github.com/meitianjinbu/dsh-data-workbench/actions/runs/48319987165 — 58/58 domain, 11/11 native, all 4 jobs succeeded. Host budget characterization at 84bf87938790c6ab8db62118cfb0802b03739ecd, CI 48318361408 (9/9 native, all 4 jobs). Actor snapshot and loader signal: RED 48319676479 (five null principals; missing loader signal), GREEN 48319987165. Tests: apps/cli/tests/workbench-analysis.spec.ts; tests/analysis.test.mjs; tests/sqlite-gateway.test.mjs.
+
+Original requirement-spec-v11.zip reopened and checked: archive SHA-256 e35b64e033a561529d573e5af5212ed5a2af3e06aab29b6a0cf85a6dda6aa24b. implementation.md requires trusted authentication, authorized source access, candidate-only tools, domain-authoritative commits, bounded operations and native DSH lifecycle. domain.schema.json and transitions.json remain the authority for future durable domain implementation. Analysis review stage strings are provisional projections, not replacements for Demand transitions.
+
+| Gate | Scoped outcome |
+|---|---|
+| G-A | PASS: native Tools and Timeout Policy, immutable trusted principal snapshot, isolated relational business state; no DSH core modifications. |
+| G-F | PASS: authorized persisted intake by demand ID, no model replacement, five controlled source calls; no authoritative signature. |
+| G-Q | PASS: observed RED/GREEN and full workflow regression as above. |
+| G-R | PASS for controlled adapters: cancellation, timeout, cleanup-before-return, bounded input, cross-tenant and same-tenant demand access. Real adapter cleanup/ACL remains unqualified. |
+| G-V | PASS for fixture-based persisted analysis entry only; not M1 or end-to-end requirement delivery. |
+| G-E | PASS for source re-review and independent CI evidence, not independent human reviewer sign-off. |
+
+Scoped I03.3 persisted analysis adapter engineering status: ACCEPTED. This closes the specific interface unit only. Independent human review has not occurred. Production integration remains BLOCKED on actual enterprise identity and connector services. No P0/P1/M1 overall acceptance, no DB parity claim. The optional model-provided intake mode is legacy diagnostics only; never mount that mode as the authoritative product entry. Connector must honor cancellation and settle after cleanup; arbitrary noncooperative dependencies cannot be forcibly stopped by DSH timeout policy. Connector exceptions during cancellation currently classify as cancellation; real adapters must preserve cleanup failure diagnostics through their operational boundary. No claim of verified cleanup-failure handling for real services.
+
+Next dependent unit: I03.4 Profile composition (TODO). Use shipped DSH launcher/patch, Cordis effects for store disposal, explicit local fixture identity boundary, no shared fixed-identity web exposure. Current plugin.ts and cordis.patch.template.yml mount diagnostics only. Verify actual startup, submit -> persistent intake -> analysis -> reopen through a local trusted entry. No new scheduler, no domain state in DSH session, no production claims from fixture data. Keep full SourceMaterial/BusinessIntent mapping, shared database contracts, durable collaboration, independent verification and formal handoff gates open according to P0–P4 plan.
