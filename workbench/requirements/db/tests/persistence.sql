@@ -102,4 +102,36 @@ DO $$ BEGIN
   END IF;
 END $$;
 
+
+-- Row-level isolation is checked using a non-owner role (postgres superuser bypasses RLS).
+CREATE ROLE workbench_ci_reader NOLOGIN NOSUPERUSER;
+GRANT USAGE ON SCHEMA workbench TO workbench_ci_reader;
+GRANT SELECT ON workbench.demand TO workbench_ci_reader;
+SET ROLE workbench_ci_reader;
+SET workbench.tenant_id = 'tenant-a';
+DO $ BEGIN
+  IF (SELECT count(*) FROM workbench.demand WHERE demand_id='d-1') <> 1 THEN
+    RAISE EXCEPTION 'TENANT_A_READ_SCOPE_FAILED';
+  END IF;
+  IF EXISTS(SELECT 1 FROM workbench.demand WHERE requester_id='business-b') THEN
+    RAISE EXCEPTION 'TENANT_B_ROW_LEAKED_TO_A';
+  END IF;
+END $;
+SET workbench.tenant_id = 'tenant-b';
+DO $ BEGIN
+  IF (SELECT count(*) FROM workbench.demand WHERE demand_id='d-1') <> 1 THEN
+    RAISE EXCEPTION 'TENANT_B_READ_SCOPE_FAILED';
+  END IF;
+  IF EXISTS(SELECT 1 FROM workbench.demand WHERE requester_id='business-1') THEN
+    RAISE EXCEPTION 'TENANT_A_ROW_LEAKED_TO_B';
+  END IF;
+END $;
+RESET workbench.tenant_id;
+DO $ BEGIN
+  IF EXISTS(SELECT 1 FROM workbench.demand) THEN
+    RAISE EXCEPTION 'TENANT_UNBOUND_READ_WAS_ALLOWED';
+  END IF;
+END $;
+RESET ROLE;
+
 SELECT 'P1_POSTGRES_CONSTRAINTS_PASS' AS result;
