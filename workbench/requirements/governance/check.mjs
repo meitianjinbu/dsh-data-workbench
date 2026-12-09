@@ -305,7 +305,17 @@ export function validate(s,{archiveVerified=false}={}){
   if(JSON.stringify(p.dependsOn)!==JSON.stringify(expected))errors.push('DEPENDENCY_DRIFT:'+p.id);
   if(!['TODO','IN_PROGRESS','VERIFYING','BLOCKED','ACCEPTED','REWORK'].includes(p.status))errors.push('INVALID_PACKAGE_STATUS:'+p.id);
   if(p.status!=='TODO'&&i&&!accepted(pkgs[i-1]))errors.push('PREMATURE_PACKAGE:'+p.id);
-  if(accepted(p)&&(!['test','product','conformance'].every(k=>validEvidence(p.acceptance?.[k]))||(s.requirements??[]).some(r=>r.owner===p.id&&r.status!=='ACCEPTED')))errors.push('INCOMPLETE_ACCEPTANCE:'+p.id);
+  if(accepted(p)){
+   const proofs=['test','product','conformance'].map(k=>p.acceptance?.[k]);
+   if(!proofs.every(validEvidence)||(s.requirements??[]).some(r=>r.owner===p.id&&r.status!=='ACCEPTED'))errors.push('INCOMPLETE_ACCEPTANCE:'+p.id);
+   else{
+    if(new Set(proofs.map(e=>e.sha)).size!==1)errors.push('MIXED_PACKAGE_REVISIONS:'+p.id);
+    if(new Set(proofs.map(e=>e.locator)).size!==3)errors.push('UNDISTINGUISHED_PACKAGE_EVIDENCE:'+p.id);
+    for(const r of s.requirements.filter(r=>r.owner===p.id)){
+     if(!['test','product','conformance'].every(k=>r.evidence?.some(e=>e.kind===k&&validEvidence(e)&&e.sha===proofs[0].sha)))errors.push('PACKAGE_REQUIREMENT_REVISION_MISMATCH:'+r.id);
+    }
+   }
+  }
  }
  if(!['FROZEN','ACTIVE','COMPLETE'].includes(s.state))errors.push('INVALID_STATE');
  if(s.state==='FROZEN'&&(s.active!=='R0'||pkgs.slice(1).some(p=>p.status!=='TODO')))errors.push('FREEZE_VIOLATION');

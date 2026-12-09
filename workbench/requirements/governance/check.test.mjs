@@ -28,3 +28,8 @@ test('same count but changed transition fails',()=>assert.ok(traceEdit(t=>t.tran
 test('owner drift fails',()=>assert.ok(traceEdit(t=>t.definitions[0].owner='R5').includes('TRACE_CONTRACT_DRIFT:#/$defs/VersionedRef')));
 test('unqualified trace acceptance fails',()=>assert.ok(traceEdit(t=>t.definitions[0].status='ACCEPTED').includes('TRACE_ACCEPTANCE_NOT_QUALIFIED:#/$defs/VersionedRef')));
 test('trace cannot release before evidence verifier',()=>assert.ok(validateTrace(trace,{state:'ACTIVE'}).includes('TRACE_RELEASE_NOT_QUALIFIED')));
+
+function acceptedR0(s){const sha='a'.repeat(40);const p=s.packages[0];p.status='ACCEPTED';p.acceptance=Object.fromEntries(['test','product','conformance'].map(k=>[k,proof(k,sha,'package-'+k)]));for(const r of s.requirements.filter(r=>r.owner==='R0')){r.status='ACCEPTED';r.evidence=['test','product','conformance'].map(k=>proof(k,sha,r.id+'-'+k));}return p;}
+test('package evidence cannot mix revisions',()=>assert.ok(edit(s=>{const p=acceptedR0(s);p.acceptance.test.sha='b'.repeat(40)}).includes('MIXED_PACKAGE_REVISIONS:R0')));
+test('package evidence must distinguish three gates',()=>assert.ok(edit(s=>{const p=acceptedR0(s);p.acceptance.product.locator=p.acceptance.test.locator}).includes('UNDISTINGUISHED_PACKAGE_EVIDENCE:R0')));
+test('package and obligation must use same tested revision',()=>assert.ok(edit(s=>{acceptedR0(s);s.requirements.find(r=>r.id==='G01').evidence.forEach(e=>e.sha='b'.repeat(40))}).includes('PACKAGE_REQUIREMENT_REVISION_MISMATCH:G01')));
