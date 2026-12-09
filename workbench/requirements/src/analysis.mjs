@@ -5,7 +5,7 @@
  * solely because a keyword or retrieved candidate matched.
  */
 import { createHash, randomUUID } from 'node:crypto'
-const kinds=['HISTORY','ASSET','LINEAGE','EXPERIENCE']
+const kinds=['HISTORY','ASSET','SEMANTIC','LINEAGE','EXPERIENCE']
 const text=x=>typeof x==='string'&&x.trim().length>0
 const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)
 const clone=x=>structuredClone(x)
