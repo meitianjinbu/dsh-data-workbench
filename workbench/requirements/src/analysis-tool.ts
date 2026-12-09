@@ -37,6 +37,8 @@ export interface TrustedPrincipal {
 export interface AnalysisPluginDependencies {
   /** Must validate access for every returned source and every requested tenant. */
   connector: AnalysisConnector
+  /** Optional host-authorized source loader. When supplied, model intake is ignored. */
+  loadInitialIntake?: (principal: TrustedPrincipal, demandId: string) => Promise<unknown> | unknown
   /** Derive from verified host/session gateway, never from tool arguments. */
   resolvePrincipal: (exec: {agent?: unknown;signal: AbortSignal})=>Promise<TrustedPrincipal | null> | TrustedPrincipal | null
 }
@@ -60,16 +62,22 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
         description:'Investigate a rich initial business requirement using permission-checked historical requirements, data assets, lineage, and verified engineering practices. Return provisional evidence and business/BP clarification requests. Never sign or baseline a contract.',
         parameters:{
           demandId:{type:'string',required:true},
-          intakeJson:{type:'string',required:true,description:'JSON rich business intake: message, sourceRefs and attachments. Identity is derived by the host, not model args.'}
+          intakeJson:{type:'string',required:!deps.loadInitialIntake,description:'Legacy diagnostic input only. In persisted mode the host loads the authorized immutable intake; model input is ignored.'}
         },
         output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
         isConcurrencySafe:()=>true,
         async execute({demandId,intakeJson},exec) {
-          if (Buffer.byteLength(intakeJson,'utf8')>131072) throw new Error('INTAKE_TOO_LARGE')
           const principal=await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal})
           if(!principal) throw new Error('UNAUTHENTICATED')
           let intake: unknown
-          try{intake=JSON.parse(intakeJson)}catch{throw new Error('INVALID_INTAKE_JSON')}
+          if(deps.loadInitialIntake){
+            intake=await deps.loadInitialIntake(principal,demandId)
+            if(intake===null||intake===undefined) throw new Error('INTAKE_NOT_FOUND')
+          }else{
+            if(typeof intakeJson!=='string')throw new Error('INVALID_INTAKE_JSON')
+            if(Buffer.byteLength(intakeJson,'utf8')>131072)throw new Error('INTAKE_TOO_LARGE')
+            try{intake=JSON.parse(intakeJson)}catch{throw new Error('INVALID_INTAKE_JSON')}
+          }
           if(exec.signal.aborted) throw new Error('ABORTED')
           return JSON.stringify(await analysis.analyze({principal,demandId,intake}))
         }
