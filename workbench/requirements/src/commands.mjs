@@ -54,6 +54,7 @@ export function createDemandStore(persistence) {
   const demands = new Map()
   const receipts = new Map()
   const outbox = new Map()
+  const intakes = new Map()
   const keyOf = (tenantId, demandId) => JSON.stringify([tenantId, demandId])
   const receiptKey = (tenantId, idempotencyKey) => JSON.stringify([tenantId, idempotencyKey])
   const storage = persistence ?? {
@@ -67,6 +68,8 @@ export function createDemandStore(persistence) {
       events.push(copy(event))
       outbox.set(key, events)
     },
+    saveInitialIntake: (tenant, id, intake) => intakes.set(keyOf(tenant, id), copy(intake)),
+    getInitialIntake: (tenant, id) => intakes.get(keyOf(tenant, id)) ?? null,
     getEvents: (tenant, id) => outbox.get(keyOf(tenant, id)) || [],
     eventCount: () => [...outbox.values()].reduce((total, events) => total + events.length, 0),
     transaction: fn => fn(),
@@ -93,8 +96,9 @@ export function createDemandStore(persistence) {
     }
     return { key, fingerprint }
   }
-  function commit(receipt, response, demand) {
+  function commit(receipt, response, demand, intake = null) {
     storage.saveDemand(demand)
+    if (intake !== null) storage.saveInitialIntake(demand.tenantId, demand.demandId, intake)
     storage.appendEvent(response.event)
     storage.saveReceipt(demand.tenantId, receipt.key, {
       actorId: response.event.type === 'demand.created' ? demand.requesterId : demand.bpId,
@@ -122,10 +126,13 @@ export function createDemandStore(persistence) {
       requires(principal, 'BUSINESS')
       const receipt = replayOrNew('submit', principal, input)
       if (receipt.replay) return receipt.replay
-      if (!allowed(input.payload, ['title', 'projectId'])
+      if (!allowed(input.payload, ['title', 'projectId', 'intake'])
         || !hasText(input.payload.title)
         || (input.payload.projectId !== undefined && input.payload.projectId !== null
           && !hasText(input.payload.projectId))) fail('INVALID_INPUT')
+      const intake = input.payload.intake ?? null
+      if (intake !== null && (!isObject(intake) || !hasText(intake.message)
+        || !Array.isArray(intake.sourceRefs) || !Array.isArray(intake.attachments))) fail('INVALID_INTAKE')
       if (storage.getDemand(principal.tenantId, input.demandId)) fail('ALREADY_EXISTS')
       const demand = {
         id: input.demandId,
@@ -144,7 +151,7 @@ export function createDemandStore(persistence) {
       const event = makeEvent('demand.created', principal, demand, {
         title: demand.title, requesterId: demand.requesterId, projectId: demand.projectId,
       }, input.commandId)
-      return commit(receipt, { demand, event }, demand)
+      return commit(receipt, { demand, event }, demand, intake)
     },
     /** BP-owned pre-baseline state movements. Formal release states are disabled. */
     advance(rawPrincipal, input) {
@@ -175,6 +182,12 @@ export function createDemandStore(persistence) {
       const demand = load(principal, demandId)
       authorizeRead(principal, demand)
       return copy(demand)
+    },
+    getInitialIntake(rawPrincipal, demandId) {
+      const principal = principalOf(rawPrincipal)
+      if (!hasText(demandId)) fail('INVALID_INPUT')
+      authorizeRead(principal, load(principal, demandId))
+      return copy(storage.getInitialIntake(principal.tenantId, demandId))
     },
     events(rawPrincipal, demandId) {
       const principal = principalOf(rawPrincipal)
