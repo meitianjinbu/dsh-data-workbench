@@ -20,7 +20,8 @@ BEGIN
 END $$;
 
 CREATE FUNCTION submit_demand(
-  p_demand_id text, p_title text, p_project_id text, p_command_id text, p_key text
+  p_demand_id text, p_title text, p_project_id text, p_command_id text, p_key text,
+  p_intake jsonb DEFAULT NULL
 ) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -37,9 +38,17 @@ BEGIN
     OR (p_project_id IS NOT NULL AND nullif(btrim(p_project_id), '') IS NULL) THEN
     RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'INVALID_INPUT';
   END IF;
+  IF p_intake IS NOT NULL AND
+    (jsonb_typeof(p_intake) <> 'object'
+      OR coalesce(nullif(btrim(p_intake->>'message'),''),'') = ''
+      OR jsonb_typeof(p_intake->'sourceRefs') IS DISTINCT FROM 'array'
+      OR jsonb_typeof(p_intake->'attachments') IS DISTINCT FROM 'array') THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'INVALID_INTAKE';
+  END IF;
   fingerprint := encode(sha256(convert_to(jsonb_build_object(
     'kind', 'submit', 'actor', ident.actor, 'commandId', p_command_id,
-    'demandId', p_demand_id, 'title', p_title, 'projectId', p_project_id
+    'demandId', p_demand_id, 'title', p_title, 'projectId', p_project_id,
+    'intake', p_intake
   )::text, 'UTF8')), 'hex');
 
   -- Serializes duplicate idempotency keys across connections. No external call in lock.
@@ -65,6 +74,14 @@ BEGIN
   VALUES (ident.tenant, p_demand_id, 1, 'DRAFT', ident.actor, p_title, p_project_id)
   RETURNING * INTO created;
 
+  -- Persist the rich first business message and its source locators atomically.
+  -- This is a provisional source artifact, NOT a formally verified BusinessIntent.
+  IF p_intake IS NOT NULL THEN
+    INSERT INTO workbench.artifact_revision
+      (tenant_id, demand_id, kind, artifact_id, revision, content)
+    VALUES (ident.tenant, p_demand_id, 'InitialIntake',
+      p_demand_id || ':initial-intake', 1, p_intake);
+  END IF;
   event_id := gen_random_uuid();
   INSERT INTO workbench.outbox_event
     (event_id, tenant_id, demand_id, aggregate_revision, event_type, causation_id, payload)
