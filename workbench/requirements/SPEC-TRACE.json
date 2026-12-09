@@ -1,0 +1,382 @@
+{
+  "source": {
+    "archiveSha256": "e35b64e033a561529d573e5af5212ed5a2af3e06aab29b6a0cf85a6dda6aa24b",
+    "schema": "domain.schema.json",
+    "transitions": "transitions.json"
+  },
+  "status": "DRAFT_NOT_ACCEPTED",
+  "definitions": [
+    {
+      "pointer": "#/$defs/VersionedRef",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/AttributedValue",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/Demand",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/SourceMaterial",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/BusinessIntent",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/SourceBinding",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/SemanticSpecification",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/CapabilityAssessment",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/Claim",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/Evidence",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/CapabilityGap",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/Issue",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/Decision",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/CollaborationRequest",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/Obligation",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/SolutionProposal",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/VerificationObligation",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/Agreement",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/DevelopmentInputPackage",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/ConsumptionRequirement",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/DATASETSpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/METRICSpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/APISpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/PUSH_SERVICESpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/BI_DASHBOARDSpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/APPLICATION_FEATURESpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/DATA_EXPORTSpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/AGENT_CAPABILITYSpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/DeliverySpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/DeliveryComponent",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "pointer": "#/$defs/VerificationResult",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": []
+    }
+  ],
+  "transitions": [
+    {
+      "kind": "Demand",
+      "from": "DRAFT",
+      "to": "ANALYZING",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Demand",
+      "from": "DRAFT",
+      "to": "CANCELLED",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Demand",
+      "from": "ANALYZING",
+      "to": "READY_FOR_REVIEW",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Demand",
+      "from": "ANALYZING",
+      "to": "CANCELLED",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Demand",
+      "from": "READY_FOR_REVIEW",
+      "to": "ANALYZING",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Demand",
+      "from": "READY_FOR_REVIEW",
+      "to": "BASELINED",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Demand",
+      "from": "READY_FOR_REVIEW",
+      "to": "CANCELLED",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Demand",
+      "from": "BASELINED",
+      "to": "HANDED_OFF",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Demand",
+      "from": "BASELINED",
+      "to": "FULFILLED",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Demand",
+      "from": "HANDED_OFF",
+      "to": "FULFILLED",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Demand",
+      "from": "FULFILLED",
+      "to": "CLOSED",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Issue",
+      "from": "OPEN",
+      "to": "INVESTIGATING",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Issue",
+      "from": "OPEN",
+      "to": "DEFERRED",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Issue",
+      "from": "OPEN",
+      "to": "NOT_APPLICABLE",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Issue",
+      "from": "INVESTIGATING",
+      "to": "WAITING_DECISION",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Issue",
+      "from": "INVESTIGATING",
+      "to": "VERIFYING",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Issue",
+      "from": "INVESTIGATING",
+      "to": "DEFERRED",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Issue",
+      "from": "WAITING_DECISION",
+      "to": "INVESTIGATING",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Issue",
+      "from": "WAITING_DECISION",
+      "to": "VERIFYING",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Issue",
+      "from": "VERIFYING",
+      "to": "RESOLVED",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Issue",
+      "from": "VERIFYING",
+      "to": "INVESTIGATING",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Issue",
+      "from": "RESOLVED",
+      "to": "OPEN",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "kind": "Issue",
+      "from": "DEFERRED",
+      "to": "INVESTIGATING",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    }
+  ]
+}
