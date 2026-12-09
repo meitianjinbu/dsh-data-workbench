@@ -10,7 +10,7 @@ import { createAnalysisSession } from './analysis.mjs'
 
 export interface SourceHit {
   id: string
-  kind: 'HISTORY' | 'ASSET' | 'LINEAGE' | 'EXPERIENCE'
+  kind: 'HISTORY' | 'ASSET' | 'SEMANTIC' | 'LINEAGE' | 'EXPERIENCE'
   revision: number
   summary: string
   locator: string
