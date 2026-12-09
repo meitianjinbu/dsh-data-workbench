@@ -89,6 +89,8 @@ jobs:
       - uses: pnpm/action-setup@v5.0.0
       - name: Install pinned workspace dependencies
         run: pnpm install --frozen-lockfile
+      - name: Build native DSH host addon for source Agent execution
+        run: pnpm run build:native-system
       - name: Generate native DSH Typert artifacts before source profile boot
         run: pnpm exec tsx scripts/generate-typert.ts
       - name: Boot shipped DSH headless profile with the Workbench overlay

@@ -6,11 +6,283 @@ const dir=fileURLToPath(new URL('..',import.meta.url));
 const root=resolve(dir,'../..');
 export const archiveHash='e35b64e033a561529d573e5af5212ed5a2af3e06aab29b6a0cf85a6dda6aa24b';
 export const requiredIds=[...Array.from({length:27},(_,i)=>'T'+String(i+1).padStart(2,'0')),...Array.from({length:14},(_,i)=>'DB'+String(i+1).padStart(2,'0')),...Array.from({length:12},(_,i)=>'G'+String(i+1).padStart(2,'0'))];
+// Immutable recovery inventory; original V1.1 remains the product authority.
+const inventory = [
+  {
+    "id": "T01",
+    "expected": "Natural language, no technical required fields",
+    "owner": "R1"
+  },
+  {
+    "id": "T02",
+    "expected": "Chat and screenshot facts traceable to originals",
+    "owner": "R2"
+  },
+  {
+    "id": "T03",
+    "expected": "Reject inappropriate high-ranked source with evidence",
+    "owner": "R2"
+  },
+  {
+    "id": "T04",
+    "expected": "Contract revisions, duplicate and cancelled states",
+    "owner": "R2"
+  },
+  {
+    "id": "T05",
+    "expected": "CRM and finance identity distinction",
+    "owner": "R2"
+  },
+  {
+    "id": "T06",
+    "expected": "Preserve legitimate negative reversal",
+    "owner": "R2"
+  },
+  {
+    "id": "T07",
+    "expected": "Independent sample reveals incorrect grain",
+    "owner": "R2"
+  },
+  {
+    "id": "T08",
+    "expected": "Only indispensable business questions",
+    "owner": "R3"
+  },
+  {
+    "id": "T09",
+    "expected": "Measurable freshness and failure tolerance",
+    "owner": "R4"
+  },
+  {
+    "id": "T10",
+    "expected": "Reject delivery without evidence or authority",
+    "owner": "R4"
+  },
+  {
+    "id": "T11",
+    "expected": "Stale confirmation, duplicates, cross-tenant denial",
+    "owner": "R3"
+  },
+  {
+    "id": "T12",
+    "expected": "Cross-month counterexample invalidates only related dependencies",
+    "owner": "R5"
+  },
+  {
+    "id": "T13",
+    "expected": "Reuse without development",
+    "owner": "R4"
+  },
+  {
+    "id": "T14",
+    "expected": "Requester leaves, organizational owner reviews",
+    "owner": "R5"
+  },
+  {
+    "id": "T15",
+    "expected": "Human wait, restart and bounded execution",
+    "owner": "R3"
+  },
+  {
+    "id": "T16",
+    "expected": "BI-only work package",
+    "owner": "R4"
+  },
+  {
+    "id": "T17",
+    "expected": "Application-only work package",
+    "owner": "R4"
+  },
+  {
+    "id": "T18",
+    "expected": "Data plus BI dependencies and packages",
+    "owner": "R4"
+  },
+  {
+    "id": "T19",
+    "expected": "API protocol and verification",
+    "owner": "R4"
+  },
+  {
+    "id": "T20",
+    "expected": "Push deduplication, retry, compensation",
+    "owner": "R4"
+  },
+  {
+    "id": "T21",
+    "expected": "Temporary export without recurring review",
+    "owner": "R4"
+  },
+  {
+    "id": "T22",
+    "expected": "Direct reuse, no development package",
+    "owner": "R4"
+  },
+  {
+    "id": "T23",
+    "expected": "Shared metric consistency across components",
+    "owner": "R4"
+  },
+  {
+    "id": "T24",
+    "expected": "Wrong dashboard filter fails whole consumption",
+    "owner": "R5"
+  },
+  {
+    "id": "T25",
+    "expected": "Upstream change invalidates locally",
+    "owner": "R5"
+  },
+  {
+    "id": "T26",
+    "expected": "Indirect consumption is not inherently valueless",
+    "owner": "R5"
+  },
+  {
+    "id": "T27",
+    "expected": "Responsibility review when requester leaves",
+    "owner": "R5"
+  },
+  {
+    "id": "DB01",
+    "expected": "Local SQLite zero external database startup",
+    "owner": "R1"
+  },
+  {
+    "id": "DB02",
+    "expected": "Both database initialization/migrations",
+    "owner": "R1"
+  },
+  {
+    "id": "DB03",
+    "expected": "Original input and attachments",
+    "owner": "R1"
+  },
+  {
+    "id": "DB04",
+    "expected": "State/outbox rollback",
+    "owner": "R1"
+  },
+  {
+    "id": "DB05",
+    "expected": "Idempotency",
+    "owner": "R1"
+  },
+  {
+    "id": "DB06",
+    "expected": "CAS revision",
+    "owner": "R1"
+  },
+  {
+    "id": "DB07",
+    "expected": "Tenant and service isolation",
+    "owner": "R1"
+  },
+  {
+    "id": "DB08",
+    "expected": "Immutable baseline",
+    "owner": "R4"
+  },
+  {
+    "id": "DB09",
+    "expected": "Restart recovery",
+    "owner": "R1"
+  },
+  {
+    "id": "DB10",
+    "expected": "Shared driver contract suite",
+    "owner": "R1"
+  },
+  {
+    "id": "DB11",
+    "expected": "Migration history preserved",
+    "owner": "R1"
+  },
+  {
+    "id": "DB12",
+    "expected": "DSH session correlation/recovery",
+    "owner": "R3"
+  },
+  {
+    "id": "DB13",
+    "expected": "Failure never success",
+    "owner": "R1"
+  },
+  {
+    "id": "DB14",
+    "expected": "Idempotent event consumption",
+    "owner": "R5"
+  },
+  {
+    "id": "G01",
+    "expected": "Canonical specification available to every developer; exact bytes verified",
+    "owner": "R0"
+  },
+  {
+    "id": "G02",
+    "expected": "Native System, Typert, Agent/Tool/Session, stop/resume and launcher qualification",
+    "owner": "R0"
+  },
+  {
+    "id": "G03",
+    "expected": "One business authority; no process-local collaboration authority; both DB contracts",
+    "owner": "R1"
+  },
+  {
+    "id": "G04",
+    "expected": "Versioned schema enforcement, typed artifacts, stable error contract",
+    "owner": "R1"
+  },
+  {
+    "id": "G05",
+    "expected": "Trusted project/actor/delegation scope and explicit assignment",
+    "owner": "R1"
+  },
+  {
+    "id": "G06",
+    "expected": "AI chooses investigation strategy; fixed keyword/search path is prototype only",
+    "owner": "R2"
+  },
+  {
+    "id": "G07",
+    "expected": "Typed professional tools and independent verification; candidates distinct from evidence",
+    "owner": "R2"
+  },
+  {
+    "id": "G08",
+    "expected": "Durable human wait/decision, no implicit signature",
+    "owner": "R3"
+  },
+  {
+    "id": "G09",
+    "expected": "Formal agreement, delivery dependencies and work packages",
+    "owner": "R4"
+  },
+  {
+    "id": "G10",
+    "expected": "Independent consumption and localized invalidation",
+    "owner": "R5"
+  },
+  {
+    "id": "G11",
+    "expected": "Accessible user operation path and business acceptance, measured proxy cost",
+    "owner": "R1"
+  },
+  {
+    "id": "G12",
+    "expected": "Second structurally different case rejects renewal-specific overfit",
+    "owner": "R5"
+  }
+];
 export function validate(s,{archiveVerified=false}={}){
  const errors=[];
  if(s.version!==1||s.baseline?.sha256!==archiveHash)errors.push('SPEC_BASELINE_CHANGED');
  const ids=(s.requirements??[]).map(r=>r.id);
  if(ids.length!==requiredIds.length||new Set(ids).size!==ids.length||requiredIds.some(id=>!ids.includes(id)))errors.push('REQUIREMENT_INVENTORY_DRIFT');
+ for(const row of inventory){
+  const actual=(s.requirements??[]).find(r=>r.id===row.id);
+  if(actual&&(actual.expected!==row.expected||actual.owner!==row.owner))errors.push('REQUIREMENT_CONTRACT_DRIFT:'+row.id);
+ }
  const pkgs=s.packages??[];
  if(pkgs.map(p=>p.id).join(',')!=='R0,R1,R2,R3,R4,R5')errors.push('PACKAGE_INVENTORY_DRIFT');
  const validEvidence=e=>e&&typeof e==='object'&&/^[a-f0-9]{40}$/.test(e.sha??'')&&Number.isSafeInteger(e.run)&&e.run>0&&typeof e.locator==='string'&&e.locator.trim().length>0;
@@ -18,7 +290,15 @@ export function validate(s,{archiveVerified=false}={}){
  for(const r of s.requirements??[]){
   if(!pkgs.some(p=>p.id===r.owner)||typeof r.expected!=='string'||!r.expected.trim())errors.push('INVALID_REQUIREMENT:'+r.id);
   if(!['UNACCEPTED','IN_PROGRESS','BLOCKED','ACCEPTED'].includes(r.status))errors.push('INVALID_STATUS:'+r.id);
-  if(r.status==='ACCEPTED'&&!['test','product','conformance'].every(k=>r.evidence?.some(e=>e.kind===k&&validEvidence(e))))errors.push('MISSING_REQUIREMENT_EVIDENCE:'+r.id);
+  if(r.status==='ACCEPTED'){
+   const kinds=['test','product','conformance'];
+   const proofs=kinds.map(k=>r.evidence?.find(e=>e.kind===k&&validEvidence(e)));
+   if(proofs.some(e=>!e))errors.push('MISSING_REQUIREMENT_EVIDENCE:'+r.id);
+   else{
+    if(new Set(proofs.map(e=>e.sha)).size!==1)errors.push('MIXED_EVIDENCE_REVISIONS:'+r.id);
+    if(new Set(proofs.map(e=>e.locator)).size!==3)errors.push('UNDISTINGUISHED_EVIDENCE:'+r.id);
+   }
+  }
  }
  for(let i=0;i<pkgs.length;i++){
   const p=pkgs[i], expected=i?['R'+(i-1)]:[];
@@ -29,6 +309,7 @@ export function validate(s,{archiveVerified=false}={}){
  }
  if(!['FROZEN','ACTIVE','COMPLETE'].includes(s.state))errors.push('INVALID_STATE');
  if(s.state==='FROZEN'&&(s.active!=='R0'||pkgs.slice(1).some(p=>p.status!=='TODO')))errors.push('FREEZE_VIOLATION');
+ if(s.baseline?.availability==='VERIFIED_IN_REPOSITORY'&&!archiveVerified)errors.push('FALSE_ARCHIVE_AVAILABILITY');
  if(s.state!=='FROZEN'&&(!archiveVerified||!accepted(pkgs[0])))errors.push('UNFREEZE_WITHOUT_BASELINE');
  if(s.state==='COMPLETE'&&pkgs.some(p=>!accepted(p)))errors.push('FALSE_COMPLETION');
  return errors;

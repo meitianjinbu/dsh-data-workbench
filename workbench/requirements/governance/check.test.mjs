@@ -12,3 +12,10 @@ test('cannot start dependent package before predecessor acceptance',()=>assert.o
 test('cannot unfreeze without archive and R0 evidence',()=>assert.ok(edit(s=>s.state='ACTIVE').includes('UNFREEZE_WITHOUT_BASELINE')));
 test('cannot accept R0 with no test/product/conformance evidence',()=>assert.ok(edit(s=>s.packages[0].status='ACCEPTED').includes('INCOMPLETE_ACCEPTANCE:R0')));
 test('cannot claim completion while packages outstanding',()=>assert.ok(edit(s=>s.state='COMPLETE').includes('FALSE_COMPLETION')));
+
+test('cannot weaken an obligation while preserving its ID',()=>assert.ok(edit(s=>s.requirements.find(r=>r.id==='T24').expected='dashboard exists').includes('REQUIREMENT_CONTRACT_DRIFT:T24')));
+test('cannot silently reassign an obligation',()=>assert.ok(edit(s=>s.requirements.find(r=>r.id==='T24').owner='R1').includes('REQUIREMENT_CONTRACT_DRIFT:T24')));
+test('cannot claim original archive available without verification',()=>assert.ok(edit(s=>s.baseline.availability='VERIFIED_IN_REPOSITORY').includes('FALSE_ARCHIVE_AVAILABILITY')));
+const proof=(kind,sha,locator)=>({kind,sha,run:123,locator});
+test('cannot use one undifferentiated artifact as all three proofs',()=>assert.ok(edit(s=>{const r=s.requirements[0];r.status='ACCEPTED';r.evidence=['test','product','conformance'].map(k=>proof(k,'a'.repeat(40),'same generic report'))}).includes('UNDISTINGUISHED_EVIDENCE:T01')));
+test('cannot combine different revisions into one requirement acceptance',()=>assert.ok(edit(s=>{const r=s.requirements[0];r.status='ACCEPTED';r.evidence=['test','product','conformance'].map((k,i)=>proof(k,String(i+1).repeat(40),k))}).includes('MIXED_EVIDENCE_REVISIONS:T01')));
