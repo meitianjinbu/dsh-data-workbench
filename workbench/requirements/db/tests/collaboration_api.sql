@@ -10,6 +10,11 @@ SET workbench.actor_id='bp-1';
 SET workbench.actor_role='DATA_BP';
 SELECT workbench.advance_demand('d1','ANALYZING',1,'start-1','start-key');
 
+-- Analysis Issues must already exist in the tenant-specific professional review context.
+INSERT INTO workbench.issue(tenant_id, issue_id, demand_id, revision, type, description, owner_role, status)
+VALUES ('collab-t1','issue-semantic-1','d1',1,'SEMANTIC','续约率计算主体','BUSINESS','OPEN'),
+       ('collab-t1','issue-grain-1','d1',1,'TECHNICAL','有效版本及去重风险','DATA_BP','OPEN');
+
 -- One analysis snapshot, two questions, with specific subject version and hash.
 SELECT workbench.open_analysis_review(
  'd1','analysis-1',2,'{"summary":"续约率业务口径待确认；需要核验有效合同版本","evidenceRefs":[{"id":"history1","revision":2,"locator":"history/1#rule"}]}'::jsonb,
