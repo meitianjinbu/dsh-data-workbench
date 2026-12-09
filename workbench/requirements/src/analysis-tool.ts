@@ -62,7 +62,7 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
         description:'Investigate a rich initial business requirement using permission-checked historical requirements, data assets, lineage, and verified engineering practices. Return provisional evidence and business/BP clarification requests. Never sign or baseline a contract.',
         parameters:{
           demandId:{type:'string',required:true},
-          intakeJson:{type:'string',required:!deps.loadInitialIntake,description:'Legacy diagnostic input only. In persisted mode the host loads the authorized immutable intake; model input is ignored.'}
+          intakeJson:{type:'string',...(deps.loadInitialIntake ? {} : { required: true as const }),description:'Legacy diagnostic input only. In persisted mode the host loads the authorized immutable intake; model input is ignored.'}
         },
         output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
         isConcurrencySafe:()=>true,
