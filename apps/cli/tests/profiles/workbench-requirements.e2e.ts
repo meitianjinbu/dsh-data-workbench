@@ -9,6 +9,7 @@ import { runLoaderSmoke } from '@deepseek-ai/dsh-loader-smoke'
 const driver = fileURLToPath(new URL('./fixtures/workbench-requirements-driver.ts', import.meta.url))
 const basePatch = fileURLToPath(new URL('./headless/tests/fixtures/cli.patch.yml', import.meta.url))
 const subjectPlugin = fileURLToPath(new URL('../../../../workbench/requirements/src/plugin.ts', import.meta.url))
+const agentMock = fileURLToPath(new URL('./fixtures/workbench-mock-llm.ts', import.meta.url))
 const tsconfig = fileURLToPath(new URL('../../../../tsconfig.json', import.meta.url))
 
 describe('Workbench on shipped DSH profile', () => {
@@ -82,7 +83,7 @@ describe('Workbench native Agent turn',()=>{
   try{
    const subjectPatch=join(dir,'agent.patch.yml')
    await writeFile(subjectPatch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,
-    config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db')}}]}]))
+    config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db')}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
    const {stdout,stderr}=await runLoaderSmoke({
     label:'workbench-agent-turn',tempDirPrefix:'workbench-agent-run-',binScript:driver,libBinScript:driver,
     binArgs:[basePatch,subjectPatch,'agent'],configPath:subjectPatch,tsconfigPath:tsconfig,
