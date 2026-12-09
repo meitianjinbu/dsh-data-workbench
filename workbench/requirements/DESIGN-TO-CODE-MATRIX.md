@@ -24,3 +24,15 @@
 3. **协作**：当前的状态机仍为测试内存版，不能把聊天回复自动升级为正式业务批准。需要 PostgreSQL collaboration_request / decision / source_material 持久化、可信身份、等待恢复。
 4. **质量**：新增用例须在真实 GitHub CI 跑通，并与原生 DSH 工具/真实 Profile/数据库测试同版本验证。专业风险正确性必须使用独立样本和真实工具验证，而不是模型自评分。
 5. **最终验收**：只有真实业务入口、跨系统证据、业务/BP 正式协作、数据契约、组件交接、整体验收、反例反馈均通过，才允许 V1.1 完整验收；本轮代码并未达到。
+
+
+## 2026-12-09 durable collaboration + trusted-host boundary
+
+| 设计要求 | 新增代码 | 测试证据 | 仍然缺失 |
+| --- | --- | --- | --- |
+| D11 CollaborationRequest 在人工等待与新连接后可恢复 | `db/003_collaboration_api.sql`：Analysis 不可变修订、Issue 绑定、按业务/BP 分配、待答状态、版本/哈希/身份绑定和事务 Outbox | `db/tests/collaboration_api.sql`，PostgreSQL 16 实测新连接恢复及两类答复 | DSH Goals/Jobs 的真实中断恢复和跨服务业务通知 |
+| 普通答复不自动获得签约权限 | `answer_collaboration()` 只保存 ANSWERED + 事件，永不调用 Agreement baseline | 过期、越权、跨租户、幂等及非自动签约断言 | D08 Decision、D12 Agreement 的正式授权与签署服务 |
+| 模型参数不可伪造租户/角色 | `src/review-gateway.mjs`：宿主 authenticate、按事务调用 set_config、参数化命令、受限固定 SQL 接口 | `tests/review-gateway.test.mjs` 共 6 个测试（包含伪造参数、缺少身份、角色冲突、DB 错误传播） | 尚无部署的企业权限网关、真实 Postgres 驱动及可信宿主上下文连接；这些测试为注入式模拟，不是生产身份认证 |
+| 数据库版本与协作状态可追溯 | Analysis artifact_revision、collaboration_request、command_receipt、outbox_event | PostgreSQL 回连重放、事件唯一性、非法动作拒绝 | 把 `analysis.mjs` 的运行期会话映射到持久化审查命令，以及生产级多角色任务交接 |
+
+验证基线：`2edfc46c18b1c57ac00cd56f3db950750d768c78`，GitHub Actions https://github.com/meitianjinbu/dsh-data-workbench/actions/runs/48284786136，**46/46 Node 测试通过，4/4 CI 作业成功**。这证明了数据库恢复与独立应用边界的技术子链路，不等于业务到最终消费验收的端到端通过。用户要求的闭环仍须接入真实专业检索与企业身份网关后完成。
