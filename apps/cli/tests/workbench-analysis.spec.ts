@@ -231,3 +231,29 @@ describe('analysis native deadline contract',()=>{
   }
  })
 })
+
+describe('analysis host budget configuration',()=>{
+ const deps={connector:{async search(){return []}},resolvePrincipal:()=>null}
+ it('rejects invalid deadlines at composition time',()=>{
+  for(const timeoutMs of [0,-1,1.5,NaN,Infinity,300001]){
+   expect(()=>createRequirementAnalysisPlugin({...deps,timeoutMs})).toThrow('INVALID_ANALYSIS_TIMEOUT')
+  }
+ })
+ it('registers default and inclusive valid bounds through the native registry',async()=>{
+  const ctx=new Context()
+  try{
+   await ctx.plugin(PersistedSessionDataService)
+   await ctx.plugin(SessionProjectionRegistry)
+   await ctx.plugin(SystemPrompt)
+   await ctx.plugin(ToolRuntime)
+   await ctx.plugin(NativeToolRegistry)
+   for(const [configured,expected] of [[undefined,30000],[1,1],[300000,300000]] as const){
+    const fiber=ctx.plugin(createRequirementAnalysisPlugin({...deps,timeoutMs:configured}))
+    await fiber
+    const definition=ctx.tools.getAll().find(t=>t.name==='requirement_context_analyze')
+    expect(definition?.timeoutMs).toBe(expected)
+    await fiber.dispose()
+   }
+  }finally{await ctx.fiber.dispose()}
+ })
+})

@@ -42,3 +42,18 @@ Default file SQLite; retain PostgreSQL. Inspect pinned DSH storage API before se
 3. P1: close source persistence, transactional SQLite/PostgreSQL parity and trusted identity boundaries. P2: real adapter interfaces and read-only verification with budgets; fixtures explicitly marked synthetic. P3: integrate durable collaboration and native DSH stop/resume; ordinary replies never sign. P4: signed immutable agreement, component-specific readiness and derived work packages, typed verification, whole consumption acceptance and counterexample invalidation.
 4. Update DESIGN-TO-CODE-MATRIX.md with actual test paths, exact commit, CI evidence and remaining gaps. Do not claim production integration without real endpoints, credentials and independent data. Missing enterprise systems may block production acceptance but not fixture-based engineering work; mark blocked cases separately.
 5. Continue to next phase only when its prerequisites pass; stop at P4 engineering acceptance or genuine unresolved blocker. P5 independent real-world evaluation remains out of scope. No product policy change without user approval.
+
+## Mandatory architecture and closure gates (applies to every development unit)
+
+- G-A Architecture: derive the unit from the end-state business outcome; inspect pinned DSH source, contracts and shipped composition before choosing reuse, adapter, generic extension, or domain implementation. Record ownership and rejected alternatives. Do not duplicate runtime, lifecycle, scheduling, permissions or session facilities.
+- G-F Function: trace each behavior to specification and executable acceptance. No next feature while a necessary current defect remains open.
+- G-Q Quality: independently derived tests, observed behavioral RED for missing behavior, minimal implementation, observed GREEN, relevant full regression. For characterization or documentation-only changes, record why RED is not applicable. Never claim cancelled CI as evidence.
+- G-R Reliability: explicit failure ownership, cancellation and cleanup, authorization, state invariants, transaction and recovery where relevant. Distinguish tool execution, agent lifecycle and durable business state.
+- G-V Value: demonstrate the scoped business outcome; fixture engineering acceptance does not equal production integration or milestone acceptance.
+- G-E Evidence: record exact tested SHA, CI run, test path, review findings, known gaps and recovery checkpoint. Review against original specification and actual DSH interfaces; do not claim independent reviewer execution when only self-review occurred.
+
+Allowed unit statuses: TODO, IN_PROGRESS, VERIFYING, REWORK, BLOCKED, ACCEPTED. Only ACCEPTED releases the next dependent unit. Track missing production systems separately from fixture engineering acceptance. Do not silently defer a prerequisite. No force push or main merge. Resume by checking HEAD and latest CI.
+
+### Runtime ownership decisions
+
+DSH Cordis effects own plugin resources; use shipped profile/bundle/patch composition. DSH tools own invocation, guard, cancellation and deadline policy; DSH Session/Inbox own execution history and pending input; DSH Jobs own live work, not durable business waiting. Business command store owns transactional domain state, immutable evidence and outbox; correlate with native session identity without duplicating the session log. Current DSH storage KV does not expose multi-table relational transactions, so retain the scoped relational adapter, mounted and disposed with the plugin. Use cooperative cancellation and native timeout policy; no Promise.race abandonment or duplicate scheduler. Each real connector and host dependency must demonstrate bounded cancellation, authorization and cleanup before production admission.

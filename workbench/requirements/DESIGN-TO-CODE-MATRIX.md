@@ -4,7 +4,7 @@
 
 | 设计约束 | 已提交的实现 | 测试与状态 | 不得跳过的缺口 |
 | --- | --- | --- | --- |
-| T01 业务自然语言直接启动，不要求技术字段 | `src/commands.mjs`；`src/analysis.mjs` 接收丰富 message、sourceRefs、attachments | `tests/commands.test.mjs`、`tests/analysis.test.mjs` | 当前 PostgreSQL command 只保存 title；完整首次输入要持久化至 SourceMaterial + BusinessIntent、保留附件原始定位 |
+| T01 业务自然语言直接启动，不要求技术字段 | `src/commands.mjs`；`src/analysis.mjs` 接收丰富 message、sourceRefs、attachments | `tests/commands.test.mjs`、`tests/analysis.test.mjs` | PostgreSQL optional InitialIntake artifact and SQLite v2 immutable intake exist; full SourceMaterial + BusinessIntent mapping and attachment content verification remain open |
 | T02 引用聊天/截图/文档来源 | `analysis.mjs` 保留原文、版本与 locator；产出证据引用 | T02 fixture 用例；无 OCR/真实文件内容处理 | 接入多模态加工模块、附件权限、内容哈希及逐段引用 |
 | 历史需求相似性与有效版本 | `createAnalysisSession({connector})` 的 HISTORY 检索；拒绝 stale/unauthorized | 历史需求 fixture、来源版本断言 | 接入实际历史需求服务、按租户权限过滤、合同有效状态与版本算法 |
 | 数据资产/指标/语义检索 | ASSET 检索，来源/状态/权限/版本检查 | T03 高分但废弃资产拒绝；缺失资产阻塞 | 资产平台、BI Semantic Layer / Ontology 的真实 API；字段/粒度/指标实体结构化解析 |
@@ -47,3 +47,21 @@
 - Remaining: complete intake persistence, migrations beyond v1, direct FK negative tests, shared cross-driver contract tests, durable collaboration and DSH host integration. No M1 product acceptance yet.
 - Development runtime: Node 24.22.3 verified in CI; root engines unchanged; pnpm pinned by root packageManager. Use this version for reproducible development. Do not downgrade DSH for a mismatched local container.
 - Concurrent changes: reread HEAD before edits, pin source SHA, reject stale base and reconcile before retry; no force push. A paused scheduler is not a distributed lock.
+
+## 2026-12-09 I03.3 Loop 04 evidence checkpoint — VERIFYING
+
+Tested SHA: `0c0bd8f85012d16545d3f1272ae5186ffb541c25`. GREEN CI https://github.com/meitianjinbu/dsh-data-workbench/actions/runs/48317305934 — 58/58 domain tests, 7/7 native tests, 4/4 workflow jobs.
+
+| Scoped behavior | Evidence |
+|---|---|
+| SQLite v2 immutable original intake, restart, atomic rollback | CI 48309676976 (53/53 domain, 4/4 jobs); tests/sqlite-commands.test.mjs |
+| Trusted SQLite gateway | CI 48310375482 (55/55 domain, 4/4 jobs); tests/sqlite-gateway.test.mjs |
+| Native persisted input, no model override, same/cross-tenant rejection | apps/cli/tests/workbench-analysis.spec.ts; CI 48313158358, 5/5 native |
+| Input byte budget | RED 48312716916 expected false to be true; GREEN 48313158358 |
+| Cancellation propagation | RED 48314680621 three missing expected rejections; GREEN 48315090377 58/58 domain |
+| DSH structured ABORTED | RED 48316080303 missing error.info; GREEN 48316387967 6/6 native |
+| Native cooperative deadline and controlled connector cleanup | RED 48316826006 ABORTED instead of TOOL_TIMEOUT; GREEN 48317305934 7/7 native |
+
+Architecture basis at tested SHA: docs/architecture.md, docs/cookbook/adding-a-tool.md, packages/core/tools/README.md, packages/guard/timeout-policy/src/index.ts, packages/bundle/base/cordis.patch.yml, packages/jobs/jobs/README.md, packages/storage/storage-sqlite/src/unit.ts. No core changes; default analysis deadline 30000ms, host override 1–300000ms, provisional engineering defaults not measured enterprise SLA.
+
+Open for current review: host budget characterization tests pending CI; actor-specific connector ACL context (tenant alone is insufficient); asynchronous intake loader cancellation contract; final review and evidence. Real connector qualification, production identity/assignment, full durable collaboration, profile assembly, DB parity and M1 remain unaccepted. Existing test connectors are synthetic. No claim of independent reviewer or real enterprise integration. Prior test-only runs 48309576122 and 48310307537 were cancelled, not valid RED evidence.
