@@ -1,0 +1,79 @@
+/**
+ * DSH-native entry for the professional requirement investigation slice.
+ * The host supplies ACL-enforcing context connectors and a trusted identity
+ * resolver. Model arguments NEVER contain, select, or override a principal.
+ * This tool produces review candidates, not a baseline or authority decision.
+ */
+import type { Context } from '@deepseek-ai/cordis'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { createAnalysisSession } from './analysis.mjs'
+
+export interface SourceHit {
+  id: string
+  kind: 'HISTORY' | 'ASSET' | 'LINEAGE' | 'EXPERIENCE'
+  revision: number
+  summary: string
+  locator: string
+  status: string
+  access: 'ALLOW' | 'DENY'
+  score?: number
+}
+export interface AnalysisConnector {
+  search(input: {
+    kind: string
+    tenantId: string
+    demandId: string
+    query: string
+    sourceRefs: Array<{ id: string; version: string; locator: string }>
+    limit: number
+    signal?: AbortSignal
+  }): Promise<SourceHit[]>
+}
+export interface TrustedPrincipal {
+  tenantId: string
+  actorId: string
+  roles: string[]
+}
+export interface AnalysisPluginDependencies {
+  /** Must validate access for every returned source and every requested tenant. */
+  connector: AnalysisConnector
+  /** Derive from verified host/session gateway, never from tool arguments. */
+  resolvePrincipal: (exec: {agent?: unknown;signal: AbortSignal})=>Promise<TrustedPrincipal | null> | TrustedPrincipal | null
+}
+
+/**
+ * Opt-in native DSH extension. No Context/Agent Loop fork is needed.
+ * The returned source plugin requires a production adapter before deployment.
+ */
+export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies) {
+  if (!deps?.connector || typeof deps.connector.search !== 'function'
+    || typeof deps.resolvePrincipal !== 'function') {
+    throw new Error('Workbench analysis requires trusted connector and identity resolver')
+  }
+  const analysis=createAnalysisSession({connector:deps.connector})
+  return {
+    name:'workbench-professional-analysis',
+    inject:['tools'] as const,
+    apply(ctx: Context) {
+      ctx.tools.register(defineTool({
+        name:'requirement_context_analyze',
+        description:'Investigate a rich initial business requirement using permission-checked historical requirements, data assets, lineage, and verified engineering practices. Return provisional evidence and business/BP clarification requests. Never sign or baseline a contract.',
+        parameters:{
+          demandId:{type:'string',required:true},
+          intakeJson:{type:'string',required:true,description:'JSON rich business intake: message, sourceRefs and attachments. Identity is derived by the host, not model args.'}
+        },
+        output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
+        isConcurrencySafe:()=>true,
+        async execute({demandId,intakeJson},exec) {
+          if (Buffer.byteLength(intakeJson,'utf8')>131072) throw new Error('INTAKE_TOO_LARGE')
+          const principal=await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal})
+          if(!principal) throw new Error('UNAUTHENTICATED')
+          let intake: unknown
+          try{intake=JSON.parse(intakeJson)}catch{throw new Error('INVALID_INTAKE_JSON')}
+          if(exec.signal.aborted) throw new Error('ABORTED')
+          return JSON.stringify(await analysis.analyze({principal,demandId,intake}))
+        }
+      }))
+    }
+  }
+}
