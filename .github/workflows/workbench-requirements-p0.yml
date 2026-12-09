@@ -106,6 +106,6 @@ jobs:
       - name: Install PostgreSQL CLI
         run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
       - name: Assert tenant-qualified FK, immutable revisions and transactional outbox
-        run: psql -v ON_ERROR_STOP=1 -f workbench/requirements/db/001_initial.sql -f workbench/requirements/db/002_command_api.sql -f workbench/requirements/db/tests/persistence.sql -f workbench/requirements/db/tests/command_api.sql
+        run: psql -v ON_ERROR_STOP=1 -f workbench/requirements/db/001_initial.sql -f workbench/requirements/db/002_command_api.sql -f workbench/requirements/db/tests/persistence.sql -f workbench/requirements/db/tests/command_api.sql -f workbench/requirements/db/003_collaboration_api.sql -f workbench/requirements/db/tests/collaboration_api.sql
       - name: Verify cross-process concurrent retries and stale revision conflicts
         run: bash workbench/requirements/db/tests/concurrency.sh
