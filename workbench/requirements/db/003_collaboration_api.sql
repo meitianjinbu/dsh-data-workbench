@@ -42,7 +42,7 @@ DECLARE
  subject_hash text;
  question jsonb;
  refs jsonb;
- issue_id text;
+ v_issue_id text;
  role text;
  target_actor text;
  event_id uuid;
@@ -99,10 +99,10 @@ BEGIN
   IF role='BUSINESS' THEN target_actor:=item.requester_id;
   ELSIF role='DATA_BP' THEN target_actor:=item.bp_id;
   ELSE RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='INVALID_TARGET_ROLE'; END IF;
-  FOR issue_id IN SELECT value #>> '{}' FROM jsonb_array_elements(question->'issueIds')
+  FOR v_issue_id IN SELECT value #>> '{}' FROM jsonb_array_elements(question->'issueIds')
   LOOP
    IF NOT EXISTS (SELECT 1 FROM workbench.issue
-    WHERE tenant_id=ident.tenant AND demand_id=p_demand_id AND issue_id=issue_id) THEN
+    WHERE tenant_id=ident.tenant AND demand_id=p_demand_id AND issue_id=v_issue_id) THEN
     RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='ISSUE_REFERENCE_MISSING';
    END IF;
   END LOOP;
