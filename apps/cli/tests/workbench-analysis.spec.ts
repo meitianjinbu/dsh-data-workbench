@@ -142,3 +142,37 @@ describe('persisted analysis input budget',()=>{
   }finally{await ctx.fiber.dispose()}
  })
 })
+
+describe('DSH cancellation contract',()=>{
+ it('preserves native ABORTED classification when a running analysis connector cancels',async()=>{
+  const ctx=new Context()
+  const controller=new AbortController()
+  const seen:string[]=[]
+  try{
+   await ctx.plugin(PersistedSessionDataService)
+   await ctx.plugin(SessionProjectionRegistry)
+   await ctx.plugin(SystemPrompt)
+   await ctx.plugin(ToolRuntime)
+   await ctx.plugin(NativeToolRegistry)
+   await ctx.plugin(createRequirementAnalysisPlugin({
+    connector:{async search({kind,signal}){
+     seen.push(kind)
+     expect(signal).toBeDefined()
+     controller.abort({kind:'user'})
+     return []
+    }},
+    resolvePrincipal:()=>({tenantId:'t1',actorId:'b',roles:['BUSINESS']}),
+    loadInitialIntake:()=>({message:'Need KPI',sourceRefs:[],attachments:[]})
+   }))
+   const result=await ctx.tools.execute({
+    calls:[{type:'tool-call',id:brandString<ToolCallId>('cancelled-analysis'),name:'requirement_context_analyze',arguments:JSON.stringify({demandId:'d1'})}],
+    signal:controller.signal
+   })
+   const outcome=result.results[0]?.result
+   expect(outcome?.isError).toBe(true)
+   if(!outcome?.isError)throw new Error('Expected cancelled tool result')
+   expect(outcome.error.info).toMatchObject({name:'AbortError',code:'ABORTED'})
+   expect(seen).toEqual(['HISTORY'])
+  }finally{await ctx.fiber.dispose()}
+ })
+})
