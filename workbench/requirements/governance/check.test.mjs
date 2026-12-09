@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {validate} from './check.mjs';
+import {validate,validateTrace} from './check.mjs';
 const baseline=JSON.parse(readFileSync(new URL('../DELIVERY-STATE.json',import.meta.url),'utf8'));
 const edit=f=>{const s=structuredClone(baseline);f(s);return validate(s)};
 test('frozen initial inventory structurally valid',()=>assert.deepEqual(validate(baseline),[]));
@@ -19,3 +19,12 @@ test('cannot claim original archive available without verification',()=>assert.o
 const proof=(kind,sha,locator)=>({kind,sha,run:123,locator});
 test('cannot use one undifferentiated artifact as all three proofs',()=>assert.ok(edit(s=>{const r=s.requirements[0];r.status='ACCEPTED';r.evidence=['test','product','conformance'].map(k=>proof(k,'a'.repeat(40),'same generic report'))}).includes('UNDISTINGUISHED_EVIDENCE:T01')));
 test('cannot combine different revisions into one requirement acceptance',()=>assert.ok(edit(s=>{const r=s.requirements[0];r.status='ACCEPTED';r.evidence=['test','product','conformance'].map((k,i)=>proof(k,String(i+1).repeat(40),k))}).includes('MIXED_EVIDENCE_REVISIONS:T01')));
+
+const trace=JSON.parse(readFileSync(new URL('../SPEC-TRACE.json',import.meta.url),'utf8'));
+const traceEdit=f=>{const t=structuredClone(trace);f(t);return validateTrace(t,baseline)};
+test('trace inventory structurally valid',()=>assert.deepEqual(validateTrace(trace,baseline),[]));
+test('missing schema fails',()=>assert.ok(traceEdit(t=>t.definitions.pop()).includes('TRACE_INVENTORY_DRIFT')));
+test('same count but changed transition fails',()=>assert.ok(traceEdit(t=>t.transitions[0].to='CLOSED').includes('TRACE_CONTRACT_DRIFT:Demand:DRAFT:ANALYZING')));
+test('owner drift fails',()=>assert.ok(traceEdit(t=>t.definitions[0].owner='R5').includes('TRACE_CONTRACT_DRIFT:#/$defs/VersionedRef')));
+test('unqualified trace acceptance fails',()=>assert.ok(traceEdit(t=>t.definitions[0].status='ACCEPTED').includes('TRACE_ACCEPTANCE_NOT_QUALIFIED:#/$defs/VersionedRef')));
+test('trace cannot release before evidence verifier',()=>assert.ok(validateTrace(trace,{state:'ACTIVE'}).includes('TRACE_RELEASE_NOT_QUALIFIED')));

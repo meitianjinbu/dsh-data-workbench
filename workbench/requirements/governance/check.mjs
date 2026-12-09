@@ -314,11 +314,30 @@ export function validate(s,{archiveVerified=false}={}){
  if(s.state==='COMPLETE'&&pkgs.some(p=>!accepted(p)))errors.push('FALSE_COMPLETION');
  return errors;
 }
+
+const traceInventory=[{"key":"#/$defs/VersionedRef","owner":"R1"},{"key":"#/$defs/AttributedValue","owner":"R1"},{"key":"#/$defs/Demand","owner":"R1"},{"key":"#/$defs/SourceMaterial","owner":"R1"},{"key":"#/$defs/BusinessIntent","owner":"R1"},{"key":"#/$defs/SourceBinding","owner":"R2"},{"key":"#/$defs/SemanticSpecification","owner":"R2"},{"key":"#/$defs/CapabilityAssessment","owner":"R2"},{"key":"#/$defs/Claim","owner":"R2"},{"key":"#/$defs/Evidence","owner":"R2"},{"key":"#/$defs/CapabilityGap","owner":"R2"},{"key":"#/$defs/Issue","owner":"R3"},{"key":"#/$defs/Decision","owner":"R3"},{"key":"#/$defs/CollaborationRequest","owner":"R3"},{"key":"#/$defs/Obligation","owner":"R4"},{"key":"#/$defs/SolutionProposal","owner":"R4"},{"key":"#/$defs/VerificationObligation","owner":"R4"},{"key":"#/$defs/Agreement","owner":"R4"},{"key":"#/$defs/DevelopmentInputPackage","owner":"R4"},{"key":"#/$defs/ConsumptionRequirement","owner":"R4"},{"key":"#/$defs/DATASETSpecification","owner":"R4"},{"key":"#/$defs/METRICSpecification","owner":"R4"},{"key":"#/$defs/APISpecification","owner":"R4"},{"key":"#/$defs/PUSH_SERVICESpecification","owner":"R4"},{"key":"#/$defs/BI_DASHBOARDSpecification","owner":"R4"},{"key":"#/$defs/APPLICATION_FEATURESpecification","owner":"R4"},{"key":"#/$defs/DATA_EXPORTSpecification","owner":"R4"},{"key":"#/$defs/AGENT_CAPABILITYSpecification","owner":"R4"},{"key":"#/$defs/DeliverySpecification","owner":"R4"},{"key":"#/$defs/DeliveryComponent","owner":"R4"},{"key":"#/$defs/VerificationResult","owner":"R5"},{"key":"Demand:DRAFT:ANALYZING","owner":"R1"},{"key":"Demand:DRAFT:CANCELLED","owner":"R1"},{"key":"Demand:ANALYZING:READY_FOR_REVIEW","owner":"R1"},{"key":"Demand:ANALYZING:CANCELLED","owner":"R1"},{"key":"Demand:READY_FOR_REVIEW:ANALYZING","owner":"R1"},{"key":"Demand:READY_FOR_REVIEW:BASELINED","owner":"R4"},{"key":"Demand:READY_FOR_REVIEW:CANCELLED","owner":"R1"},{"key":"Demand:BASELINED:HANDED_OFF","owner":"R4"},{"key":"Demand:BASELINED:FULFILLED","owner":"R5"},{"key":"Demand:HANDED_OFF:FULFILLED","owner":"R5"},{"key":"Demand:FULFILLED:CLOSED","owner":"R5"},{"key":"Issue:OPEN:INVESTIGATING","owner":"R3"},{"key":"Issue:OPEN:DEFERRED","owner":"R3"},{"key":"Issue:OPEN:NOT_APPLICABLE","owner":"R3"},{"key":"Issue:INVESTIGATING:WAITING_DECISION","owner":"R3"},{"key":"Issue:INVESTIGATING:VERIFYING","owner":"R3"},{"key":"Issue:INVESTIGATING:DEFERRED","owner":"R3"},{"key":"Issue:WAITING_DECISION:INVESTIGATING","owner":"R3"},{"key":"Issue:WAITING_DECISION:VERIFYING","owner":"R3"},{"key":"Issue:VERIFYING:RESOLVED","owner":"R3"},{"key":"Issue:VERIFYING:INVESTIGATING","owner":"R3"},{"key":"Issue:RESOLVED:OPEN","owner":"R3"},{"key":"Issue:DEFERRED:INVESTIGATING","owner":"R3"}];
+export function validateTrace(trace,state){
+ const errors=[];
+ if(trace.source?.archiveSha256!==archiveHash||trace.source?.schema!=='domain.schema.json'||trace.source?.transitions!=='transitions.json')errors.push('TRACE_SOURCE_DRIFT');
+ const rows=[...(trace.definitions??[]).map(r=>({...r,key:r.pointer})),...(trace.transitions??[]).map(r=>({...r,key:[r.kind,r.from,r.to].join(':')}))];
+ if(rows.length!==traceInventory.length||new Set(rows.map(r=>r.key)).size!==rows.length)errors.push('TRACE_INVENTORY_DRIFT');
+ for(const expected of traceInventory){
+  const row=rows.find(r=>r.key===expected.key);
+  if(!row||row.owner!==expected.owner)errors.push('TRACE_CONTRACT_DRIFT:'+expected.key);
+  else if(row.status!=='UNACCEPTED')errors.push('TRACE_ACCEPTANCE_NOT_QUALIFIED:'+expected.key);
+ }
+ // Until source archive and independent evidence verification are wired, fail closed.
+ if(state.state!=='FROZEN')errors.push('TRACE_RELEASE_NOT_QUALIFIED');
+ return errors;
+}
+
 export function checkRepository(){
  const s=JSON.parse(readFileSync(resolve(dir,'DELIVERY-STATE.json'),'utf8'));
  const archive=resolve(root,'workbench/requirements/spec/v1.1/requirement-spec-v11.zip');
  const archiveVerified=existsSync(archive)&&createHash('sha256').update(readFileSync(archive)).digest('hex')===archiveHash;
  const errors=validate(s,{archiveVerified});
+ const trace=JSON.parse(readFileSync(resolve(dir,'SPEC-TRACE.json'),'utf8'));
+ errors.push(...validateTrace(trace,s));
  if(existsSync(archive)&&!archiveVerified)errors.push('ARCHIVE_HASH_MISMATCH');
  console.log(JSON.stringify({state:s.state,active:s.active,archiveVerified,requirements:s.requirements.length,accepted:s.requirements.filter(r=>r.status==='ACCEPTED').length,errors}));
  if(errors.length)process.exitCode=1;
