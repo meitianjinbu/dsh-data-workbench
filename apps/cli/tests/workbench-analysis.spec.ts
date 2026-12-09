@@ -79,10 +79,11 @@ describe('persisted requirement analysis entry',()=>{
   const ctx=new Context()
   const queries:string[]=[]
   const principal={tenantId:'t1',actorId:'business',roles:['BUSINESS']}
+  let currentPrincipal=principal
   const {createSqliteReviewGateway}=await import('../../../workbench/requirements/src/sqlite-gateway.mjs')
-  const gateway=createSqliteReviewGateway({path:':memory:',authenticate:()=>principal})
+  const gateway=createSqliteReviewGateway({path:':memory:',authenticate:(actor)=>actor})
   try{
-   await gateway.submitDemand({},{
+   await gateway.submitDemand(principal,{
     demandId:'stored',title:'续约率',commandId:'c1',idempotencyKey:'k1',
     intake:{message:'原始需求：按月分析续约率',sourceRefs:[],attachments:[]}
    })
@@ -93,12 +94,12 @@ describe('persisted requirement analysis entry',()=>{
    await ctx.plugin(NativeToolRegistry)
    await ctx.plugin(createRequirementAnalysisPlugin({
     connector:{async search({query}){queries.push(query);return []}},
-    resolvePrincipal:()=>principal,
+    resolvePrincipal:()=>currentPrincipal,
     loadInitialIntake:(actor,demandId)=>gateway.getInitialIntake(actor,{demandId})
    }))
-   const invoke=async(demandId:string)=>ctx.tools.execute({
+   const invoke=async(demandId:string,includeReplacement=true)=>ctx.tools.execute({
     calls:[{type:'tool-call',id:brandString<ToolCallId>('stored-'+demandId),
-     name:'requirement_context_analyze',arguments:JSON.stringify({demandId,intakeJson:JSON.stringify({message:'model replacement',sourceRefs:[],attachments:[]})})}],
+     name:'requirement_context_analyze',arguments:JSON.stringify({demandId,...(includeReplacement?{intakeJson:JSON.stringify({message:'model replacement',sourceRefs:[],attachments:[]})}:{})})}],
     signal:new AbortController().signal
    })
    const result=await invoke('stored')
@@ -106,6 +107,38 @@ describe('persisted requirement analysis entry',()=>{
    expect(queries).toEqual(Array(5).fill('原始需求：按月分析续约率'))
    expect((await invoke('missing')).results[0]?.result.isError).toBe(true)
    expect(queries).toHaveLength(5)
+   expect((await invoke('stored',false)).results[0]?.result.isError).toBe(false)
+   expect(queries).toHaveLength(10)
+   currentPrincipal={...principal,actorId:'unrelated'}
+   expect((await invoke('stored',false)).results[0]?.result.isError).toBe(true)
+   currentPrincipal={...principal,tenantId:'t2'}
+   expect((await invoke('stored',false)).results[0]?.result.isError).toBe(true)
+   expect(queries).toHaveLength(10)
   }finally{await ctx.fiber.dispose();gateway.close()}
+ })
+})
+
+describe('persisted analysis input budget',()=>{
+ it('rejects oversized stored intake before any connector call',async()=>{
+  const ctx=new Context()
+  let calls=0
+  try{
+   await ctx.plugin(PersistedSessionDataService)
+   await ctx.plugin(SessionProjectionRegistry)
+   await ctx.plugin(SystemPrompt)
+   await ctx.plugin(ToolRuntime)
+   await ctx.plugin(NativeToolRegistry)
+   await ctx.plugin(createRequirementAnalysisPlugin({
+    connector:{async search(){calls++;return []}},
+    resolvePrincipal:()=>({tenantId:'t1',actorId:'b',roles:['BUSINESS']}),
+    loadInitialIntake:()=>({message:'a'.repeat(131073),sourceRefs:[],attachments:[]})
+   }))
+   const result=await ctx.tools.execute({
+    calls:[{type:'tool-call',id:brandString<ToolCallId>('oversized-stored'),name:'requirement_context_analyze',arguments:JSON.stringify({demandId:'d1'})}],
+    signal:new AbortController().signal
+   })
+   expect(result.results[0]?.result.isError).toBe(true)
+   expect(calls).toBe(0)
+  }finally{await ctx.fiber.dispose()}
  })
 })
