@@ -19,7 +19,7 @@ describe('Workbench on shipped DSH profile', () => {
       await writeFile(subjectPatch, JSON.stringify([
         { insert: [{ id: 'workbench-requirement-diagnostics', name: subjectPlugin }] },
       ]))
-      const { stdout } = await runLoaderSmoke({
+      const { stdout, stderr } = await runLoaderSmoke({
         label: 'workbench-profile',
         tempDirPrefix: 'workbench-profile-run-',
         binScript: driver,
@@ -32,6 +32,7 @@ describe('Workbench on shipped DSH profile', () => {
         processTimeoutMs: 90_000,
         env: { DSH_TELEMETRY_DISABLED: '1' },
       })
+      expect(stdout+'\n'+stderr, 'DSH Typert artifacts must load without registration errors').not.toMatch(/typert-loader[^\n]*(?:failed to register|AggregateError|failed:|ERR_MODULE_NOT_FOUND)/i)
       const line = stdout.split('\n').find(value => value.startsWith('WORKBENCH_PROFILE_PROBE '))
       expect(line).toBeDefined()
       const evidence = JSON.parse(line!.slice('WORKBENCH_PROFILE_PROBE '.length)) as {
@@ -62,7 +63,8 @@ describe('Workbench local fixture composition on shipped DSH profile',()=>{
     mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1'}
    })
    for(const phase of ['submit','reopen']){
-    const {stdout}=await run(phase)
+    const {stdout,stderr}=await run(phase)
+    expect(stdout+'\n'+stderr, 'DSH Typert artifacts must load without registration errors').not.toMatch(/typert-loader[^\n]*(?:failed to register|AggregateError|failed:|ERR_MODULE_NOT_FOUND)/i)
     const line=stdout.split('\n').find(value=>value.startsWith('WORKBENCH_LOCAL_PROBE '))
     expect(line).toBeDefined()
     const evidence=JSON.parse(line!.slice('WORKBENCH_LOCAL_PROBE '.length))
