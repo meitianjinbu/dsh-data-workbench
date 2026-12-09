@@ -73,6 +73,7 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
           if(deps.loadInitialIntake){
             intake=await deps.loadInitialIntake(principal,demandId)
             if(intake===null||intake===undefined) throw new Error('INTAKE_NOT_FOUND')
+            if(Buffer.byteLength(JSON.stringify(intake),'utf8')>131072) throw new Error('INTAKE_TOO_LARGE')
           }else{
             if(typeof intakeJson!=='string')throw new Error('INVALID_INTAKE_JSON')
             if(Buffer.byteLength(intakeJson,'utf8')>131072)throw new Error('INTAKE_TOO_LARGE')
