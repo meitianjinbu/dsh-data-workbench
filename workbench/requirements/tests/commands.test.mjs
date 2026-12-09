@@ -116,3 +116,24 @@ test('returned snapshots are detached and cannot mutate source state', () => {
   assert.equal(store.get(requester, 'd-1').title, 'Business goal: battery anomaly early warning')
   assert.equal(store.events(requester, 'd-1')[0].payload.title, 'Business goal: battery anomaly early warning')
 })
+
+test('same-tenant unrelated business actor cannot read demand or audit events', () => {
+  const store = createDemandStore()
+  create(store)
+  const unrelated = { tenantId: 'tenant-a', actorId: 'business-2', roles: ['BUSINESS'] }
+  rejects('FORBIDDEN', () => store.get(unrelated, 'd-1'))
+  rejects('FORBIDDEN', () => store.events(unrelated, 'd-1'))
+  assert.equal(store.get(requester, 'd-1').requesterId, 'business-1')
+})
+test('BP identity becomes bound after first accepted transition', () => {
+  const store = createDemandStore()
+  create(store)
+  start(store)
+  const unrelated = { tenantId: 'tenant-a', actorId: 'bp-2', roles: ['DATA_BP'] }
+  rejects('FORBIDDEN', () => store.get(unrelated, 'd-1'))
+  rejects('FORBIDDEN', () => store.advance(unrelated, {
+    commandId: 'hijack', idempotencyKey: 'hijack', demandId: 'd-1',
+    expectedRevision: 2, payload: { next: 'READY_FOR_REVIEW' }
+  }))
+  assert.equal(store.get(bp, 'd-1').bpId, 'bp-1')
+})
