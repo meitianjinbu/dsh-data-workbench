@@ -1,4 +1,4 @@
-/** V1.1 demand command prototype. NOT durable, authenticated, or production-authoritative. */
+/** V1.1 pre-baseline commands. Identity must be provided by a trusted host. */
 import { createHash, randomUUID } from 'node:crypto'
 import { mayTransition } from './domain.mjs'
 
@@ -50,14 +50,29 @@ function requestFingerprint(kind, principal, input) {
  * All methods are intentionally local; caller must obtain Principal from a
  * trusted identity service rather than allowing a model to supply one.
  */
-export function createDemandStore() {
+export function createDemandStore(persistence) {
   const demands = new Map()
   const receipts = new Map()
   const outbox = new Map()
   const keyOf = (tenantId, demandId) => JSON.stringify([tenantId, demandId])
   const receiptKey = (tenantId, idempotencyKey) => JSON.stringify([tenantId, idempotencyKey])
+  const storage = persistence ?? {
+    getDemand: (tenant, id) => demands.get(keyOf(tenant, id)),
+    saveDemand: demand => demands.set(keyOf(demand.tenantId, demand.demandId), copy(demand)),
+    getReceipt: (tenant, key) => receipts.get(receiptKey(tenant, key)),
+    saveReceipt: (tenant, key, receipt) => receipts.set(receiptKey(tenant, key), copy(receipt)),
+    appendEvent: event => {
+      const key = keyOf(event.tenantId, event.demandId)
+      const events = outbox.get(key) || []
+      events.push(copy(event))
+      outbox.set(key, events)
+    },
+    getEvents: (tenant, id) => outbox.get(keyOf(tenant, id)) || [],
+    eventCount: () => [...outbox.values()].reduce((total, events) => total + events.length, 0),
+    transaction: fn => fn(),
+  }
   const load = (principal, demandId) => {
-    const demand = demands.get(keyOf(principal.tenantId, demandId))
+    const demand = storage.getDemand(principal.tenantId, demandId)
     if (!demand) fail('NOT_FOUND')
     return demand
   }
@@ -68,23 +83,23 @@ export function createDemandStore() {
     }
   }
   function replayOrNew(kind, principal, input) {
-    const key = receiptKey(principal.tenantId, input.idempotencyKey)
+    const key = input.idempotencyKey
     const fingerprint = requestFingerprint(kind, principal, input)
-    const previous = receipts.get(key)
+    const previous = storage.getReceipt(principal.tenantId, key)
     if (previous) {
+      if (previous.actorId !== principal.actorId) fail('FORBIDDEN')
       if (previous.fingerprint !== fingerprint) fail('IDEMPOTENCY_CONFLICT')
       return { replay: copy(previous.response), key, fingerprint }
     }
     return { key, fingerprint }
   }
   function commit(receipt, response, demand) {
-    const demandKey = keyOf(demand.tenantId, demand.demandId)
-    // Single-threaded in-memory reference semantics only, not a database transaction.
-    demands.set(demandKey, copy(demand))
-    const events = outbox.get(demandKey) || []
-    events.push(copy(response.event))
-    outbox.set(demandKey, events)
-    receipts.set(receipt.key, { fingerprint: receipt.fingerprint, response: copy(response) })
+    storage.saveDemand(demand)
+    storage.appendEvent(response.event)
+    storage.saveReceipt(demand.tenantId, receipt.key, {
+      actorId: response.event.type === 'demand.created' ? demand.requesterId : demand.bpId,
+      fingerprint: receipt.fingerprint, response: copy(response),
+    })
     return copy(response)
   }
   function makeEvent(type, principal, demand, payload, commandId) {
@@ -99,19 +114,19 @@ export function createDemandStore() {
       payload: copy(payload),
     }
   }
-  return {
+  const commands = {
     /** Create D01 Draft without asking business for table names or implementation metadata. */
     submit(rawPrincipal, input) {
       const principal = principalOf(rawPrincipal)
       envelope(input, false)
+      requires(principal, 'BUSINESS')
       const receipt = replayOrNew('submit', principal, input)
       if (receipt.replay) return receipt.replay
-      requires(principal, 'BUSINESS')
       if (!allowed(input.payload, ['title', 'projectId'])
         || !hasText(input.payload.title)
         || (input.payload.projectId !== undefined && input.payload.projectId !== null
           && !hasText(input.payload.projectId))) fail('INVALID_INPUT')
-      if (demands.has(keyOf(principal.tenantId, input.demandId))) fail('ALREADY_EXISTS')
+      if (storage.getDemand(principal.tenantId, input.demandId)) fail('ALREADY_EXISTS')
       const demand = {
         id: input.demandId,
         demandId: input.demandId,
@@ -135,10 +150,10 @@ export function createDemandStore() {
     advance(rawPrincipal, input) {
       const principal = principalOf(rawPrincipal)
       envelope(input, true)
+      requires(principal, 'DATA_BP')
       const receipt = replayOrNew('advance', principal, input)
       if (receipt.replay) return receipt.replay
       const current = load(principal, input.demandId)
-      requires(principal, 'DATA_BP')
       if (current.bpId !== null && current.bpId !== principal.actorId) fail('FORBIDDEN')
       if (!allowed(input.payload, ['next']) || !hasText(input.payload.next)) fail('INVALID_INPUT')
       if (formalTransitions.has(input.payload.next)) fail('FORMAL_GATE_UNAVAILABLE')
@@ -165,10 +180,15 @@ export function createDemandStore() {
       const principal = principalOf(rawPrincipal)
       if (!hasText(demandId)) fail('INVALID_INPUT')
       authorizeRead(principal, load(principal, demandId))
-      return copy(outbox.get(keyOf(principal.tenantId, demandId)) || [])
+      return copy(storage.getEvents(principal.tenantId, demandId))
     },
     eventCount() {
-      return [...outbox.values()].reduce((total, events) => total + events.length, 0)
+      return storage.eventCount()
     },
+  }
+  return {
+    ...commands,
+    submit: (...args) => storage.transaction(() => commands.submit(...args)),
+    advance: (...args) => storage.transaction(() => commands.advance(...args)),
   }
 }
