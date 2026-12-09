@@ -84,7 +84,7 @@ test('transition rejects unauthorized actor or illegal transition', () => {
   }))
   rejects('INVALID_TRANSITION', () => store.advance(bp, {
     commandId: 'illegal', idempotencyKey: 'illegal', demandId: 'd-1',
-    expectedRevision: 1, payload: { next: 'HANDED_OFF' }
+    expectedRevision: 1, payload: { next: 'READY_FOR_REVIEW' }
   }))
 })
 test('tenant isolation applies to idempotency keys and demand identifiers', () => {
