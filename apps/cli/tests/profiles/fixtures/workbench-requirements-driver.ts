@@ -41,9 +41,8 @@ try {
           }
         }
         // Match the durable terminal event, not a final-text success marker.
-        if(String(event.type)==='agent/turn/ended'){
-          const data=event.data as {reason?:{kind?:string}}
-          completed=data.reason?.kind==='completed'
+        if(event.type==='turn/end'){
+          completed=event.data.reason.kind==='completed'
         }
       }})
       if(!calls.some(call=>call.name==='requirement_context_analyze'))throw new Error('Agent did not call requirement_context_analyze')
