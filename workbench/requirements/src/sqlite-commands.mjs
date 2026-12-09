@@ -30,6 +30,27 @@ CREATE TABLE command_receipt (
 PRAGMA user_version = 1;
 `
 
+const migration2 = `
+CREATE TABLE initial_intake (
+  tenant_id TEXT NOT NULL, demand_id TEXT NOT NULL,
+  content TEXT NOT NULL CHECK(json_valid(content)),
+  PRIMARY KEY(tenant_id,demand_id),
+  FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id),
+  CHECK(json_type(content) IS 'object'),
+  CHECK(json_type(content,'$.message') IS 'text' AND length(trim(json_extract(content,'$.message'))) > 0),
+  CHECK(json_type(content,'$.sourceRefs') IS 'array'),
+  CHECK(json_type(content,'$.attachments') IS 'array')
+) STRICT;
+CREATE TRIGGER initial_intake_no_update BEFORE UPDATE ON initial_intake
+BEGIN SELECT RAISE(ABORT,'immutable initial intake'); END;
+CREATE TRIGGER initial_intake_no_delete BEFORE DELETE ON initial_intake
+BEGIN SELECT RAISE(ABORT,'immutable initial intake'); END;
+CREATE TRIGGER initial_intake_no_replace BEFORE INSERT ON initial_intake
+WHEN EXISTS (SELECT 1 FROM initial_intake WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id)
+BEGIN SELECT RAISE(ABORT,'immutable initial intake'); END;
+PRAGMA user_version = 2;
+`;
+
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -68,7 +89,8 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2) throw new Error('Unsupported requirement database schema: ' + version)
+      if (version < 2) db.exec(migration2)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -77,6 +99,8 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     const saveReceipt = db.prepare('INSERT INTO command_receipt(tenant_id,idempotency_key,demand_id,actor_id,fingerprint,response) VALUES(?,?,?,?,?,?)')
     const appendEvent = db.prepare('INSERT INTO outbox_event(event_id,tenant_id,demand_id,aggregate_revision,document) VALUES(?,?,?,?,?)')
     const getEvents = db.prepare('SELECT document FROM outbox_event WHERE tenant_id=? AND demand_id=? ORDER BY aggregate_revision')
+    const saveIntake = db.prepare('INSERT INTO initial_intake(tenant_id,demand_id,content) VALUES(?,?,?)')
+    const getIntake = db.prepare('SELECT content FROM initial_intake WHERE tenant_id=? AND demand_id=?')
     const count = db.prepare('SELECT count(*) AS n FROM outbox_event')
     const storage = {
       transaction,
@@ -97,6 +121,8 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       appendEvent(event) {
         appendEvent.run(event.eventId,event.tenantId,event.demandId,event.aggregateRevision,JSON.stringify(event))
       },
+      saveInitialIntake(tenant,id,intake) { saveIntake.run(tenant,id,JSON.stringify(intake)) },
+      getInitialIntake(tenant,id) { ensure(); const row = getIntake.get(tenant,id); return row ? JSON.parse(row.content) : null },
       getEvents(tenant,id) { ensure(); return getEvents.all(tenant,id).map(row => JSON.parse(row.document)) },
       eventCount() { ensure(); return count.get().n },
     }
