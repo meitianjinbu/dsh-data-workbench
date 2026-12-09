@@ -102,3 +102,26 @@ test('analysis cannot invent catalog answers from first-message text alone',asyn
  assert.equal(r.readiness,'BLOCKED_MISSING_CONTEXT')
  assert.ok(r.issues.some(x=>x.type==='DATA'))
 })
+
+
+test('collaboration requests create audit events and never auto-authorize',async()=>{
+ const s=session()
+ const r=await analyse(s)
+ const initial=s.events(r.id)
+ assert.equal(initial.filter(e=>e.type==='collaboration.requested').length,r.requests.length)
+ for(const req of r.requests){
+  const principal=req.targetRole==='BUSINESS'?business:bp
+  await s.respond({principal,requestId:req.id,subjectRevision:r.revision,subjectHash:r.subjectHash,
+    answer:req.targetRole==='BUSINESS'?'销售经营口径':'待独立粒度和来源验证'})
+ }
+ const final=s.snapshot(r.id)
+ assert.equal(final.stage,'READY_FOR_AUTHORIZED_DECISION')
+ assert.equal(final.authorized,false)
+ assert.equal(s.events(r.id).filter(e=>e.type==='collaboration.responded').length,r.requests.length)
+})
+test('a repeated business answer cannot overwrite its original response',async()=>{
+ const s=session(),r=await analyse(s)
+ const req=r.requests.find(x=>x.targetRole==='BUSINESS')
+ await s.respond({principal:business,requestId:req.id,subjectRevision:r.revision,subjectHash:r.subjectHash,answer:'销售经营口径'})
+ await assert.rejects(()=>s.respond({principal:business,requestId:req.id,subjectRevision:r.revision,subjectHash:r.subjectHash,answer:'另一种口径'}),e=>e.code==='REQUEST_NOT_OPEN')
+})
