@@ -50,7 +50,7 @@ describe('Workbench professional analysis uses actual DSH tool registry',()=>{
    expect(output.tenantId).toBe('t1')
    expect(output.authorized).toBe(false)
    expect(output.evidence.map(x=>x.sourceId)).not.toContain('forbidden')
-   expect(seen).toEqual(['HISTORY','ASSET','LINEAGE','EXPERIENCE'])
+   expect(seen).toEqual(['HISTORY','ASSET','SEMANTIC','LINEAGE','EXPERIENCE'])
    await fiber.dispose()
    expect(ctx.tools.getAll().map(t=>t.name)).not.toContain('requirement_context_analyze')
   }finally{await ctx.fiber.dispose()}
