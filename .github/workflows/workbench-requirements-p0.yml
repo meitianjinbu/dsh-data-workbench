@@ -5,6 +5,7 @@ on:
     paths:
       - 'workbench/requirements/**'
       - 'apps/cli/tests/workbench-requirements.spec.ts'
+      - 'apps/cli/tests/workbench-analysis.spec.ts'
       - 'apps/cli/tests/profiles/workbench-requirements.e2e.ts'
       - 'apps/cli/tests/profiles/fixtures/workbench-requirements-driver.ts'
       - '.github/workflows/workbench-requirements-p0.yml'
@@ -14,6 +15,7 @@ on:
     paths:
       - 'workbench/requirements/**'
       - 'apps/cli/tests/workbench-requirements.spec.ts'
+      - 'apps/cli/tests/workbench-analysis.spec.ts'
       - 'apps/cli/tests/profiles/workbench-requirements.e2e.ts'
       - 'apps/cli/tests/profiles/fixtures/workbench-requirements-driver.ts'
       - '.github/workflows/workbench-requirements-p0.yml'
@@ -55,7 +57,7 @@ jobs:
       - name: Install pinned workspace dependencies
         run: pnpm install --frozen-lockfile
       - name: Exercise actual Cordis tool registry and disposal
-        run: pnpm exec vitest run apps/cli/tests/workbench-requirements.spec.ts
+        run: pnpm exec vitest run apps/cli/tests/workbench-requirements.spec.ts apps/cli/tests/workbench-analysis.spec.ts
 
   shipped-profile:
     runs-on: ubuntu-latest
