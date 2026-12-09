@@ -1,0 +1,75 @@
+import { describe, it, expect } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import ToolRuntime from '@deepseek-ai/dsh-tools'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { createRequirementAnalysisPlugin } from '../../../workbench/requirements/src/analysis-tool.ts'
+
+describe('Workbench professional analysis uses actual DSH tool registry',()=>{
+ it('model cannot supply principal or forge catalog evidence; retrieved facts remain provisional',async()=>{
+  const ctx=new Context()
+  const seen: string[]=[]
+  try{
+   await ctx.plugin(PersistedSessionDataService)
+   await ctx.plugin(SessionProjectionRegistry)
+   await ctx.plugin(SystemPrompt)
+   await ctx.plugin(ToolRuntime)
+   await ctx.plugin(NativeToolRegistry)
+   const toolPlugin=createRequirementAnalysisPlugin({
+    connector:{
+     async search({kind}: {kind:string}){
+      seen.push(kind)
+      if(kind==='HISTORY')return [{id:'old-requirement',kind,revision:1,summary:'历史续约规则',locator:'req/old#rule',status:'ACTIVE',access:'ALLOW'}]
+      if(kind==='ASSET')return [{id:'forbidden',kind,revision:1,summary:'客户敏感数据',locator:'private',status:'ACTIVE',access:'DENY'}]
+      if(kind==='LINEAGE')return [{id:'edge',kind,revision:2,summary:'合同Flink聚合血缘',locator:'lineage/edge',status:'ACTIVE',access:'ALLOW'}]
+      return []
+     }
+    },
+    resolvePrincipal:()=>({tenantId:'t1',actorId:'authenticated-business',roles:['BUSINESS']})
+   })
+   const fiber=ctx.plugin(toolPlugin)
+   await fiber
+   expect(ctx.tools.getAll().map(t=>t.name)).toContain('requirement_context_analyze')
+   const result=await ctx.tools.execute({
+    calls:[{type:'tool-call',id:brandString<ToolCallId>('analysis-1'),
+      name:'requirement_context_analyze',arguments:JSON.stringify({
+       demandId:'d1',
+       intakeJson:JSON.stringify({message:'按月分析续约率',sourceRefs:[{id:'msg',version:'1',locator:'chat/1'}],attachments:[]}),
+       principal:{tenantId:'evil',roles:['DATA_BP']}
+      })}],
+    signal:new AbortController().signal
+   })
+   const body=result.results[0]?.result
+   expect(body?.isError).toBe(false)
+   if(body?.isError || typeof body?.value!=='string')throw new Error('unexpected tool result')
+   const output=JSON.parse(body.value) as {tenantId:string;authorized:boolean;evidence:Array<{sourceId:string}>}
+   expect(output.tenantId).toBe('t1')
+   expect(output.authorized).toBe(false)
+   expect(output.evidence.map(x=>x.sourceId)).not.toContain('forbidden')
+   expect(seen).toEqual(['HISTORY','ASSET','LINEAGE','EXPERIENCE'])
+   await fiber.dispose()
+   expect(ctx.tools.getAll().map(t=>t.name)).not.toContain('requirement_context_analyze')
+  }finally{await ctx.fiber.dispose()}
+ })
+ it('fails closed when trusted principal resolution is unavailable',async()=>{
+  const ctx=new Context()
+  try{
+   await ctx.plugin(PersistedSessionDataService)
+   await ctx.plugin(SessionProjectionRegistry)
+   await ctx.plugin(SystemPrompt)
+   await ctx.plugin(ToolRuntime)
+   await ctx.plugin(NativeToolRegistry)
+   await ctx.plugin(createRequirementAnalysisPlugin({connector:{async search(){return []}},resolvePrincipal:()=>null}))
+   const result=await ctx.tools.execute({
+    calls:[{type:'tool-call',id:brandString<ToolCallId>('analysis-noauth'),name:'requirement_context_analyze',
+    arguments:JSON.stringify({demandId:'d',intakeJson:JSON.stringify({message:'Need KPI',sourceRefs:[],attachments:[]})})}],
+    signal:new AbortController().signal
+   })
+   expect(result.results[0]?.result.isError).toBe(true)
+  }finally{await ctx.fiber.dispose()}
+ })
+})
