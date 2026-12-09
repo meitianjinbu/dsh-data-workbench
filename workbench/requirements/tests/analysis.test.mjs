@@ -10,6 +10,7 @@ const candidates = [
   { id: 'history-1', kind: 'HISTORY', revision: 2, summary: '此前续约率需求采用合同生效版本，已取消合同不计入', locator: 'req/456#rule', score: .91, access: 'ALLOW', status: 'ACTIVE' },
   { id: 'asset-wrong', kind: 'ASSET', revision: 1, summary: '销售合同废弃快照表', locator: 'catalog/old', score: .99, access: 'ALLOW', status: 'DEPRECATED' },
   { id: 'asset-good', kind: 'ASSET', revision: 7, summary: '合同明细表，合同状态与生效时间', locator: 'catalog/contracts#columns', score: .82, access: 'ALLOW', status: 'ACTIVE' },
+  { id: 'semantic-1', kind: 'SEMANTIC', revision: 3, summary: '续约率：销售按照经营主体统计，财务按照结算主体统计，需业务选择', locator: 'semantic/renewal#definition', score: .87, access: 'ALLOW', status: 'ACTIVE' },
   { id: 'lineage-1', kind: 'LINEAGE', revision: 5, summary: '合同明细通过 CDC 到 Flink 聚合到 BI；重签可能造成重复计数', locator: 'lineage/renewal#edge', score: .76, access: 'ALLOW', status: 'ACTIVE' },
   { id: 'experience-1', kind: 'EXPERIENCE', revision: 4, summary: '经验：合同重签需要校验粒度和去重，否则续约率虚高', locator: 'practice/dedup#rule', score: .7, access: 'ALLOW', status: 'VERIFIED' },
   { id: 'secret-1', kind: 'HISTORY', revision: 3, summary: '不能给需求人看的客户名单', locator: 'private', score: 1, access: 'DENY', status: 'ACTIVE' }
@@ -33,7 +34,7 @@ test('T01 full first-message intake is preserved, no mandatory technical fields'
 })
 test('T02 professional inputs use original locators and versioned evidence',async()=>{
  const r=await analyse()
- assert.deepEqual(new Set(r.evidence.map(x=>x.kind)),new Set(['HISTORY','ASSET','LINEAGE','EXPERIENCE']))
+ assert.deepEqual(new Set(r.evidence.map(x=>x.kind)),new Set(['HISTORY','ASSET','SEMANTIC','LINEAGE','EXPERIENCE']))
  assert.ok(r.evidence.every(x=>x.sourceId && x.revision>0 && x.locator))
  assert.ok(!JSON.stringify(r).includes('secret-1'))
 })
@@ -124,4 +125,14 @@ test('a repeated business answer cannot overwrite its original response',async()
  const req=r.requests.find(x=>x.targetRole==='BUSINESS')
  await s.respond({principal:business,requestId:req.id,subjectRevision:r.revision,subjectHash:r.subjectHash,answer:'销售经营口径'})
  await assert.rejects(()=>s.respond({principal:business,requestId:req.id,subjectRevision:r.revision,subjectHash:r.subjectHash,answer:'另一种口径'}),e=>e.code==='REQUEST_NOT_OPEN')
+})
+
+
+test('semantic definition candidates are versioned and treated as conflicts, not automatic authority',async()=>{
+ const r=await analyse()
+ const term=r.evidence.find(e=>e.kind==='SEMANTIC')
+ assert.equal(term.revision,3)
+ assert.equal(term.locator,'semantic/renewal#definition')
+ assert.ok(r.issues.some(i=>i.type==='SEMANTIC'&&i.ownerRole==='BUSINESS'))
+ assert.equal(r.authorized,false)
 })
