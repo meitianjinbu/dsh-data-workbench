@@ -2,6 +2,7 @@
 import type {} from '@deepseek-ai/dsh-tools'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { runFixtureTurn } from '@deepseek-ai/dsh-loader-smoke'
 import { bootProductionProfile } from '../../../../../packages/test-support/loader-smoke/tests/fixtures/production-profile.ts'
 
 const [basePatch, subjectPatch, phase] = process.argv.slice(2)
@@ -23,6 +24,32 @@ try {
       mode:string
     }}).workbenchLocal
     if(!local||local.mode!=='LOCAL_FIXTURE')throw new Error('Trusted local fixture service not mounted')
+    if(phase==='agent'){
+      await local.submit({demandId:'agent-demand',title:'续约率',commandId:'agent-command',idempotencyKey:'agent-key',intake:{message:'分析财务与销售续约率差异',sourceRefs:[],attachments:[]}})
+      let inbox=false
+      let completed=false
+      const calls:Array<{name:string;demandId?:string}>=[]
+      const turn=await runFixtureTurn(ctx,{task:'Analyze persisted demand agent-demand. Use the requirement analysis tool and report its result.',onEvent(_id,event){
+        if(event.type==='agent/inbox/spliced')inbox=true
+        if(event.type==='assistant/message'){
+          for(const block of event.data.message.content){
+            if(block.type==='tool-call'){
+              let demandId:string|undefined
+              try{demandId=JSON.parse(block.arguments).demandId}catch{}
+              calls.push({name:block.name,demandId})
+            }
+          }
+        }
+        // Match the durable terminal event, not a final-text success marker.
+        if(String(event.type)==='agent/turn/ended'){
+          const data=event.data as {reason?:{kind?:string}}
+          completed=data.reason?.kind==='completed'
+        }
+      }})
+      if(!calls.some(call=>call.name==='requirement_context_analyze'))throw new Error('Agent did not call requirement_context_analyze')
+      const output=JSON.parse(turn.output)
+      process.stdout.write('WORKBENCH_AGENT_PROBE '+JSON.stringify({sessionId:turn.sessionId,inbox,calls,completed,usage:turn.usage,output})+'\n')
+    }else{
     if(phase==='submit')await local.submit({demandId:'local-demand',title:'续约率',commandId:'local-command',idempotencyKey:'local-key',intake:{message:'按月分析续约率，供 BI 使用',sourceRefs:[],attachments:[]}})
     const response=await ctx.tools.execute({
      calls:[{type:'tool-call',id:brandString<ToolCallId>('local-'+phase),name:'requirement_context_analyze',arguments:JSON.stringify({demandId:'local-demand'})}],
@@ -32,6 +59,7 @@ try {
     if(result?.isError||typeof result?.value!=='string')throw new Error('Local analysis failed')
     const output=JSON.parse(result.value)
     process.stdout.write('WORKBENCH_LOCAL_PROBE '+JSON.stringify({phase,fixture:true,authorized:output.authorized,message:output.intake.message,demandId:output.demandId,evidence:output.evidence,readiness:output.readiness})+'\n')
+    }
   }else{
   const entry = [...ctx.loader.entries()].find(candidate => candidate.options.id === 'workbench-requirement-diagnostics')
   if (entry?.fiber === undefined) throw new Error('Workbench Loader entry is missing')
