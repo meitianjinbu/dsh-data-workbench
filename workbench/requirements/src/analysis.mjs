@@ -51,6 +51,7 @@ export function createAnalysisSession({connector,maxCandidates=30}={}) {
  if(!Number.isSafeInteger(maxCandidates)||maxCandidates<1||maxCandidates>200)fail('INVALID_BUDGET')
  const byId=new Map()
  const requestIndex=new Map()
+ const eventLog=new Map()
  return {
   async analyze({principal,demandId,intake,tenantId}={}) {
    const actor=auth(principal,tenantId)
@@ -96,6 +97,10 @@ export function createAnalysisSession({connector,maxCandidates=30}={}) {
     readiness:(evidence.some(x=>x.kind==='ASSET')&&evidence.some(x=>x.kind==='LINEAGE')&&!retrievalFailures.length)?'NEEDS_HUMAN_REVIEW':'BLOCKED_MISSING_CONTEXT',
     authorized:false}
    byId.set(result.id,clone(result))
+   eventLog.set(result.id,requests.map(request=>({
+     eventId:randomUUID(),tenantId:result.tenantId,demandId:result.demandId,
+     type:'collaboration.requested',requestId:request.id,subjectHash:result.subjectHash
+   })))
    for(const request of requests)requestIndex.set(request.id,result.id)
    return clone(result)
   },
@@ -112,8 +117,12 @@ export function createAnalysisSession({connector,maxCandidates=30}={}) {
    if(request.status!=='OPEN')fail('REQUEST_NOT_OPEN')
    request.status='ANSWERED'
    request.response={actorId:actor.actorId,answer}
+   eventLog.get(id).push({eventId:randomUUID(),tenantId:result.tenantId,demandId:result.demandId,
+     type:'collaboration.responded',requestId:request.id,subjectHash:result.subjectHash,actorId:actor.actorId})
+   if(result.requests.length>0&&result.requests.every(x=>x.status==='ANSWERED'))result.stage='READY_FOR_AUTHORIZED_DECISION'
    return clone(request)
   },
-  snapshot(id) {const result=byId.get(id);if(!result)fail('NOT_FOUND');return clone(result)}
+  snapshot(id) {const result=byId.get(id);if(!result)fail('NOT_FOUND');return clone(result)},
+  events(id) {if(!byId.has(id))fail('NOT_FOUND');return clone(eventLog.get(id)||[])}
  }
 }
