@@ -60,6 +60,16 @@ export function inspectPlan(input) {
     || !ids(input.gapIds) || !ids(input.obligationIds)) return result(['INVALID_PLAN_INPUT'])
   if (input.components.length > MAX_COMPONENTS) return result(['COMPONENT_LIMIT'])
   const errors = []
+  // Diagnostic input is not an authoritative Agreement; nevertheless, an
+  // empty plan or ambiguous declared reference never counts as consistent.
+  if (input.components.length === 0 || input.consumptionIds.length === 0) errors.push('EMPTY_PLAN')
+  for (const [items, code] of [
+    [input.consumptionIds, 'DUPLICATE_CONSUMPTION'],
+    [input.gapIds, 'DUPLICATE_GAP'],
+    [input.obligationIds, 'DUPLICATE_OBLIGATION']
+  ]) {
+    if (new Set(items).size !== items.length) errors.push(code)
+  }
   const seen = new Set()
   const covered = new Set()
   const edges = new Map()
