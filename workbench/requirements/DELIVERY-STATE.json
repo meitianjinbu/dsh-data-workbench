@@ -1,0 +1,467 @@
+{
+  "version": 1,
+  "baseline": {
+    "archive": "requirement-spec-v11.zip",
+    "sha256": "e35b64e033a561529d573e5af5212ed5a2af3e06aab29b6a0cf85a6dda6aa24b",
+    "repositoryArchive": "workbench/requirements/spec/v1.1/requirement-spec-v11.zip",
+    "availability": "MISSING_FROM_REPOSITORY"
+  },
+  "state": "FROZEN",
+  "active": "R0",
+  "lastCodeBaseline": "cd9aa07808a66862a074cf08742a531cb14bc198",
+  "lastGreen": {
+    "sha": "964f30ae74e97ee90fe3b4efc3489617cdab36f0",
+    "run": 48323112154
+  },
+  "lastFailure": {
+    "sha": "cd9aa07808a66862a074cf08742a531cb14bc198",
+    "run": 48324463834,
+    "classification": "ENVIRONMENT",
+    "reason": "missing native/system/packages/linux-x64/bin/glibc/system.node; not behavioral RED"
+  },
+  "packages": [
+    {
+      "id": "R0",
+      "status": "IN_PROGRESS",
+      "dependsOn": [],
+      "acceptance": {
+        "test": null,
+        "product": null,
+        "conformance": null
+      }
+    },
+    {
+      "id": "R1",
+      "status": "TODO",
+      "dependsOn": [
+        "R0"
+      ],
+      "acceptance": {
+        "test": null,
+        "product": null,
+        "conformance": null
+      }
+    },
+    {
+      "id": "R2",
+      "status": "TODO",
+      "dependsOn": [
+        "R1"
+      ],
+      "acceptance": {
+        "test": null,
+        "product": null,
+        "conformance": null
+      }
+    },
+    {
+      "id": "R3",
+      "status": "TODO",
+      "dependsOn": [
+        "R2"
+      ],
+      "acceptance": {
+        "test": null,
+        "product": null,
+        "conformance": null
+      }
+    },
+    {
+      "id": "R4",
+      "status": "TODO",
+      "dependsOn": [
+        "R3"
+      ],
+      "acceptance": {
+        "test": null,
+        "product": null,
+        "conformance": null
+      }
+    },
+    {
+      "id": "R5",
+      "status": "TODO",
+      "dependsOn": [
+        "R4"
+      ],
+      "acceptance": {
+        "test": null,
+        "product": null,
+        "conformance": null
+      }
+    }
+  ],
+  "requirements": [
+    {
+      "id": "T01",
+      "expected": "Natural language, no technical required fields",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T02",
+      "expected": "Chat and screenshot facts traceable to originals",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T03",
+      "expected": "Reject inappropriate high-ranked source with evidence",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T04",
+      "expected": "Contract revisions, duplicate and cancelled states",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T05",
+      "expected": "CRM and finance identity distinction",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T06",
+      "expected": "Preserve legitimate negative reversal",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T07",
+      "expected": "Independent sample reveals incorrect grain",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T08",
+      "expected": "Only indispensable business questions",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T09",
+      "expected": "Measurable freshness and failure tolerance",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T10",
+      "expected": "Reject delivery without evidence or authority",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T11",
+      "expected": "Stale confirmation, duplicates, cross-tenant denial",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T12",
+      "expected": "Cross-month counterexample invalidates only related dependencies",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T13",
+      "expected": "Reuse without development",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T14",
+      "expected": "Requester leaves, organizational owner reviews",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T15",
+      "expected": "Human wait, restart and bounded execution",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T16",
+      "expected": "BI-only work package",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T17",
+      "expected": "Application-only work package",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T18",
+      "expected": "Data plus BI dependencies and packages",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T19",
+      "expected": "API protocol and verification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T20",
+      "expected": "Push deduplication, retry, compensation",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T21",
+      "expected": "Temporary export without recurring review",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T22",
+      "expected": "Direct reuse, no development package",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T23",
+      "expected": "Shared metric consistency across components",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T24",
+      "expected": "Wrong dashboard filter fails whole consumption",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T25",
+      "expected": "Upstream change invalidates locally",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T26",
+      "expected": "Indirect consumption is not inherently valueless",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "T27",
+      "expected": "Responsibility review when requester leaves",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "DB01",
+      "expected": "Local SQLite zero external database startup",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "DB02",
+      "expected": "Both database initialization/migrations",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "DB03",
+      "expected": "Original input and attachments",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "DB04",
+      "expected": "State/outbox rollback",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "DB05",
+      "expected": "Idempotency",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "DB06",
+      "expected": "CAS revision",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "DB07",
+      "expected": "Tenant and service isolation",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "DB08",
+      "expected": "Immutable baseline",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "DB09",
+      "expected": "Restart recovery",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "DB10",
+      "expected": "Shared driver contract suite",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "DB11",
+      "expected": "Migration history preserved",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "DB12",
+      "expected": "DSH session correlation/recovery",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "DB13",
+      "expected": "Failure never success",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "DB14",
+      "expected": "Idempotent event consumption",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "G01",
+      "expected": "Canonical specification available to every developer; exact bytes verified",
+      "owner": "R0",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "G02",
+      "expected": "Native System, Typert, Agent/Tool/Session, stop/resume and launcher qualification",
+      "owner": "R0",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "G03",
+      "expected": "One business authority; no process-local collaboration authority; both DB contracts",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "G04",
+      "expected": "Versioned schema enforcement, typed artifacts, stable error contract",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "G05",
+      "expected": "Trusted project/actor/delegation scope and explicit assignment",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "G06",
+      "expected": "AI chooses investigation strategy; fixed keyword/search path is prototype only",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "G07",
+      "expected": "Typed professional tools and independent verification; candidates distinct from evidence",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "G08",
+      "expected": "Durable human wait/decision, no implicit signature",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "G09",
+      "expected": "Formal agreement, delivery dependencies and work packages",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "G10",
+      "expected": "Independent consumption and localized invalidation",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "G11",
+      "expected": "Accessible user operation path and business acceptance, measured proxy cost",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "G12",
+      "expected": "Second structurally different case rejects renewal-specific overfit",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": []
+    }
+  ]
+}

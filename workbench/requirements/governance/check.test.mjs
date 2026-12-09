@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {validate} from './check.mjs';
+const baseline=JSON.parse(readFileSync(new URL('../DELIVERY-STATE.json',import.meta.url),'utf8'));
+const edit=f=>{const s=structuredClone(baseline);f(s);return validate(s)};
+test('frozen initial inventory structurally valid',()=>assert.deepEqual(validate(baseline),[]));
+test('cannot omit original acceptance case',()=>assert.ok(edit(s=>s.requirements=s.requirements.filter(r=>r.id!=='T24')).includes('REQUIREMENT_INVENTORY_DRIFT')));
+test('cannot replace pinned archive hash',()=>assert.ok(edit(s=>s.baseline.sha256='fake').includes('SPEC_BASELINE_CHANGED')));
+test('cannot mark requirement accepted without all three evidence kinds',()=>assert.ok(edit(s=>s.requirements[0].status='ACCEPTED').includes('MISSING_REQUIREMENT_EVIDENCE:T01')));
+test('cannot start dependent package before predecessor acceptance',()=>assert.ok(edit(s=>s.packages[1].status='IN_PROGRESS').includes('PREMATURE_PACKAGE:R1')));
+test('cannot unfreeze without archive and R0 evidence',()=>assert.ok(edit(s=>s.state='ACTIVE').includes('UNFREEZE_WITHOUT_BASELINE')));
+test('cannot accept R0 with no test/product/conformance evidence',()=>assert.ok(edit(s=>s.packages[0].status='ACCEPTED').includes('INCOMPLETE_ACCEPTANCE:R0')));
+test('cannot claim completion while packages outstanding',()=>assert.ok(edit(s=>s.state='COMPLETE').includes('FALSE_COMPLETION')));

@@ -1,3 +1,13 @@
+# Data Workbench Requirement Engineering
+
+**Current state: FROZEN / R0 recovery.** Read [AGENTS.md](AGENTS.md), [DELIVERY-CONTROLS.md](DELIVERY-CONTROLS.md), [DELIVERY-STATE.json](DELIVERY-STATE.json), original V1.1 (repository archive still missing), [P0-P4-ACCEPTANCE-PLAN.md](P0-P4-ACCEPTANCE-PLAN.md) and [DESIGN-TO-CODE-MATRIX.md](DESIGN-TO-CODE-MATRIX.md).
+
+Current code contains partial diagnostic, SQLite demand/intake transaction, PG command/collaboration and DSH local fixture integrations, not a complete product. Last GREEN 964f30ae CI 48323112154; latest Agent test cd9aa078 CI 48324463834 fails missing system.node, environment failure, not expected behavioral RED. No real enterprise connectors, shared DB acceptance, authoritative agreement, complete collaboration or P0–P4 product acceptance. Historical scoped engineering acceptance is preserved, not a release claim.
+
+Controls: node workbench/requirements/governance/check.mjs; node --test workbench/requirements/governance/check.test.mjs. Structural gate is not product acceptance or branch protection. Do not resume feature development before R0 release.
+
+## Historical README (preserved for provenance, not current instructions)
+
 # Data Workbench Requirement Engineering — DSH P0
 
 This source-tree plugin is a **diagnostic implementation slice**, not a second Agent Runtime. It follows docs/architecture.md, docs/cookbook/adding-a-tool.md and V1.1 Requirement Spec supplied in the ChatGPT Space conversation.

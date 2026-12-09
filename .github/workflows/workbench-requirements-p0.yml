@@ -28,6 +28,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  delivery-controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '^24.22.3'
+          package-manager-cache: false
+      - name: Verify delivery state and specification inventory
+        run: node workbench/requirements/governance/check.mjs
+      - name: Verify governance negative controls
+        run: node --test workbench/requirements/governance/check.test.mjs
+
   domain-unit:
     runs-on: ubuntu-latest
     timeout-minutes: 5
