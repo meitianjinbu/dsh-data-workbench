@@ -29,7 +29,7 @@ CI: https://github.com/meitianjinbu/dsh-data-workbench/actions/runs/48276763132
 | Node unit tests | **25 passed, 0 failed**, including 12 command tests and 13 previous diagnostics tests |
 | DSH native tool | **SUCCESS**; actual Cordis registration, dispatch, malformed JSON, fiber disposal |
 | Shipped DSH headless Loader | **SUCCESS**; keyless production-profile composition, plugin invocation |
-| PostgreSQL transaction/persistence | **NOT RUN / NOT IMPLEMENTED** |
+| PostgreSQL DDL / transaction constraints | **PASS** in PostgreSQL 16, CI run 48277588628; application transaction adapter **NOT IMPLEMENTED** |
 | Tenant authorization gateway | **NOT RUN / NOT IMPLEMENTED** |
 | True restart, human answer binding, job resume | **NOT RUN / NOT IMPLEMENTED** |
 | Agreement baseline, data/service/BI component execution, consumer acceptance | **NOT RUN / NOT IMPLEMENTED** |
@@ -44,6 +44,17 @@ CI: https://github.com/meitianjinbu/dsh-data-workbench/actions/runs/48276763132
 5. The domain store is not yet wired to model-facing mutable tools; DSH tool diagnostics remain strictly `canCommit:false`.
 6. The full DSH source build/typecheck and all unrelated upstream CI jobs are not part of the three focused green checks. No full application delivery is asserted.
 
-## Next acceptance target
+## PostgreSQL constraints and SQL execution evidence
 
 Implement PostgreSQL-backed aggregate and command receipts + transactional outbox; seed two tenants and run simultaneous requests, crash/restart replay, permission negatives, stale revision conflict and event delivery deduplication using real database transactions. Next build an authorized human clarification/confirmation flow and one complete Business Intent -> BP review -> Agreement -> multi-form handoff -> independent consumption verification -> feedback scenario. The stage remains OPEN until reproducible E2E artifacts satisfy these gates.
+
+## PostgreSQL validation (2026-12-09)
+
+- Tests were authored first in `f2e4566`; PostgreSQL CI was wired in `9f7dac7`.
+- Migration `2db7641` added selectively persisted Demand/Issue/CollaborationRequest, immutable artifact revisions and audit/verification records, dependency edges, tenant-scoped command receipts and a transactional outbox table.
+- PostgreSQL CI initially failed at `076a3ab` because three RLS test blocks had malformed dollar quoting; repaired with `1036f43`. This was a test fixture syntax issue, confirmed by actual PostgreSQL logs.
+- **Final verified run**: https://github.com/meitianjinbu/dsh-data-workbench/actions/runs/48277588628 at commit `1036f431053e82e5b96447ab8a7dbece62bd7ac5`. `domain-unit`, `native-tool`, `shipped-profile`, `postgres-contract` all **SUCCESS**.
+- `postgres-contract` ran PostgreSQL 16, executed `001_initial.sql` and `tests/persistence.sql`, and returned `P1_POSTGRES_CONSTRAINTS_PASS`. Validated tenant-qualified foreign-key rejection, append-only artifact changes, tenant-scoped idempotency uniqueness, optimistic revision predicate, transaction/outbox rollback, outbox payload immutability and delivery metadata updates, and row-level tenant filtering with a **non-owner database role**.
+- **Limits:** PostgreSQL SQL constraints have been validated, but there is no production query adapter wiring command semantics to PostgreSQL transactions; `SET LOCAL workbench.tenant_id` must come from a trusted authenticated gateway, not caller or model arguments. Superuser bypass, DB roles, migrations, concurrency and process restart still need separate production-hardening validation.
+
+The P1 stage remains **OPEN**. Do not merge based on this successful SQL constraint test alone.
