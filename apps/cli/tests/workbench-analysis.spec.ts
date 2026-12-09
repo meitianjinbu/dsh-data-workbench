@@ -176,3 +176,58 @@ describe('DSH cancellation contract',()=>{
   }finally{await ctx.fiber.dispose()}
  })
 })
+
+describe('analysis native deadline contract',()=>{
+ it('uses DSH timeout policy and waits for connector cleanup before returning TOOL_TIMEOUT',async()=>{
+  const ctx=new Context()
+  const controller=new AbortController()
+  const seen:string[]=[]
+  let cleaned=false
+  let watchdog:ReturnType<typeof setTimeout>|undefined
+  try{
+   const timeoutPolicy=await import('../../../packages/guard/timeout-policy/src/index.ts')
+   await ctx.plugin(PersistedSessionDataService)
+   await ctx.plugin(SessionProjectionRegistry)
+   await ctx.plugin(SystemPrompt)
+   await ctx.plugin(ToolRuntime)
+   await ctx.plugin(NativeToolRegistry)
+   await ctx.plugin(timeoutPolicy)
+   await ctx.plugin(createRequirementAnalysisPlugin({
+    timeoutMs:30,
+    connector:{async search({kind,signal}){
+     seen.push(kind)
+     await new Promise<void>((resolve,reject)=>{
+      if(!signal){reject(new Error('missing signal'));return}
+      const cancelled=()=>{
+       signal.removeEventListener('abort',cancelled)
+       // The connector owns cleanup and only settles afterwards.
+       queueMicrotask(()=>{cleaned=true;reject(signal.reason)})
+      }
+      if(signal.aborted)cancelled()
+      else signal.addEventListener('abort',cancelled,{once:true})
+     })
+     return []
+    }},
+    resolvePrincipal:()=>({tenantId:'t1',actorId:'b',roles:['BUSINESS']}),
+    loadInitialIntake:()=>({message:'Need KPI',sourceRefs:[],attachments:[]})
+   }))
+   // Bound the RED case too: a missing native deadline must not hang CI.
+   watchdog=setTimeout(()=>controller.abort({kind:'user'}),500)
+   const result=await ctx.tools.execute({
+    calls:[{type:'tool-call',id:brandString<ToolCallId>('analysis-deadline'),name:'requirement_context_analyze',arguments:JSON.stringify({demandId:'d1'})}],
+    signal:controller.signal
+   })
+   const outcome=result.results[0]?.result
+   expect(outcome?.isError).toBe(true)
+   if(!outcome?.isError)throw new Error('Expected timeout')
+   expect(outcome.error.info).toMatchObject({name:'ToolTimeoutError',code:'TOOL_TIMEOUT'})
+   expect(controller.signal.aborted).toBe(false)
+   expect(cleaned).toBe(true)
+   expect(seen).toEqual(['HISTORY'])
+  }finally{
+   if(watchdog)clearTimeout(watchdog)
+   controller.abort()
+   await ctx.fiber.dispose()
+  }
+ })
+})
