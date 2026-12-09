@@ -35,8 +35,11 @@ export interface TrustedPrincipal {
   roles: string[]
 }
 export interface AnalysisPluginDependencies {
-  /** Must validate access for every returned source and every requested tenant. */
+  /** Must enforce source ACLs, honor the supplied signal, and settle only after cleanup.
+   * DSH uses cooperative cancellation; non-cooperative adapters are not admissible. */
   connector: AnalysisConnector
+  /** Host-owned cooperative deadline, enforced by DSH's native timeout policy. */
+  timeoutMs?: number
   /** Optional host-authorized source loader. When supplied, model intake is ignored. */
   loadInitialIntake?: (principal: TrustedPrincipal, demandId: string) => Promise<unknown> | unknown
   /** Derive from verified host/session gateway, never from tool arguments. */
@@ -52,6 +55,10 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
     || typeof deps.resolvePrincipal !== 'function') {
     throw new Error('Workbench analysis requires trusted connector and identity resolver')
   }
+  const timeoutMs=deps.timeoutMs ?? 30000
+  if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>300000) {
+    throw new Error('INVALID_ANALYSIS_TIMEOUT')
+  }
   const analysis=createAnalysisSession({connector:deps.connector})
   return {
     name:'workbench-professional-analysis',
@@ -59,6 +66,7 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
     apply(ctx: Context) {
       ctx.tools.register(defineTool({
         name:'requirement_context_analyze',
+        timeoutMs,
         description:'Investigate a rich initial business requirement using permission-checked historical requirements, data assets, lineage, and verified engineering practices. Return provisional evidence and business/BP clarification requests. Never sign or baseline a contract.',
         parameters:{
           demandId:{type:'string',required:true},
