@@ -73,3 +73,39 @@ describe('Workbench professional analysis uses actual DSH tool registry',()=>{
   }finally{await ctx.fiber.dispose()}
  })
 })
+
+describe('persisted requirement analysis entry',()=>{
+ it('uses stored intake, rejects unowned demand and never trusts model replacement',async()=>{
+  const ctx=new Context()
+  const queries:string[]=[]
+  const principal={tenantId:'t1',actorId:'business',roles:['BUSINESS']}
+  const {createSqliteReviewGateway}=await import('../../../workbench/requirements/src/sqlite-gateway.mjs')
+  const gateway=createSqliteReviewGateway({path:':memory:',authenticate:()=>principal})
+  try{
+   await gateway.submitDemand({},{
+    demandId:'stored',title:'续约率',commandId:'c1',idempotencyKey:'k1',
+    intake:{message:'原始需求：按月分析续约率',sourceRefs:[],attachments:[]}
+   })
+   await ctx.plugin(PersistedSessionDataService)
+   await ctx.plugin(SessionProjectionRegistry)
+   await ctx.plugin(SystemPrompt)
+   await ctx.plugin(ToolRuntime)
+   await ctx.plugin(NativeToolRegistry)
+   await ctx.plugin(createRequirementAnalysisPlugin({
+    connector:{async search({query}){queries.push(query);return []}},
+    resolvePrincipal:()=>principal,
+    loadInitialIntake:(actor,demandId)=>gateway.getInitialIntake(actor,{demandId})
+   }))
+   const invoke=async(demandId:string)=>ctx.tools.execute({
+    calls:[{type:'tool-call',id:brandString<ToolCallId>('stored-'+demandId),
+     name:'requirement_context_analyze',arguments:JSON.stringify({demandId,intakeJson:JSON.stringify({message:'model replacement',sourceRefs:[],attachments:[]})})}],
+    signal:new AbortController().signal
+   })
+   const result=await invoke('stored')
+   expect(result.results[0]?.result.isError).toBe(false)
+   expect(queries).toEqual(Array(5).fill('原始需求：按月分析续约率'))
+   expect((await invoke('missing')).results[0]?.result.isError).toBe(true)
+   expect(queries).toHaveLength(5)
+  }finally{await ctx.fiber.dispose();gateway.close()}
+ })
+})
