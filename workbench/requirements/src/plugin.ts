@@ -1,13 +1,74 @@
-/** Optional native Cordis diagnostic tool; no external permissions or mutation. */
+/** Native Cordis diagnostics; explicitly opted-in headless fixture composition. */
 import type { Context } from '@deepseek-ai/cordis'
+import { isAbsolute } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { inspectPlan } from './domain.mjs'
 
 export const name = 'data-workbench-requirement-diagnostics'
 export const inject = ['tools']
 
-/** Register the V1.1 read-only planning diagnostic on the existing DSH registry. */
-export function apply(ctx: Context): void {
+interface LocalConfig {
+  mode?: 'LOCAL_FIXTURE'
+  databasePath?: string
+}
+interface LocalFixtureService {
+  readonly mode: 'LOCAL_FIXTURE'
+  submit(request: unknown): Promise<unknown>
+}
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    workbenchLocal: LocalFixtureService
+  }
+}
+
+/** Mount only diagnostics by default. Local fixture is a trusted single-user
+ * headless composition, never a production identity provider or public API. */
+export async function apply(ctx: Context, config: LocalConfig = {}): Promise<void> {
+  if (config.mode !== undefined) {
+    const profile = ctx.get('profileContext') as {name?: string} | undefined
+    if (config.mode !== 'LOCAL_FIXTURE' || profile?.name !== 'headless'
+      || typeof config.databasePath !== 'string' || !isAbsolute(config.databasePath)) {
+      throw new Error('INVALID_LOCAL_FIXTURE_COMPOSITION')
+    }
+    const { createSqliteReviewGateway } = await import('./sqlite-gateway.mjs')
+    const { createRequirementAnalysisPlugin } = await import('./analysis-tool.ts')
+    const principal = Object.freeze({
+      tenantId: 'local-fixture', actorId: 'local-business', roles: Object.freeze(['BUSINESS']),
+    })
+    // The gateway accepts only this private in-process host capability.
+    // No model argument or service request can supply a principal.
+    const hostCapability = Object.freeze({})
+    const gateway = createSqliteReviewGateway({
+      path: config.databasePath,
+      authenticate: (context: unknown) => context === hostCapability ? principal : null,
+    })
+    ctx.effect(() => () => gateway.close(), 'workbench.localFixture.close')
+    await ctx.plugin(createRequirementAnalysisPlugin({
+      connector: {
+        async search({ signal }) {
+          signal?.throwIfAborted()
+          // No enterprise connector is configured. Never manufacture evidence.
+          return []
+        },
+      },
+      resolvePrincipal: () => principal,
+      async loadInitialIntake(actor, demandId, signal) {
+        signal.throwIfAborted()
+        if (actor.tenantId !== principal.tenantId || actor.actorId !== principal.actorId
+          || actor.roles.length !== 1 || actor.roles[0] !== 'BUSINESS') {
+          throw new Error('FORBIDDEN')
+        }
+        const intake = await gateway.getInitialIntake(hostCapability, { demandId })
+        signal.throwIfAborted()
+        return intake
+      },
+    }))
+    ctx.provide('workbenchLocal', Object.freeze({
+      mode: 'LOCAL_FIXTURE' as const,
+      submit: (request: unknown) => gateway.submitDemand(hostCapability, request),
+    }))
+  }
+
   ctx.tools.register(defineTool({
     name: 'requirement_plan_diagnostics',
     description: 'Inspect a multi-form requirement delivery proposal. Local diagnostics only; NOT an authorization, Agreement baseline or acceptance decision.',
