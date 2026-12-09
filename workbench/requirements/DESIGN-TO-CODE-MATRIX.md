@@ -1,0 +1,26 @@
+# V1.1 设计 ↔ 代码 ↔ 测试追踪矩阵
+
+本矩阵以 ChatGPT Space 原始 `requirement-spec-v11.zip` 中的 `implementation.md`、`domain.schema.json` 为约束，以用户确认的“业务—AI—数据 BP 三方协作、业务首次提供尽量多的信息、AI 必须使用历史需求/资产/血缘/经验风险”作为新增实现目标。**没有具体企业 API 或真实数据时不得把 fixture 检索说成生产能力。**
+
+| 设计约束 | 已提交的实现 | 测试与状态 | 不得跳过的缺口 |
+| --- | --- | --- | --- |
+| T01 业务自然语言直接启动，不要求技术字段 | `src/commands.mjs`；`src/analysis.mjs` 接收丰富 message、sourceRefs、attachments | `tests/commands.test.mjs`、`tests/analysis.test.mjs` | 当前 PostgreSQL command 只保存 title；完整首次输入要持久化至 SourceMaterial + BusinessIntent、保留附件原始定位 |
+| T02 引用聊天/截图/文档来源 | `analysis.mjs` 保留原文、版本与 locator；产出证据引用 | T02 fixture 用例；无 OCR/真实文件内容处理 | 接入多模态加工模块、附件权限、内容哈希及逐段引用 |
+| 历史需求相似性与有效版本 | `createAnalysisSession({connector})` 的 HISTORY 检索；拒绝 stale/unauthorized | 历史需求 fixture、来源版本断言 | 接入实际历史需求服务、按租户权限过滤、合同有效状态与版本算法 |
+| 数据资产/指标/语义检索 | ASSET 检索，来源/状态/权限/版本检查 | T03 高分但废弃资产拒绝；缺失资产阻塞 | 资产平台、BI Semantic Layer / Ontology 的真实 API；字段/粒度/指标实体结构化解析 |
+| 数据血缘/影响范围 | LINEAGE 检索并提供来源，缺少血缘阻塞 | 无血缘源的失败场景 | Flink、Fluss、DataWorks、BI 的实际 lineage adapter 与影响传播 |
+| 工程经验风险 | EXPERIENCE 检索（只接受 ACTIVE/VERIFIED）；初步合同版本、统计粒度/去重风险候选 | 经验 fixture 与 BP 归属测试 | 可版本化工程规则库、规则适用性评估、真实数据 profile/试算独立验证；不能把正则候选当专业结论 |
+| 必问业务问题最少化 | 风险按 BUSINESS / DATA_BP 分流；业务只确认业务口径，BP 审核粒度和资产 | T08 1 个聚合业务请求、1 个 BP 审查请求 | 自适应问题选择、可回答性/信息增益排序、历史已确认结论的复用 |
+| AI、业务、BP 三方协作 | `analysis.mjs` 生成 Issue / CollaborationRequest；`respond()` 基于版本+哈希匹配角色，记录 requested/responded 事件 | 正常/越权/过期/重复答复；所有请求完成则进入待正式决策阶段 | 请求/回复状态尚是进程内 Map；需要持久化、通知渠道、等待/恢复、BP 身份绑定、明确业务和 BP 最终确认权 |
+| DSH 原生扩展，不自建 Agent Loop | `analysis-tool.ts` 用 DSH `defineTool` 和 `ctx.tools.register`，主机传入 source connector + trusted principal resolver | `apps/cli/tests/workbench-analysis.spec.ts` DSH 原生服务集成测试 | 真实部署的可信 gateway、Profile 注册、权限服务、工作任务恢复 |
+| 鉴权独立于 AI | model tool 不接收 Principal；凭可信 host 的 `resolvePrincipal`；拒绝权限不明来源 | 模型参数试图伪造身份、缺少身份的拒绝测试 | **生产级统一权限网关/DB 受限账号尚未接入**。不允许用客户端自填角色或 GUC 冒充鉴权 |
+| 可信度与证据判定 | 来源拥有 access/status/revision/locator；明确标记 RETRIEVED_NOT_VERIFIED | 不可访问对象不出现在响应；缺证据阻塞 | 来源签名、过期时间、血缘版本一致性、主动专业工具校验，需避免高分错表 |
+| 权威提交/验收 | `db/002_command_api.sql` 仅 pre-baseline 命令；模型端输出始终非权威 | PostgreSQL 事务/并发/重连；正式门禁拒绝 | Agreement 版本绑定、真实人工签署、独立组件与最终消费验收、T01–T27 端到端 |
+
+## 状态门禁
+
+1. **设计对齐**：本文件明确指出每项设计的代码、测试与残余缺口；无代码不得声称实现。
+2. **专业检索**：当前只有**接口与合成 fixture**。还没有连接真实企业历史需求/资产/血缘/经验库。任何 demo 都必须显式显示“检索未连接”或“证据待验证”，不得凭模型常识编造。
+3. **协作**：当前的状态机仍为测试内存版，不能把聊天回复自动升级为正式业务批准。需要 PostgreSQL collaboration_request / decision / source_material 持久化、可信身份、等待恢复。
+4. **质量**：新增用例须在真实 GitHub CI 跑通，并与原生 DSH 工具/真实 Profile/数据库测试同版本验证。专业风险正确性必须使用独立样本和真实工具验证，而不是模型自评分。
+5. **最终验收**：只有真实业务入口、跨系统证据、业务/BP 正式协作、数据契约、组件交接、整体验收、反例反馈均通过，才允许 V1.1 完整验收；本轮代码并未达到。
