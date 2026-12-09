@@ -26,8 +26,8 @@ LANGUAGE plpgsql AS $$
 DECLARE
   ident record;
   fingerprint text;
-  previous command_receipt%ROWTYPE;
-  created demand%ROWTYPE;
+  previous workbench.command_receipt%ROWTYPE;
+  created workbench.demand%ROWTYPE;
   event_id uuid;
   envelope jsonb;
 BEGIN
@@ -87,8 +87,8 @@ LANGUAGE plpgsql AS $$
 DECLARE
   ident record;
   fingerprint text;
-  previous command_receipt%ROWTYPE;
-  item demand%ROWTYPE;
+  previous workbench.command_receipt%ROWTYPE;
+  item workbench.demand%ROWTYPE;
   event_id uuid;
   envelope jsonb;
   permitted boolean;
