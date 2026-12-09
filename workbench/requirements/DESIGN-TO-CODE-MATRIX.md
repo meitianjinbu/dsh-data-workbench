@@ -36,3 +36,14 @@
 | 数据库版本与协作状态可追溯 | Analysis artifact_revision、collaboration_request、command_receipt、outbox_event | PostgreSQL 回连重放、事件唯一性、非法动作拒绝 | 把 `analysis.mjs` 的运行期会话映射到持久化审查命令，以及生产级多角色任务交接 |
 
 验证基线：`2edfc46c18b1c57ac00cd56f3db950750d768c78`，GitHub Actions https://github.com/meitianjinbu/dsh-data-workbench/actions/runs/48284786136，**46/46 Node 测试通过，4/4 CI 作业成功**。这证明了数据库恢复与独立应用边界的技术子链路，不等于业务到最终消费验收的端到端通过。用户要求的闭环仍须接入真实专业检索与企业身份网关后完成。
+
+
+## 2026-12-09 SQLite prebaseline GREEN and runtime baseline
+
+- DSH source baseline: version 0.2.3-alpha.4 in repository; existing SQLite backend exposes KV only and domain open loads all records. Requirement relational storage remains isolated; no DSH Core changes.
+- CI baseline `f9fdfe1c277e972658e3d5cde2a9c0d1c37235bf`: https://github.com/meitianjinbu/dsh-data-workbench/actions/runs/48308011108, 49/49 Node tests and 4/4 jobs passed, actual Node v24.22.3.
+- `src/sqlite-commands.mjs` and `tests/sqlite-commands.test.mjs`: file reopen, replay, stale revision, tenant and actor isolation, formal gate rejection, injected outbox write failure with rollback. These are prebaseline command slices, not full DB01–DB14 acceptance or PostgreSQL parity.
+- Existing PostgreSQL submit_demand has optional InitialIntake JSON artifact; verify gateway wiring and SourceMaterial/BusinessIntent mapping rather than reimplementing blindly.
+- Remaining: complete intake persistence, migrations beyond v1, direct FK negative tests, shared cross-driver contract tests, durable collaboration and DSH host integration. No M1 product acceptance yet.
+- Development runtime: Node 24.22.3 verified in CI; root engines unchanged; pnpm pinned by root packageManager. Use this version for reproducible development. Do not downgrade DSH for a mismatched local container.
+- Concurrent changes: reread HEAD before edits, pin source SHA, reject stale base and reconcile before retry; no force push. A paused scheduler is not a distributed lock.
