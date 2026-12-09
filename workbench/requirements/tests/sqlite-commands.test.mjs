@@ -60,3 +60,76 @@ test('DB04/13 actual database write failure rolls back demand and receipt', () =
     assert.equal(store.events(business, 'd1').length, 1)
   } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
+
+const intake = { message: '续约率按有效合同统计，部分续约另行确认', sourceRefs: [{ id: 'chat-1', locator: 'message:3' }], attachments: [{ id: 'file-1', locator: 'page:2' }] }
+const rich = { ...input, payload: { ...input.payload, intake } }
+
+test('DB03 intake is persisted separately, unchanged after restart, and protected by identity', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'requirement-intake-'))
+  const path = join(dir, 'requirements.db')
+  let store
+  try {
+    store = createSqliteDemandStore(path)
+    const first = store.submit(business, rich)
+    store.close()
+    store = createSqliteDemandStore(path)
+    assert.deepEqual(store.getInitialIntake(business, 'd1'), intake)
+    assert.deepEqual(store.submit(business, rich), first)
+    rejects('FORBIDDEN', () => store.getInitialIntake({ ...business, actorId: 'other' }, 'd1'))
+    rejects('NOT_FOUND', () => store.getInitialIntake(alien, 'd1'))
+    rejects('IDEMPOTENCY_CONFLICT', () => store.submit(business, { ...rich, payload: { ...rich.payload, intake: { ...intake, message: 'changed' } } }))
+    store.advance(bp, advance)
+    assert.deepEqual(store.getInitialIntake(bp, 'd1'), intake)
+  } finally { store?.close(); rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('DB03/04/08 immutable intake has tenant FK and rolls back with the demand', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'requirement-intake-'))
+  const path = join(dir, 'requirements.db')
+  let store, inspector
+  try {
+    store = createSqliteDemandStore(path)
+    inspector = new DatabaseSync(path)
+    inspector.exec('PRAGMA foreign_keys=ON')
+    inspector.exec("CREATE TRIGGER fail_outbox BEFORE INSERT ON outbox_event BEGIN SELECT RAISE(ABORT, 'injected failure'); END;")
+    assert.throws(() => store.submit(business, rich), /injected failure/)
+    assert.equal(inspector.prepare('SELECT count(*) AS n FROM initial_intake').get().n, 0)
+    inspector.exec('DROP TRIGGER fail_outbox')
+    store.submit(business, rich)
+    assert.throws(() => inspector.exec("UPDATE initial_intake SET content='{}'"), /immutable/i)
+    assert.throws(() => inspector.exec("DELETE FROM initial_intake"), /immutable/i)
+    assert.throws(() => inspector.prepare('INSERT INTO initial_intake(tenant_id,demand_id,content) VALUES(?,?,?)').run('b','d1',JSON.stringify(intake)), /FOREIGN KEY/)
+    assert.deepEqual(store.getInitialIntake(business,'d1'), intake)
+  } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('DB11 upgrade v1 database preserves original demand, receipt and event', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'requirement-upgrade-'))
+  const path = join(dir, 'requirements.db')
+  let store, inspector
+  try {
+    store = createSqliteDemandStore(path)
+    const first = store.submit(business, input)
+    store.close()
+    // Reconstruct the previous schema from the unchanged v1 tables.
+    inspector = new DatabaseSync(path)
+    inspector.exec('DROP TABLE initial_intake; PRAGMA user_version=1;')
+    inspector.close(); inspector = undefined
+    store = createSqliteDemandStore(path)
+    assert.deepEqual(store.submit(business,input),first)
+    assert.equal(store.events(business,'d1').length,1)
+    assert.equal(store.getInitialIntake(business,'d1'),null)
+    store.close()
+    inspector = new DatabaseSync(path)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,2)
+  } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('DB03 malformed intake is rejected without partial creation', () => {
+  const store = createSqliteDemandStore(':memory:')
+  try {
+    rejects('INVALID_INTAKE', () => store.submit(business,{ ...rich,payload:{...rich.payload,intake:{message:' ',sourceRefs:[],attachments:[]}} }))
+    assert.equal(store.eventCount(),0)
+    rejects('NOT_FOUND',()=>store.get(business,'d1'))
+  } finally {store.close()}
+})
