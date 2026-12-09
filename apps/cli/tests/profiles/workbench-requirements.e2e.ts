@@ -47,3 +47,29 @@ describe('Workbench on shipped DSH profile', () => {
     }
   }, 110_000)
 })
+
+describe('Workbench local fixture composition on shipped DSH profile',()=>{
+ it('submits natural language, analyzes persisted intake, and reopens across processes',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'workbench-local-profile-'))
+  try{
+   const database=join(dir,'requirements.db')
+   const subjectPatch=join(dir,'local.patch.yml')
+   await writeFile(subjectPatch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,
+    config:{mode:'LOCAL_FIXTURE',databasePath:database}}]}]))
+   const run=async(phase:string)=>runLoaderSmoke({
+    label:'workbench-local-'+phase,tempDirPrefix:'workbench-local-run-',binScript:driver,libBinScript:driver,
+    binArgs:[basePatch,subjectPatch,phase],configPath:subjectPatch,tsconfigPath:tsconfig,
+    mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1'}
+   })
+   for(const phase of ['submit','reopen']){
+    const {stdout}=await run(phase)
+    const line=stdout.split('\n').find(value=>value.startsWith('WORKBENCH_LOCAL_PROBE '))
+    expect(line).toBeDefined()
+    const evidence=JSON.parse(line!.slice('WORKBENCH_LOCAL_PROBE '.length))
+    expect(evidence).toMatchObject({phase,fixture:true,authorized:false,message:'按月分析续约率，供 BI 使用',demandId:'local-demand'})
+    expect(evidence.evidence).toEqual([])
+    expect(evidence.readiness).toBe('BLOCKED_MISSING_CONTEXT')
+   }
+  }finally{await rm(dir,{recursive:true,force:true})}
+ },200000)
+})
