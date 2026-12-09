@@ -1,0 +1,35 @@
+name: Workbench requirement P0 diagnostics
+
+on:
+  pull_request:
+    paths:
+      - 'workbench/requirements/**'
+      - '.github/workflows/workbench-requirements-p0.yml'
+  push:
+    branches:
+      - 'feat/requirement-spec-v11-p0'
+    paths:
+      - 'workbench/requirements/**'
+      - '.github/workflows/workbench-requirements-p0.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workbench-p0-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  domain-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '^24.22.3'
+          package-manager-cache: false
+      - name: Test requirement diagnostic rules (no model or secrets)
+        run: node --test workbench/requirements/tests/domain.test.mjs

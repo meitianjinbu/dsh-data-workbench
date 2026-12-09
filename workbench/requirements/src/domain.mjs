@@ -30,6 +30,8 @@ export const requiredFields = {
 const actions = new Set(['REUSE', 'CONFIGURE', 'EXTEND', 'CREATE'])
 const workScopes = new Set(['NONE', 'DATA', 'SERVICE', 'BI', 'APPLICATION', 'CONFIGURATION', 'FULFILLMENT'])
 const lifecycles = new Set(['ONE_OFF', 'TIME_BOUND', 'CONTINUOUS'])
+// Bound diagnostic work; this is not a quota or authorization policy.
+const MAX_COMPONENTS = 128
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const nonempty = value => typeof value === 'string' && value.trim().length > 0
 const ids = value => Array.isArray(value) && value.every(nonempty)
@@ -56,6 +58,7 @@ export function inspectPlan(input) {
   })
   if (!record(input) || !Array.isArray(input.components) || !ids(input.consumptionIds)
     || !ids(input.gapIds) || !ids(input.obligationIds)) return result(['INVALID_PLAN_INPUT'])
+  if (input.components.length > MAX_COMPONENTS) return result(['COMPONENT_LIMIT'])
   const errors = []
   const seen = new Set()
   const covered = new Set()

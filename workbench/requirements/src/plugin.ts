@@ -24,6 +24,15 @@ export function apply(ctx: Context): void {
     },
     isConcurrencySafe: () => true,
     async execute({ planJson }) {
+      if (Buffer.byteLength(planJson, 'utf8') > 131072) {
+        return JSON.stringify({
+          kind: 'NON_AUTHORITATIVE_DIAGNOSTIC',
+          errors: ['INPUT_TOO_LARGE'],
+          workPackages: [],
+          planConsistent: false,
+          canCommit: false
+        })
+      }
       try {
         return JSON.stringify(inspectPlan(JSON.parse(planJson)))
       } catch (error) {

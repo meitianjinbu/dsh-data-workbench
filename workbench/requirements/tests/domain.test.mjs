@@ -82,3 +82,13 @@ test('component pass does not guarantee consumption pass', () => {
   assert.equal(consumptionAccepted(['PASS'], []), false)
   assert.equal(consumptionAccepted(['PASS'], ['PASS']), true)
 })
+
+test('bounded diagnostic rejects oversized component arrays without evaluating them', () => {
+  const many = Array.from({ length: 129 }, (_, index) => ({ id: 'c' + index }))
+  assert.deepEqual(inspectPlan({ components: many, consumptionIds: [], gapIds: [], obligationIds: [] }).errors, ['COMPONENT_LIMIT'])
+})
+
+test('misleading component PASS without consumption verdict never passes acceptance', () => {
+  assert.equal(consumptionAccepted(['PASS', 'PASS'], ['UNKNOWN']), false)
+  assert.equal(consumptionAccepted(['PASS', 'FAIL'], ['PASS']), false)
+})
