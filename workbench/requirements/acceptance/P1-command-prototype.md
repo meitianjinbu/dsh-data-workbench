@@ -58,3 +58,22 @@ Implement PostgreSQL-backed aggregate and command receipts + transactional outbo
 - **Limits:** PostgreSQL SQL constraints have been validated, but there is no production query adapter wiring command semantics to PostgreSQL transactions; `SET LOCAL workbench.tenant_id` must come from a trusted authenticated gateway, not caller or model arguments. Superuser bypass, DB roles, migrations, concurrency and process restart still need separate production-hardening validation.
 
 The P1 stage remains **OPEN**. Do not merge based on this successful SQL constraint test alone.
+
+## P1 PostgreSQL command transaction loop — 2026-12-09
+
+### Test-first commits and observed failure
+
+- Tests authored at `a99735f`: `db/tests/command_api.sql` exercises database-side demand creation, replay, changed payload refusal, tenant-specific identity, BP transition, stale revision, formal-gate denial, unauthorized takeover, rollback, and reconnect replay.
+- CI added at `2100ea6`; implementation migration at `c3d28cf`, enabled in the CI at `af7d92b`.
+- First CI `48278364576` **FAILED** on reconnect: PostgreSQL reported `relation "command_receipt" does not exist` because unqualified PL/pgSQL `%ROWTYPE` dependencies resolved under the session's new `search_path`.
+- Fix `c117a4e` qualifies row types with `workbench.`; rerun `48278557549` **PASSED** all four jobs. PostgreSQL log marker `P1_TRANSACTION_COMMAND_API_PASS`.
+- Cross-process concurrency test at `087371e`, CI enabled at `388a4c4`. Two separate PostgreSQL clients simultaneously issue (a) the same idempotency request and (b) competing requests against the same version. Exactly one conflicting write is accepted, the other returns `REVISION_CONFLICT`; identical retries share one receipt and event.
+- **Final verified code commit `388a4c4d9614c8040fe2cc3f12b62f128a05c34b`**; GitHub Actions run https://github.com/meitianjinbu/dsh-data-workbench/actions/runs/48278845242: **4/4 success**, PostgreSQL logs include `P1_POSTGRES_CONSTRAINTS_PASS`, `P1_TRANSACTION_COMMAND_API_PASS`, `P1_CONCURRENT_TRANSACTIONS_PASS`. Existing 25 Node tests, native Cordis tool integration and shipped DSH profile smoke stayed green.
+
+### What this proves and does not prove
+
+The PostgreSQL functions `submit_demand` and `advance_demand` commit aggregate state, idempotency receipt and outbox event within the same database statement/transaction. The SQL client test verifies exact replay after opening a new connection; the shell test verifies concurrent clients and stale versions.
+
+**NOT production ready:** session variables `workbench.tenant_id`, `workbench.actor_id`, `workbench.actor_role` in these tests are populated by the test client. They are NOT independently authenticated. A caller with arbitrary SQL access could spoof these GUCs and bypass the prototype's role checks; a trusted server-side authenticated gateway and tightly scoped DB privileges are mandatory before these functions can be exposed. RLS supplies tenant filtering defense-in-depth, not actor authentication. The first BP assignment also needs an authoritative assignment/ownership policy. PostgreSQL database logic is not yet invoked from a Workbench DSH domain service; existing DSH model-facing tools are still read-only diagnostics. These tests do not cover node crash midway through distributed delivery, outbox consumer deduplication, formal Agreement signing, human resume, or T01–T27 full business outcome.
+
+Stage decision: **P1 still OPEN**, PR stays Draft. Next implementation must use verified identity and a trusted application adapter (with parameterized SQL and transaction-local security context), and then run true DSH-to-domain-to-PostgreSQL integration tests. Re-run a full business outcome test through the consumption verifier before user acceptance.
