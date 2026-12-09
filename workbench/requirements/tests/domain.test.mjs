@@ -92,3 +92,22 @@ test('misleading component PASS without consumption verdict never passes accepta
   assert.equal(consumptionAccepted(['PASS', 'PASS'], ['UNKNOWN']), false)
   assert.equal(consumptionAccepted(['PASS', 'FAIL'], ['PASS']), false)
 })
+
+test('fail closed: an empty demand plan is not a consistent deliverable', () => {
+  assert.deepEqual(inspectPlan({
+    components: [], consumptionIds: [], gapIds: [], obligationIds: []
+  }).errors, ['EMPTY_PLAN'])
+})
+test('fail closed: duplicate declared consumption IDs are ambiguous', () => {
+  assert.ok(inspectPlan({
+    components: [data()], consumptionIds: ['u1', 'u1'], gapIds: ['g1'], obligationIds: ['v1']
+  }).errors.includes('DUPLICATE_CONSUMPTION'))
+})
+test('fail closed: duplicate gap or verification identifiers are ambiguous', () => {
+  assert.ok(inspectPlan({
+    components: [data()], consumptionIds: ['u1'], gapIds: ['g1', 'g1'], obligationIds: ['v1']
+  }).errors.includes('DUPLICATE_GAP'))
+  assert.ok(inspectPlan({
+    components: [data()], consumptionIds: ['u1'], gapIds: ['g1'], obligationIds: ['v1', 'v1']
+  }).errors.includes('DUPLICATE_OBLIGATION'))
+})
