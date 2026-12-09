@@ -38,7 +38,7 @@ jobs:
           node-version: '^24.22.3'
           package-manager-cache: false
       - name: Test requirement diagnostic rules (no model or secrets)
-        run: node --test workbench/requirements/tests/domain.test.mjs
+        run: node --test workbench/requirements/tests/*.test.mjs
 
   native-tool:
     runs-on: ubuntu-latest
