@@ -5,6 +5,8 @@ on:
     paths:
       - 'workbench/requirements/**'
       - 'apps/cli/tests/workbench-requirements.spec.ts'
+      - 'apps/cli/tests/profiles/workbench-requirements.e2e.ts'
+      - 'apps/cli/tests/profiles/fixtures/workbench-requirements-driver.ts'
       - '.github/workflows/workbench-requirements-p0.yml'
   push:
     branches:
@@ -12,6 +14,8 @@ on:
     paths:
       - 'workbench/requirements/**'
       - 'apps/cli/tests/workbench-requirements.spec.ts'
+      - 'apps/cli/tests/profiles/workbench-requirements.e2e.ts'
+      - 'apps/cli/tests/profiles/fixtures/workbench-requirements-driver.ts'
       - '.github/workflows/workbench-requirements-p0.yml'
 
 permissions:
@@ -52,3 +56,20 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Exercise actual Cordis tool registry and disposal
         run: pnpm exec vitest run apps/cli/tests/workbench-requirements.spec.ts
+
+  shipped-profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '^24.22.3'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v5.0.0
+      - name: Install pinned workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Boot shipped DSH headless profile with the Workbench overlay
+        run: pnpm exec vitest run --config vitest.e2e.config.ts apps/cli/tests/profiles/workbench-requirements.e2e.ts
