@@ -14,11 +14,12 @@ export class AnalysisError extends Error {
 }
 const fail=code=>{throw new AnalysisError(code)}
 const sha=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex')
-function auth(principal,tenantId) {
- if(!obj(principal)||!text(principal.tenantId)||!text(principal.actorId)||!Array.isArray(principal.roles))fail('UNAUTHENTICATED')
+export function authenticatedPrincipal(principal,tenantId) {
+ if(!obj(principal)||!text(principal.tenantId)||!text(principal.actorId)||!Array.isArray(principal.roles)||!principal.roles.length||!principal.roles.every(text))fail('UNAUTHENTICATED')
  if(tenantId!==undefined&&principal.tenantId!==tenantId)fail('TENANT_MISMATCH')
- return principal
+ return Object.freeze({tenantId:principal.tenantId,actorId:principal.actorId,roles:Object.freeze([...principal.roles])})
 }
+const auth=authenticatedPrincipal
 function validatedIntake(intake) {
  if(!obj(intake)||!text(intake.message)||!Array.isArray(intake.sourceRefs)||!Array.isArray(intake.attachments))fail('INVALID_INPUT')
  const check=x=>obj(x)&&text(x.id)&&text(x.version)&&text(x.locator)
@@ -66,7 +67,7 @@ export function createAnalysisSession({connector,maxCandidates=30}={}) {
     checkAbort()
     let rows
     try {
-     rows=await connector.search({kind,tenantId:actor.tenantId,demandId,query:input.message,sourceRefs:clone(input.sourceRefs),limit:maxCandidates,signal})
+     rows=await connector.search({kind,tenantId:actor.tenantId,principal:actor,demandId,query:input.message,sourceRefs:clone(input.sourceRefs),limit:maxCandidates,signal})
      checkAbort()
      if(!Array.isArray(rows))throw Error('INVALID_CONNECTOR_RESULT')
     }catch(_error) {checkAbort();retrievalFailures.push({kind,reason:'RETRIEVAL_UNAVAILABLE'});continue}

@@ -6,7 +6,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { createAnalysisSession, AnalysisError } from './analysis.mjs'
+import { createAnalysisSession, AnalysisError, authenticatedPrincipal } from './analysis.mjs'
 
 export interface SourceHit {
   id: string
@@ -22,6 +22,7 @@ export interface AnalysisConnector {
   search(input: {
     kind: string
     tenantId: string
+    principal: TrustedPrincipal
     demandId: string
     query: string
     sourceRefs: Array<{ id: string; version: string; locator: string }>
@@ -30,9 +31,9 @@ export interface AnalysisConnector {
   }): Promise<SourceHit[]>
 }
 export interface TrustedPrincipal {
-  tenantId: string
-  actorId: string
-  roles: string[]
+  readonly tenantId: string
+  readonly actorId: string
+  readonly roles: readonly string[]
 }
 export interface AnalysisPluginDependencies {
   /** Must enforce source ACLs, honor the supplied signal, and settle only after cleanup.
@@ -41,7 +42,7 @@ export interface AnalysisPluginDependencies {
   /** Host-owned cooperative deadline, enforced by DSH's native timeout policy. */
   timeoutMs?: number
   /** Optional host-authorized source loader. When supplied, model intake is ignored. */
-  loadInitialIntake?: (principal: TrustedPrincipal, demandId: string) => Promise<unknown> | unknown
+  loadInitialIntake?: (principal: TrustedPrincipal, demandId: string, signal: AbortSignal) => Promise<unknown> | unknown
   /** Derive from verified host/session gateway, never from tool arguments. */
   resolvePrincipal: (exec: {agent?: unknown;signal: AbortSignal})=>Promise<TrustedPrincipal | null> | TrustedPrincipal | null
 }
@@ -76,11 +77,14 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
         isConcurrencySafe:()=>true,
         async execute({demandId,intakeJson},exec) {
           exec.signal.throwIfAborted()
-          const principal=await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal})
-          if(!principal) throw new Error('UNAUTHENTICATED')
+          const resolved=await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal})
+          exec.signal.throwIfAborted()
+          const principal=authenticatedPrincipal(resolved)
+          if(!principal.roles.includes('BUSINESS')&&!principal.roles.includes('DATA_BP')) throw new Error('FORBIDDEN')
           let intake: unknown
           if(deps.loadInitialIntake){
-            intake=await deps.loadInitialIntake(principal,demandId)
+            intake=await deps.loadInitialIntake(principal,demandId,exec.signal)
+            exec.signal.throwIfAborted()
             if(intake===null||intake===undefined) throw new Error('INTAKE_NOT_FOUND')
             if(Buffer.byteLength(JSON.stringify(intake),'utf8')>131072) throw new Error('INTAKE_TOO_LARGE')
           }else{
