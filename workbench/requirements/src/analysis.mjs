@@ -53,7 +53,9 @@ export function createAnalysisSession({connector,maxCandidates=30}={}) {
  const requestIndex=new Map()
  const eventLog=new Map()
  return {
-  async analyze({principal,demandId,intake,tenantId}={}) {
+  async analyze({principal,demandId,intake,tenantId,signal}={}) {
+   const checkAbort=()=>{if(signal?.aborted)fail('ABORTED')}
+   checkAbort()
    const actor=auth(principal,tenantId)
    if(!actor.roles.includes('BUSINESS')&&!actor.roles.includes('DATA_BP'))fail('FORBIDDEN')
    if(!text(demandId))fail('INVALID_INPUT')
@@ -61,11 +63,13 @@ export function createAnalysisSession({connector,maxCandidates=30}={}) {
    const evidence=[],rejections=[],retrievalFailures=[]
    const seen=new Set()
    for(const kind of kinds) {
+    checkAbort()
     let rows
     try {
-     rows=await connector.search({kind,tenantId:actor.tenantId,demandId,query:input.message,sourceRefs:clone(input.sourceRefs),limit:maxCandidates})
+     rows=await connector.search({kind,tenantId:actor.tenantId,demandId,query:input.message,sourceRefs:clone(input.sourceRefs),limit:maxCandidates,signal})
+     checkAbort()
      if(!Array.isArray(rows))throw Error('INVALID_CONNECTOR_RESULT')
-    }catch(_error) {retrievalFailures.push({kind,reason:'RETRIEVAL_UNAVAILABLE'});continue}
+    }catch(_error) {checkAbort();retrievalFailures.push({kind,reason:'RETRIEVAL_UNAVAILABLE'});continue}
     for(const candidate of rows.slice(0,maxCandidates)) {
      if(!obj(candidate)||candidate.kind!==kind||!text(candidate.id))continue
      const key=kind+':'+candidate.id
@@ -96,6 +100,7 @@ export function createAnalysisSession({connector,maxCandidates=30}={}) {
     evidence,rejections,retrievalFailures,issues,requests,stage:'AWAITING_BP_REVIEW',
     readiness:(evidence.some(x=>x.kind==='ASSET')&&evidence.some(x=>x.kind==='LINEAGE')&&!retrievalFailures.length)?'NEEDS_HUMAN_REVIEW':'BLOCKED_MISSING_CONTEXT',
     authorized:false}
+   checkAbort()
    byId.set(result.id,clone(result))
    eventLog.set(result.id,requests.map(request=>({
      eventId:randomUUID(),tenantId:result.tenantId,demandId:result.demandId,

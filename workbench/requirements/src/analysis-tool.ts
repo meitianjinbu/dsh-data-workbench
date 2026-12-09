@@ -67,6 +67,7 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
         output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
         isConcurrencySafe:()=>true,
         async execute({demandId,intakeJson},exec) {
+          if(exec.signal.aborted) throw new Error('ABORTED')
           const principal=await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal})
           if(!principal) throw new Error('UNAUTHENTICATED')
           let intake: unknown
@@ -80,7 +81,7 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
             try{intake=JSON.parse(intakeJson)}catch{throw new Error('INVALID_INTAKE_JSON')}
           }
           if(exec.signal.aborted) throw new Error('ABORTED')
-          return JSON.stringify(await analysis.analyze({principal,demandId,intake}))
+          return JSON.stringify(await analysis.analyze({principal,demandId,intake,signal:exec.signal}))
         }
       }))
     }
