@@ -61,6 +61,12 @@ export function createDemandStore() {
     if (!demand) fail('NOT_FOUND')
     return demand
   }
+  const authorizeRead = (principal, demand) => {
+    if (principal.actorId !== demand.requesterId
+      && !(principal.roles.includes('DATA_BP') && principal.actorId === demand.bpId)) {
+      fail('FORBIDDEN')
+    }
+  }
   function replayOrNew(kind, principal, input) {
     const key = receiptKey(principal.tenantId, input.idempotencyKey)
     const fingerprint = requestFingerprint(kind, principal, input)
@@ -151,12 +157,14 @@ export function createDemandStore() {
     get(rawPrincipal, demandId) {
       const principal = principalOf(rawPrincipal)
       if (!hasText(demandId)) fail('INVALID_INPUT')
-      return copy(load(principal, demandId))
+      const demand = load(principal, demandId)
+      authorizeRead(principal, demand)
+      return copy(demand)
     },
     events(rawPrincipal, demandId) {
       const principal = principalOf(rawPrincipal)
       if (!hasText(demandId)) fail('INVALID_INPUT')
-      load(principal, demandId)
+      authorizeRead(principal, load(principal, demandId))
       return copy(outbox.get(keyOf(principal.tenantId, demandId)) || [])
     },
     eventCount() {
