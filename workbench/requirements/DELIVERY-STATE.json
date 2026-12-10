@@ -11,8 +11,8 @@
       "scope": "ARCHIVE_IMPORT_ONLY"
     }
   },
-  "state": "FROZEN",
-  "active": "R0",
+  "state": "ACTIVE",
+  "active": "R1",
   "lastCodeBaseline": "cd9aa07808a66862a074cf08742a531cb14bc198",
   "lastGreen": {
     "sha": "964f30ae74e97ee90fe3b4efc3489617cdab36f0",
@@ -27,17 +27,32 @@
   "packages": [
     {
       "id": "R0",
-      "status": "IN_PROGRESS",
+      "status": "ACCEPTED",
       "dependsOn": [],
       "acceptance": {
-        "test": null,
-        "product": null,
-        "conformance": null
+        "test": {
+          "kind": "test",
+          "sha": "eca0496279bc9c296c54305e5c87c6c2581e6828",
+          "run": 48483370951,
+          "locator": "job 148936183018: native-system build, 53 Typert artifacts, seven shipped-profile tests"
+        },
+        "product": {
+          "kind": "product",
+          "sha": "eca0496279bc9c296c54305e5c87c6c2581e6828",
+          "run": 48483370951,
+          "locator": "apps/cli/tests/profiles/workbench-requirements.e2e.ts: persisted demand public CLI, resume and invalid session/cwd assertions; crash recovery test"
+        },
+        "conformance": {
+          "kind": "conformance",
+          "sha": "eca0496279bc9c296c54305e5c87c6c2581e6828",
+          "run": 48483370951,
+          "locator": "apps/cli/tests/profiles/workbench-requirements.e2e.ts: real Loader, Agent Loop, tool result, persisted session prefix and interrupted turn repair assertions; engineering review 2026-12-10"
+        }
       }
     },
     {
       "id": "R1",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "dependsOn": [
         "R0"
       ],
@@ -395,8 +410,27 @@
       "id": "G02",
       "expected": "Native System, Typert, Agent/Tool/Session, stop/resume and launcher qualification",
       "owner": "R0",
-      "status": "UNACCEPTED",
-      "evidence": []
+      "status": "ACCEPTED",
+      "evidence": [
+        {
+          "kind": "test",
+          "sha": "eca0496279bc9c296c54305e5c87c6c2581e6828",
+          "run": 48483370951,
+          "locator": "job 148936183018: native-system build, 53 Typert artifacts, seven shipped-profile tests"
+        },
+        {
+          "kind": "product",
+          "sha": "eca0496279bc9c296c54305e5c87c6c2581e6828",
+          "run": 48483370951,
+          "locator": "apps/cli/tests/profiles/workbench-requirements.e2e.ts: persisted demand public CLI, resume and invalid session/cwd assertions; crash recovery test"
+        },
+        {
+          "kind": "conformance",
+          "sha": "eca0496279bc9c296c54305e5c87c6c2581e6828",
+          "run": 48483370951,
+          "locator": "apps/cli/tests/profiles/workbench-requirements.e2e.ts: real Loader, Agent Loop, tool result, persisted session prefix and interrupted turn repair assertions; engineering review 2026-12-10"
+        }
+      ]
     },
     {
       "id": "G03",
