@@ -26,6 +26,12 @@ function principalOf(principal) {
 function requires(principal, role) {
   if (!principal.roles.includes(role)) fail('FORBIDDEN')
 }
+// Transitional compatibility: unscoped legacy callers are not qualified for R1 acceptance.
+function authorizeProject(principal, projectId) {
+  if (principal.projectIds === undefined) return
+  if (!Array.isArray(principal.projectIds) || !hasText(projectId)
+      || !principal.projectIds.every(hasText) || !principal.projectIds.includes(projectId)) fail('FORBIDDEN')
+}
 function envelope(input, expectedRevision) {
   if (!isObject(input) || !hasText(input.commandId) || !hasText(input.idempotencyKey)
     || !hasText(input.demandId) || !isObject(input.payload)) fail('INVALID_INPUT')
@@ -77,6 +83,7 @@ export function createDemandStore(persistence) {
   const load = (principal, demandId) => {
     const demand = storage.getDemand(principal.tenantId, demandId)
     if (!demand) fail('NOT_FOUND')
+    authorizeProject(principal, demand.projectId)
     return demand
   }
   const authorizeRead = (principal, demand) => {
@@ -124,6 +131,7 @@ export function createDemandStore(persistence) {
       const principal = principalOf(rawPrincipal)
       envelope(input, false)
       requires(principal, 'BUSINESS')
+      authorizeProject(principal, input.payload.projectId)
       const receipt = replayOrNew('submit', principal, input)
       if (receipt.replay) return receipt.replay
       if (!allowed(input.payload, ['title', 'projectId', 'intake'])
@@ -158,10 +166,10 @@ export function createDemandStore(persistence) {
       const principal = principalOf(rawPrincipal)
       envelope(input, true)
       requires(principal, 'DATA_BP')
-      const receipt = replayOrNew('advance', principal, input)
-      if (receipt.replay) return receipt.replay
       const current = load(principal, input.demandId)
       if (current.bpId !== null && current.bpId !== principal.actorId) fail('FORBIDDEN')
+      const receipt = replayOrNew('advance', principal, input)
+      if (receipt.replay) return receipt.replay
       if (!allowed(input.payload, ['next']) || !hasText(input.payload.next)) fail('INVALID_INPUT')
       if (formalTransitions.has(input.payload.next)) fail('FORMAL_GATE_UNAVAILABLE')
       if (input.expectedRevision !== current.revision) fail('REVISION_CONFLICT')

@@ -14,7 +14,7 @@ export function createSqliteReviewGateway({ path, authenticate } = {}) {
     if (!object(p) || !text(p.tenantId) || !text(p.actorId) ||
         !Array.isArray(p.roles) || !p.roles.length || !p.roles.every(text)) fail('UNAUTHENTICATED')
     if (role && !p.roles.includes(role)) fail('FORBIDDEN')
-    return { tenantId: p.tenantId, actorId: p.actorId, roles: [...p.roles] }
+    return { tenantId: p.tenantId, actorId: p.actorId, roles: [...p.roles], ...(p.projectIds === undefined ? {} : {projectIds: structuredClone(p.projectIds)}) }
   }
   function requestFields(request, fields) {
     if (!object(request) || !fields.every(field => text(request[field]))) fail('INVALID_INPUT')
