@@ -33,3 +33,10 @@ function acceptedR0(s){const sha='a'.repeat(40);const p=s.packages[0];p.status='
 test('package evidence cannot mix revisions',()=>assert.ok(edit(s=>{const p=acceptedR0(s);p.acceptance.test.sha='b'.repeat(40)}).includes('MIXED_PACKAGE_REVISIONS:R0')));
 test('package evidence must distinguish three gates',()=>assert.ok(edit(s=>{const p=acceptedR0(s);p.acceptance.product.locator=p.acceptance.test.locator}).includes('UNDISTINGUISHED_PACKAGE_EVIDENCE:R0')));
 test('package and obligation must use same tested revision',()=>assert.ok(edit(s=>{acceptedR0(s);s.requirements.find(r=>r.id==='G01').evidence.forEach(e=>e.sha='b'.repeat(40))}).includes('PACKAGE_REQUIREMENT_REVISION_MISMATCH:G01')));
+
+import {verifyRuns} from './verify-runs.mjs';
+const runFixture={id:123,head_sha:'a'.repeat(40),status:'completed',conclusion:'success',path:'.github/workflows/workbench-requirements-p0.yml'};
+const runState=()=>{const s=structuredClone(baseline);acceptedR0(s);return s;};
+test('run lookup deduplicated and exact revision verified',async()=>{let calls=0;assert.deepEqual(await verifyRuns(runState(),async()=>{calls++;return runFixture}),[]);assert.equal(calls,1)});
+for(const patch of [{head_sha:'b'.repeat(40)},{conclusion:'failure'},{status:'in_progress'},{path:'other.yml'},{id:124}])test('reject run mismatch '+JSON.stringify(patch),async()=>assert.deepEqual(await verifyRuns(runState(),async()=>({...runFixture,...patch})),['UNVERIFIED_RUN:123']));
+test('run lookup failure fails closed',async()=>assert.deepEqual(await verifyRuns(runState(),async()=>{throw Error('404')}),['RUN_LOOKUP_FAILED:123']));

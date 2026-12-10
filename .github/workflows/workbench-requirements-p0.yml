@@ -22,6 +22,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: workbench-p0-${{ github.ref }}
@@ -41,6 +42,10 @@ jobs:
           package-manager-cache: false
       - name: Verify delivery state and specification inventory
         run: node workbench/requirements/governance/check.mjs
+      - name: Verify referenced historical CI runs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node workbench/requirements/governance/verify-runs.mjs
       - name: Verify governance negative controls
         run: node --test workbench/requirements/governance/check.test.mjs
 
