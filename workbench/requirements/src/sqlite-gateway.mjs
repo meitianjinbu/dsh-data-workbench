@@ -48,6 +48,15 @@ export function createSqliteReviewGateway({ path, authenticate } = {}) {
       const id = request.demandId
       return store.getInitialIntake(await identity(context),id)
     },
+    async saveIntentDraft(context,request) {
+      requestFields(request,['demandId','commandId','idempotencyKey'])
+      return store.saveIntentDraft(await identity(context,'DATA_BP'),structuredClone(request))
+    },
+    async getIntentDraft(context,request) {
+      requestFields(request,['demandId'])
+      if(!Number.isSafeInteger(request.revision)||request.revision<1)fail('INVALID_INPUT')
+      return store.getIntentDraft(await identity(context),request.demandId,request.revision)
+    },
     async openAnalysisReview(context,request) {
       const p=await identity(context,'DATA_BP')
       requestFields(request,['demandId','analysisId','commandId','idempotencyKey'])

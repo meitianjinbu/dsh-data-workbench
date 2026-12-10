@@ -66,6 +66,17 @@ CREATE TRIGGER review_snapshot_no_update BEFORE UPDATE ON review_snapshot BEGIN 
 CREATE TRIGGER review_snapshot_no_delete BEFORE DELETE ON review_snapshot BEGIN SELECT RAISE(ABORT,'immutable review'); END;
 PRAGMA user_version=3;
 `;
+const migration4 = `
+CREATE TABLE intent_revision (
+ tenant_id TEXT NOT NULL, demand_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
+ content TEXT NOT NULL CHECK(json_valid(content)), content_hash TEXT NOT NULL,
+ PRIMARY KEY(tenant_id,demand_id,revision), FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id)
+) STRICT;
+CREATE TRIGGER intent_no_update BEFORE UPDATE ON intent_revision BEGIN SELECT RAISE(ABORT,'immutable intent'); END;
+CREATE TRIGGER intent_no_delete BEFORE DELETE ON intent_revision BEGIN SELECT RAISE(ABORT,'immutable intent'); END;
+CREATE TRIGGER intent_no_replace BEFORE INSERT ON intent_revision WHEN EXISTS(SELECT 1 FROM intent_revision WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND revision=NEW.revision) BEGIN SELECT RAISE(ABORT,'immutable intent'); END;
+PRAGMA user_version=4;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -104,9 +115,10 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
+      if (version < 4) db.exec(migration4)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -170,6 +182,30 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     }
     return {
       ...domain,
+      saveIntentDraft(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'intent-draft',d.demandId,()=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(d.status!=='ANALYZING')fail('INVALID_TRANSITION')
+          const i=r.intent
+          if(!i||!text(i.goal)||!Array.isArray(i.consumptionRequirements)||!i.consumptionRequirements.length||!i.consumptionRequirements.every(x=>x&&text(x.scenario)))fail('INVALID_INTENT_DRAFT')
+          const intake=domain.getInitialIntake(p,d.demandId)
+          if(!intake)fail('MISSING_INTAKE')
+          const revision=db.prepare('SELECT coalesce(max(revision),0)+1 AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
+          const content={goal:i.goal,consumptionRequirements:i.consumptionRequirements.map(x=>({scenario:x.scenario})),intakeHash:hash(intake),authorId:p.actorId,status:'DRAFT',authorized:false}
+          const contentHash=hash(content)
+          db.prepare('INSERT INTO intent_revision VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,revision,JSON.stringify(content),contentHash)
+          event(d,'intent.updated',r,{revision,contentHash})
+          return {demandId:d.demandId,revision,contentHash,...content}
+        })
+      })},
+      getIntentDraft(p,id,revision){
+        const d=domain.get(p,id)
+        const row=db.prepare('SELECT * FROM intent_revision WHERE tenant_id=? AND demand_id=? AND revision=?').get(d.tenantId,id,revision)
+        if(!row)fail('NOT_FOUND')
+        return {demandId:id,revision,contentHash:row.content_hash,...JSON.parse(row.content)}
+      },
       openAnalysisReview(p,r){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
