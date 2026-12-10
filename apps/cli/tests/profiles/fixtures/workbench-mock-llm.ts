@@ -65,7 +65,7 @@ class WorkbenchMockAdapter extends LlmAdapter {
 }
 
 export const name = 'workbench-mock-llm'
-export const inject = ['llm', 'tools']
+export const inject = ['llm', 'tools', 'sessions']
 
 /** Register the keyless `workbench-mock` adapter and select `off` effort for the step after a tool call. */
 export function apply(ctx: Context): void {
