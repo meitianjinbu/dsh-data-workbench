@@ -1,3 +1,4 @@
+import {readFile as readHistoryFile} from 'node:fs/promises'
 /** Keyless shipped-profile Loader smoke, distinct from in-process Cordis unit tests. */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -122,6 +123,7 @@ it('resumes the same native Agent session and persisted demand in a second proce
    const evidence=JSON.parse(line!.slice('WORKBENCH_AGENT_PROBE '.length))
    expect(evidence).toMatchObject({sessionId,inbox:true,completed:true,output:{demandId:'agent-demand',intake:{message:'分析财务与销售续约率差异'},authorized:false,readiness:'BLOCKED_MISSING_CONTEXT'}})
    expect(evidence.calls).toEqual([{name:'requirement_context_analyze',demandId:'agent-demand'}])
+   evidence.history=JSON.parse(await readHistoryFile(join(dir,'workbench-history-'+phase+'.json'),'utf8'))
    expect(evidence.history.map((event:{seq:number})=>event.seq)).toEqual(evidence.history.map((_:unknown,i:number)=>i))
    expect(evidence.history.filter((event:{type:string})=>event.type==='tool/result').length).toBeGreaterThan(0)
    if(phase==='agent')firstHistory=evidence.history

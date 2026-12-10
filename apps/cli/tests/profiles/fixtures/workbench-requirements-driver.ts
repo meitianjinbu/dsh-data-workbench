@@ -1,5 +1,6 @@
 /** Real shipped headless-profile Loader probe for the Workbench diagnostics plugin. */
 import type {} from '@deepseek-ai/dsh-tools'
+import {writeFile} from 'node:fs/promises'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { runFixtureTurn } from '@deepseek-ai/dsh-loader-smoke'
@@ -50,7 +51,8 @@ try {
       const agent=ctx.agents.list().find(a=>a.session.id===turn.sessionId)
       if(!agent)throw new Error('Completed Agent session missing')
       const history=await agent.session.readEvents()
-      process.stdout.write('WORKBENCH_AGENT_PROBE '+JSON.stringify({sessionId:turn.sessionId,inbox,calls,completed,usage:turn.usage,output,history})+'\n')
+      await writeFile('workbench-history-'+phase+'.json',JSON.stringify(history),{mode:0o600})
+      process.stdout.write('WORKBENCH_AGENT_PROBE '+JSON.stringify({sessionId:turn.sessionId,inbox,calls,completed,usage:turn.usage,output})+'\n')
     }else{
     if(phase==='submit')await local.submit({demandId:'local-demand',title:'续约率',commandId:'local-command',idempotencyKey:'local-key',intake:{message:'按月分析续约率，供 BI 使用',sourceRefs:[],attachments:[]}})
     const response=await ctx.tools.execute({
