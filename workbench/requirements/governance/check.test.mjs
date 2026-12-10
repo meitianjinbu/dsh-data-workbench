@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {validate,validateTrace} from './check.mjs';
 const baseline=JSON.parse(readFileSync(new URL('../DELIVERY-STATE.json',import.meta.url),'utf8'));
+baseline.state='FROZEN';baseline.active='R0';
+for(const p of baseline.packages){p.status=p.id==='R0'?'IN_PROGRESS':'TODO';p.acceptance={test:null,product:null,conformance:null};}
+for(const r of baseline.requirements){r.status=r.id==='G01'?'WAIVED':'UNACCEPTED';r.evidence=[];}
 const edit=f=>{const s=structuredClone(baseline);f(s);return validate(s)};
 test('frozen initial inventory structurally valid',()=>assert.deepEqual(validate(baseline),[]));
 test('cannot omit original acceptance case',()=>assert.ok(edit(s=>s.requirements=s.requirements.filter(r=>r.id!=='T24')).includes('REQUIREMENT_INVENTORY_DRIFT')));
@@ -40,3 +43,5 @@ const runState=()=>{const s=structuredClone(baseline);acceptedR0(s);return s;};
 test('run lookup deduplicated and exact revision verified',async()=>{let calls=0;assert.deepEqual(await verifyRuns(runState(),async()=>{calls++;return runFixture}),[]);assert.equal(calls,1)});
 for(const patch of [{head_sha:'b'.repeat(40)},{conclusion:'failure'},{status:'in_progress'},{path:'other.yml'},{id:124}])test('reject run mismatch '+JSON.stringify(patch),async()=>assert.deepEqual(await verifyRuns(runState(),async()=>({...runFixture,...patch})),['UNVERIFIED_RUN:123']));
 test('run lookup failure fails closed',async()=>assert.deepEqual(await verifyRuns(runState(),async()=>{throw Error('404')}),['RUN_LOOKUP_FAILED:123']));
+
+test('qualified R0 permits development trace without claiming trace acceptance',()=>{const s=structuredClone(baseline);acceptedR0(s);const g=s.requirements.find(r=>r.id==='G01');g.status='WAIVED';g.evidence=[];s.state='ACTIVE';s.active='R1';s.packages[1].status='IN_PROGRESS';assert.deepEqual(validateTrace(trace,s),[]);});

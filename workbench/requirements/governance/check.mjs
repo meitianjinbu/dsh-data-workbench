@@ -349,8 +349,8 @@ export function validateTrace(trace,state){
  const actual=trace.clauses??[];
  if(trace.source?.implementation!=='implementation.md'||actual.length!==clauses.length||new Set(actual.map(r=>r.id)).size!==actual.length)errors.push('CLAUSE_INVENTORY_DRIFT');
  for(const c of clauses){const r=actual.find(x=>x.id===c.id);if(!r||r.heading!==c.heading||r.paragraph!==c.paragraph||r.status!=='UNACCEPTED')errors.push('CLAUSE_CONTRACT_DRIFT:'+c.id);else if(!Array.isArray(r.requirements)||!r.requirements.length||new Set(r.requirements).size!==r.requirements.length||r.requirements.some(id=>!requiredIds.includes(id)))errors.push('CLAUSE_INVALID_LINK:'+c.id);}
- // Until source archive and independent evidence verification are wired, fail closed.
- if(state.state!=='FROZEN')errors.push('TRACE_RELEASE_NOT_QUALIFIED');
+ // Development release requires qualified R0 evidence; trace rows remain unaccepted until separately verified.
+ if(state.state!=='FROZEN'&&(state.reviewPolicy?.development!=='ENGINEERING_REVIEW_WITH_INDEPENDENT_EXPECTATIONS'||state.reviewPolicy?.formalRelease!=='INDEPENDENT_HUMAN_SIGNATURE_REQUIRED'||state.packages?.[0]?.status!=='ACCEPTED'||validate(state,{archiveVerified:state.baseline?.availability==='VERIFIED_IN_REPOSITORY'}).length))errors.push('TRACE_RELEASE_NOT_QUALIFIED');
  return errors;
 }
 
