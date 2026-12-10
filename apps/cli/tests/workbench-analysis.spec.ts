@@ -388,3 +388,32 @@ it('native professional searches choose one source kind and filter unauthorized 
  expect(seen).toHaveLength(2)
  }finally{await ctx.fiber.dispose()}
 })
+
+it('native issue and verification tools persist through SQLite gateway without model authority',async()=>{
+ const ctx=new Context()
+ const {createSqliteReviewGateway}=await import('../../../workbench/requirements/src/sqlite-gateway.mjs')
+ const business={tenantId:'t1',actorId:'b',roles:['BUSINESS'],projectIds:['p1']}
+ const bp={...business,actorId:'bp',roles:['DATA_BP']}
+ let current=bp
+ const gateway=createSqliteReviewGateway({path:':memory:',authenticate:actor=>actor,verifier:async()=>({access:'ALLOW',sourceId:'contracts',revision:1,independent:true,method:'fixture sample',locator:'fixture:1',outcome:'FAIL'})})
+ try{
+ await gateway.submitDemand(business,{demandId:'d1',projectId:'p1',title:'Renewal',commandId:'c1',idempotencyKey:'c1',intake:{message:'Renewal',sourceRefs:[],attachments:[]}})
+ await gateway.advanceDemand(bp,{demandId:'d1',next:'ANALYZING',expectedRevision:1,commandId:'c2',idempotencyKey:'c2'})
+ const intent=await gateway.saveIntentDraft(bp,{demandId:'d1',expectedRevision:2,commandId:'i1',idempotencyKey:'i1',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Dashboard'}]}})
+ await ctx.plugin(PersistedSessionDataService)
+ await ctx.plugin(SessionProjectionRegistry)
+ await ctx.plugin(SystemPrompt)
+ await ctx.plugin(ToolRuntime)
+ await ctx.plugin(NativeToolRegistry)
+ await ctx.plugin(createRequirementAnalysisPlugin({connector:{async search(){return []}},resolvePrincipal:()=>current,reportIssue:(actor,request)=>gateway.reportIssueDraft(actor,request),verifyIssue:(actor,request,signal)=>gateway.verifyIssueEvidence(actor,request,signal)}))
+ const invoke=(name:string,request:unknown)=>ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('write-'+name),name,arguments:JSON.stringify({demandId:'d1',requestJson:JSON.stringify(request)})}],signal:new AbortController().signal})
+ const issue={commandId:'q1',idempotencyKey:'q1',expectedRevision:3,issueId:'q1',question:'Correct table?',intentRevision:1,intentHash:intent.contentHash,authorized:true,demandId:'evil'}
+ expect((await invoke('issue_report',issue)).results[0]?.result.isError).toBe(false)
+ expect(await gateway.listIssueDrafts(bp,{demandId:'d1'})).toMatchObject([{id:'q1',authorized:false,status:'OPEN'}])
+ const request={commandId:'e1',idempotencyKey:'e1',expectedRevision:4,issueId:'q1',evidenceId:'e1',candidate:{sourceId:'contracts',revision:1,locator:'catalog:1',assurance:'RETRIEVED_NOT_VERIFIED'},outcome:'PASS'}
+ expect((await invoke('verification_execute',request)).results[0]?.result.isError).toBe(false)
+ expect(await gateway.listIssueEvidence(bp,{demandId:'d1',issueId:'q1'})).toMatchObject([{outcome:'FAIL',authorized:false}])
+ current=business
+ expect((await invoke('issue_report',issue)).results[0]?.result.isError).toBe(true)
+ }finally{await ctx.fiber.dispose();gateway.close()}
+})

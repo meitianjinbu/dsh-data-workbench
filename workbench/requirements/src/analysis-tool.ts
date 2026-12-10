@@ -42,6 +42,9 @@ export interface AnalysisPluginDependencies {
   connector: AnalysisConnector
   /** Host-owned cooperative deadline, enforced by DSH's native timeout policy. */
   timeoutMs?: number
+  /** Host-owned domain command adapters; never expose signing or arbitrary SQL. */
+  reportIssue?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
+  verifyIssue?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
   /** Authorized compact state projection; no raw source content. */
   loadDemandState?: (principal: TrustedPrincipal, demandId: string, signal: AbortSignal) => Promise<unknown> | unknown
   /** Optional host-authorized source loader. When supplied, model intake is ignored. */
@@ -110,6 +113,35 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
             const output=JSON.stringify({demandId,candidates,authorized:false})
             if(Buffer.byteLength(output,'utf8')>32768)throw Error('SEARCH_OUTPUT_TOO_LARGE')
             return output
+          }
+        }))
+      }
+      for(const [name,handler] of [['issue_report',deps.reportIssue],['verification_execute',deps.verifyIssue]] as const){
+        if(!handler)continue
+        ctx.tools.register(defineTool({
+          name,timeoutMs,
+          description:name==='issue_report'?'Persist an issue draft bound to the current intent revision and hash.':'Request trusted verification of a candidate for an existing issue. Never authorize delivery.',
+          parameters:{
+            demandId:{type:'string',required:true},
+            requestJson:{type:'string',required:true,description:'Domain command with commandId, idempotencyKey, expectedRevision, issueId; issue_report also needs question, intentRevision, intentHash; verification_execute needs evidenceId and candidate.'}
+          },
+          output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
+          isConcurrencySafe:()=>false,
+          async execute({demandId,requestJson},exec){
+            exec.signal.throwIfAborted()
+            const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
+            exec.signal.throwIfAborted()
+            if(!principal.roles.includes('DATA_BP'))throw Error('FORBIDDEN')
+            if(Buffer.byteLength(requestJson,'utf8')>16384)throw Error('COMMAND_TOO_LARGE')
+            const raw=JSON.parse(requestJson)
+            if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('INVALID_COMMAND')
+            const keys=name==='issue_report'?['commandId','idempotencyKey','expectedRevision','issueId','question','intentRevision','intentHash']:['commandId','idempotencyKey','expectedRevision','issueId','evidenceId','candidate']
+            const request:Record<string,unknown>={demandId}
+            for(const key of keys)request[key]=raw[key]
+            exec.signal.throwIfAborted()
+            // A committed command must not be misreported as rolled back on late cancellation.
+            const result=await handler(principal,request,exec.signal)
+            return JSON.stringify(result)
           }
         }))
       }
