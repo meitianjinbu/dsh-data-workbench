@@ -21,4 +21,4 @@ CLI combined test: 11.028 s; suite: 33.33 s. These are CI fixture timings, not p
 
 Limitations: source launcher rather than installed distribution; fixture identity and mock provider; no live enterprise connectors or real model quality claim. CLI rejection checks are broad rather than exact error-code checks. No requirement is marked accepted by this index. G02 formal acceptance still requires the prescribed independent review and evidence binding.
 
-Remaining R0 blockers: exact original ZIP at the prescribed repository path; normative clause-to-requirement-to-evidence mapping; independent architecture/conformance review; formal release gate. Do not extend runtime tests without a concrete missing requirement or regression. Do not start R1 while frozen.
+Remaining R0 blockers (updated 2026-12-10; G01 archive import explicitly waived by owner): normative clause-to-requirement-to-evidence mapping; independent architecture/conformance review; formal release gate. Do not extend runtime tests without a concrete missing requirement or regression. Do not start R1 while frozen.
