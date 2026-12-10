@@ -2,7 +2,9 @@
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, openSync, closeSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { createDemandStore } from './commands.mjs'
+import { createDemandStore, DemandCommandError } from './commands.mjs'
+import { bindQuestion, answerQuestion } from './collaboration-policy.mjs'
+import { createHash, randomUUID } from 'node:crypto'
 
 const schema = `
 CREATE TABLE demand (
@@ -51,6 +53,19 @@ BEGIN SELECT RAISE(ABORT,'immutable initial intake'); END;
 PRAGMA user_version = 2;
 `;
 
+const migration3 = `
+CREATE TABLE review_snapshot (
+ tenant_id TEXT NOT NULL, demand_id TEXT NOT NULL, analysis_id TEXT NOT NULL, content TEXT NOT NULL CHECK(json_valid(content)),
+ PRIMARY KEY(tenant_id,demand_id,analysis_id), FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id)
+) STRICT;
+CREATE TABLE review_request (
+ tenant_id TEXT NOT NULL, request_id TEXT NOT NULL, demand_id TEXT NOT NULL, document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,request_id), FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id)
+) STRICT;
+CREATE TRIGGER review_snapshot_no_update BEFORE UPDATE ON review_snapshot BEGIN SELECT RAISE(ABORT,'immutable review'); END;
+CREATE TRIGGER review_snapshot_no_delete BEFORE DELETE ON review_snapshot BEGIN SELECT RAISE(ABORT,'immutable review'); END;
+PRAGMA user_version=3;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -89,8 +104,9 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
+      if (version < 3) db.exec(migration3)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -126,8 +142,60 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       getEvents(tenant,id) { ensure(); return getEvents.all(tenant,id).map(row => JSON.parse(row.document)) },
       eventCount() { ensure(); return count.get().n },
     }
+    const domain=createDemandStore(storage)
+    const fail=code=>{throw new DemandCommandError(code)}
+    const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
+    const text=x=>typeof x==='string'&&x.trim().length>0
+    const receipt=(p,r,kind,demandId,execute)=>{
+      if(!text(r.commandId)||!text(r.idempotencyKey))fail('INVALID_INPUT')
+      const fingerprint=hash([kind,p.actorId,r])
+      const old=storage.getReceipt(p.tenantId,r.idempotencyKey)
+      if(old){if(old.actorId!==p.actorId)fail('FORBIDDEN');if(old.fingerprint!==fingerprint)fail('IDEMPOTENCY_CONFLICT');return old.response}
+      const response=execute()
+      saveReceipt.run(p.tenantId,r.idempotencyKey,demandId,p.actorId,fingerprint,JSON.stringify(response))
+      return response
+    }
+    const readRequest=(p,id)=>{
+      const row=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND request_id=?').get(p.tenantId,id)
+      if(!row)fail('NOT_FOUND')
+      const q=JSON.parse(row.document)
+      domain.get(p,q.demandId)
+      if(q.targetActorId!==p.actorId||!p.roles.includes(q.targetRole))fail('FORBIDDEN')
+      return q
+    }
+    const event=(d,type,r,payload)=>{
+      const next={...d,revision:d.revision+1}
+      storage.saveDemand(next)
+      storage.appendEvent({eventId:randomUUID(),tenantId:d.tenantId,demandId:d.demandId,aggregateRevision:next.revision,type,occurredAt:new Date().toISOString(),causationId:r.commandId,payload})
+    }
     return {
-      ...createDemandStore(storage),
+      ...domain,
+      openAnalysisReview(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'review',d.demandId,()=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(!['ANALYZING','READY_FOR_REVIEW'].includes(d.status))fail('INVALID_TRANSITION')
+          if(!text(r.analysisId)||!r.analysis||typeof r.analysis!=='object'||Array.isArray(r.analysis)||!Array.isArray(r.questions)||!r.questions.length)fail('INVALID_INPUT')
+          const subjectHash=hash(r.analysis)
+          const requests=r.questions.map(q=>bindQuestion(d,q,{revision:d.revision,contentHash:subjectHash}))
+          db.prepare('INSERT INTO review_snapshot VALUES(?,?,?,?)').run(d.tenantId,d.demandId,r.analysisId,JSON.stringify(r.analysis))
+          for(const q of requests)db.prepare('INSERT INTO review_request VALUES(?,?,?,?)').run(d.tenantId,q.id,d.demandId,JSON.stringify(q))
+          event(d,'collaboration.requested',r,{requestIds:requests.map(q=>q.id),subjectHash})
+          return {analysisId:r.analysisId,demandId:d.demandId,subjectRevision:d.revision,subjectHash,requestCount:requests.length,authorized:false,stage:'AWAITING_COLLABORATION'}
+        })
+      })},
+      getCollaboration(p,id){ensure();return readRequest(p,id)},
+      answerCollaboration(p,r){return transaction(()=>{
+        const q=readRequest(p,r.requestId)
+        const d=domain.get(p,q.demandId)
+        return receipt(p,r,'answer',d.demandId,()=>{
+          const answer=answerQuestion(q,p,r)
+          db.prepare('UPDATE review_request SET document=? WHERE tenant_id=? AND request_id=?').run(JSON.stringify(answer),p.tenantId,q.id)
+          event(d,'collaboration.responded',r,{requestId:q.id,subjectHash:q.subjectHash})
+          return answer
+        })
+      })},
       close() { if (!closed) { db.close(); closed = true } },
     }
   } catch (error) {

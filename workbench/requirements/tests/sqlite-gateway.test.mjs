@@ -39,8 +39,8 @@ test('host entry fails closed for missing identity, input and unsupported formal
   await rejects('UNAUTHENTICATED',()=>gateway.submitDemand({},request))
   await rejects('INVALID_INTAKE',()=>gateway.submitDemand({token:'business'},{...request,intake:null}))
   await rejects('NOT_FOUND',()=>gateway.getDemand({token:'business'},{demandId:'d1'}))
-  await rejects('CAPABILITY_UNAVAILABLE',()=>gateway.openAnalysisReview({token:'bp'},{}))
-  await rejects('CAPABILITY_UNAVAILABLE',()=>gateway.answerCollaboration({token:'business'},{}))
+  await rejects('INVALID_INPUT',()=>gateway.openAnalysisReview({token:'bp'},{}))
+  await rejects('INVALID_INPUT',()=>gateway.answerCollaboration({token:'business'},{}))
   assert.throws(()=>createSqliteReviewGateway({path:':memory:'}),/ADAPTER_REQUIRED/)
  } finally {gateway.close()}
 })
@@ -64,4 +64,29 @@ test('project authorization survives reopen and revoked grants block replay',asy
   assert.deepEqual(await gateway.getDemand({},{demandId:'d1'}),first.demand)
   assert.deepEqual(await gateway.submitDemand({},request),first)
  } finally {gateway?.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('review survives restart; revoked actor cannot replay answer',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'req-review-'))
+ const path=join(dir,'requirements.db')
+ let current=business,gateway
+ try{
+ gateway=createSqliteReviewGateway({path,authenticate:()=>current})
+ await gateway.submitDemand({},request)
+ current=bp
+ await gateway.advanceDemand({},{demandId:'d1',next:'ANALYZING',expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
+ const review=await gateway.openAnalysisReview({},{demandId:'d1',analysisId:'a1',expectedRevision:2,analysis:{candidate:'renewal'},questions:[{id:'q1',targetRole:'BUSINESS',question:'Which scope?',issueIds:['scope']}],commandId:'review',idempotencyKey:'review'})
+ gateway.close()
+ gateway=createSqliteReviewGateway({path,authenticate:()=>current})
+ current=business
+ assert.equal((await gateway.getCollaboration({},{requestId:'q1'})).status,'OPEN')
+ const input={requestId:'q1',subjectRevision:2,subjectHash:review.subjectHash,answer:'Sales',commandId:'answer',idempotencyKey:'answer'}
+ const answer=await gateway.answerCollaboration({},input)
+ assert.equal(answer.authorized,false)
+ assert.deepEqual(await gateway.answerCollaboration({},input),answer)
+ current={...business,projectIds:[]}
+ await rejects('FORBIDDEN',()=>gateway.answerCollaboration({},input))
+ current=business
+ assert.equal((await gateway.getCollaboration({},{requestId:'q1'})).status,'ANSWERED')
+ }finally{gateway?.close();rmSync(dir,{recursive:true,force:true})}
 })

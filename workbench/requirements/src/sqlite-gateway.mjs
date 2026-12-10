@@ -48,13 +48,19 @@ export function createSqliteReviewGateway({ path, authenticate } = {}) {
       const id = request.demandId
       return store.getInitialIntake(await identity(context),id)
     },
-    async openAnalysisReview(context) {
-      await identity(context,'DATA_BP')
-      fail('CAPABILITY_UNAVAILABLE')
+    async openAnalysisReview(context,request) {
+      const p=await identity(context,'DATA_BP')
+      requestFields(request,['demandId','analysisId','commandId','idempotencyKey'])
+      return store.openAnalysisReview(p,structuredClone(request))
     },
-    async answerCollaboration(context) {
-      await identity(context)
-      fail('CAPABILITY_UNAVAILABLE')
+    async getCollaboration(context,request) {
+      requestFields(request,['requestId'])
+      return store.getCollaboration(await identity(context),request.requestId)
+    },
+    async answerCollaboration(context,request) {
+      const p=await identity(context)
+      requestFields(request,['requestId','commandId','idempotencyKey','subjectHash','answer'])
+      return store.answerCollaboration(p,structuredClone(request))
     },
     close() { store.close() },
   }
