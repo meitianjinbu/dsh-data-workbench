@@ -20,7 +20,7 @@ BEGIN
 END $$;
 
 CREATE FUNCTION workbench.authorize_project(p_project text) RETURNS void
-LANGUAGE plpgsql STABLE AS $
+LANGUAGE plpgsql STABLE AS $project$
 DECLARE grants jsonb;
 BEGIN
  BEGIN
@@ -35,7 +35,7 @@ BEGIN
   WHERE jsonb_typeof(value)<>'string' OR btrim(value #>> '{}')='') OR NOT (grants ? p_project) THEN
   RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='FORBIDDEN';
  END IF;
-END $;
+END $project$;
 
 CREATE FUNCTION submit_demand(
   p_demand_id text, p_title text, p_project_id text, p_command_id text, p_key text,
