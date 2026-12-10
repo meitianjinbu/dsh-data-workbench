@@ -360,3 +360,31 @@ it('native state tool reads current SQLite state and rejects revoked project sco
  expect((await invoke()).results[0]?.result.isError).toBe(true)
  }finally{await ctx.fiber.dispose();gateway.close()}
 })
+
+it('native professional searches choose one source kind and filter unauthorized candidates',async()=>{
+ const ctx=new Context()
+ const seen:string[]=[]
+ let allowed=true
+ try{
+ await ctx.plugin(PersistedSessionDataService)
+ await ctx.plugin(SessionProjectionRegistry)
+ await ctx.plugin(SystemPrompt)
+ await ctx.plugin(ToolRuntime)
+ await ctx.plugin(NativeToolRegistry)
+ await ctx.plugin(createRequirementAnalysisPlugin({
+ resolvePrincipal:()=>({tenantId:'t1',actorId:'bp',roles:['DATA_BP'],projectIds:['p1']}),
+ loadDemandState:()=>allowed?{demandId:'d1'}:null,
+ connector:{async search({kind}){seen.push(kind);const k=kind as 'ASSET'|'SEMANTIC';return [{id:'good',kind:k,revision:1,locator:'catalog:1',summary:'candidate',status:'ACTIVE',access:'ALLOW'},{id:'secret',kind:k,revision:1,locator:'private',summary:'secret',status:'ACTIVE',access:'DENY'}]}}
+ }))
+ const invoke=(name:string)=>ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('search-'+name),name,arguments:JSON.stringify({demandId:'d1',query:'renewal'})}],signal:new AbortController().signal})
+ const result=(await invoke('catalog_search')).results[0]?.result
+ if(result?.isError||typeof result?.value!=='string')throw Error('unexpected result')
+ expect(JSON.parse(result.value)).toMatchObject({authorized:false,candidates:[{sourceId:'good',assurance:'RETRIEVED_NOT_VERIFIED'}]})
+ expect(seen).toEqual(['ASSET'])
+ expect((await invoke('semantic_resolve')).results[0]?.result.isError).toBe(false)
+ expect(seen).toEqual(['ASSET','SEMANTIC'])
+ allowed=false
+ expect((await invoke('catalog_search')).results[0]?.result.isError).toBe(true)
+ expect(seen).toHaveLength(2)
+ }finally{await ctx.fiber.dispose()}
+})

@@ -88,6 +88,31 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
           return output
         }
       }))
+      if(deps.loadDemandState) for(const [name,kind] of [['catalog_search','ASSET'],['semantic_resolve','SEMANTIC']] as const){
+        ctx.tools.register(defineTool({
+          name,timeoutMs,
+          description:'Search authorized '+kind+' candidates for a specific demand. Results are provisional, not verified evidence.',
+          parameters:{demandId:{type:'string',required:true},query:{type:'string',required:true}},
+          output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
+          isConcurrencySafe:()=>true,
+          async execute({demandId,query},exec){
+            exec.signal.throwIfAborted()
+            const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
+            exec.signal.throwIfAborted()
+            if(!principal.roles.includes('DATA_BP'))throw Error('FORBIDDEN')
+            if(!query.trim()||Buffer.byteLength(query,'utf8')>4096)throw Error('INVALID_QUERY')
+            const state=await deps.loadDemandState!(principal,demandId,exec.signal)
+            exec.signal.throwIfAborted()
+            if(state==null)throw Error('NOT_FOUND')
+            const hits=await deps.connector.search({kind,tenantId:principal.tenantId,principal,demandId,query,sourceRefs:[],limit:20,signal:exec.signal})
+            exec.signal.throwIfAborted()
+            const candidates=hits.filter(h=>h.access==='ALLOW'&&h.status==='ACTIVE'&&h.kind===kind&&typeof h.id==='string'&&h.id.trim()&&Number.isSafeInteger(h.revision)&&h.revision>0&&typeof h.locator==='string'&&h.locator.trim()&&typeof h.summary==='string').slice(0,20).map(h=>({sourceId:h.id,revision:h.revision,locator:h.locator,summary:h.summary,kind,assurance:'RETRIEVED_NOT_VERIFIED'}))
+            const output=JSON.stringify({demandId,candidates,authorized:false})
+            if(Buffer.byteLength(output,'utf8')>32768)throw Error('SEARCH_OUTPUT_TOO_LARGE')
+            return output
+          }
+        }))
+      }
       ctx.tools.register(defineTool({
         name:'requirement_context_analyze',
         timeoutMs,
