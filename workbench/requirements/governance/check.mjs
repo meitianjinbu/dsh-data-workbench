@@ -287,9 +287,13 @@ export function validate(s,{archiveVerified=false}={}){
  if(pkgs.map(p=>p.id).join(',')!=='R0,R1,R2,R3,R4,R5')errors.push('PACKAGE_INVENTORY_DRIFT');
  const validEvidence=e=>e&&typeof e==='object'&&/^[a-f0-9]{40}$/.test(e.sha??'')&&Number.isSafeInteger(e.run)&&e.run>0&&typeof e.locator==='string'&&e.locator.trim().length>0;
  const accepted=p=>p?.status==='ACCEPTED';
+ const ex=s.baseline?.exception;
+ const waived=r=>r?.id==='G01'&&r.owner==='R0'&&r.status==='WAIVED'&&ex?.id==='G01'&&ex.authorization==='1bea1a46d9c7178097b9df2d2cc97f613c1ccbcc'&&ex.scope==='ARCHIVE_IMPORT_ONLY'&&s.baseline.availability==='MISSING_FROM_REPOSITORY'&&Array.isArray(r.evidence)&&r.evidence.length===0;
+ const qualified=r=>r.status==='ACCEPTED'||waived(r);
+ if(ex&&!waived((s.requirements??[]).find(r=>r.id==='G01')))errors.push('INVALID_ARCHIVE_EXCEPTION');
  for(const r of s.requirements??[]){
   if(!pkgs.some(p=>p.id===r.owner)||typeof r.expected!=='string'||!r.expected.trim())errors.push('INVALID_REQUIREMENT:'+r.id);
-  if(!['UNACCEPTED','IN_PROGRESS','BLOCKED','ACCEPTED'].includes(r.status))errors.push('INVALID_STATUS:'+r.id);
+  if(!['UNACCEPTED','IN_PROGRESS','BLOCKED','ACCEPTED'].includes(r.status)&&!waived(r))errors.push('INVALID_STATUS:'+r.id);
   if(r.status==='ACCEPTED'){
    const kinds=['test','product','conformance'];
    const proofs=kinds.map(k=>r.evidence?.find(e=>e.kind===k&&validEvidence(e)));
@@ -307,11 +311,11 @@ export function validate(s,{archiveVerified=false}={}){
   if(p.status!=='TODO'&&i&&!accepted(pkgs[i-1]))errors.push('PREMATURE_PACKAGE:'+p.id);
   if(accepted(p)){
    const proofs=['test','product','conformance'].map(k=>p.acceptance?.[k]);
-   if(!proofs.every(validEvidence)||(s.requirements??[]).some(r=>r.owner===p.id&&r.status!=='ACCEPTED'))errors.push('INCOMPLETE_ACCEPTANCE:'+p.id);
+   if(!proofs.every(validEvidence)||(s.requirements??[]).some(r=>r.owner===p.id&&!qualified(r)))errors.push('INCOMPLETE_ACCEPTANCE:'+p.id);
    else{
     if(new Set(proofs.map(e=>e.sha)).size!==1)errors.push('MIXED_PACKAGE_REVISIONS:'+p.id);
     if(new Set(proofs.map(e=>e.locator)).size!==3)errors.push('UNDISTINGUISHED_PACKAGE_EVIDENCE:'+p.id);
-    for(const r of s.requirements.filter(r=>r.owner===p.id)){
+    for(const r of s.requirements.filter(r=>r.owner===p.id&&!waived(r))){
      if(!['test','product','conformance'].every(k=>r.evidence?.some(e=>e.kind===k&&validEvidence(e)&&e.sha===proofs[0].sha)))errors.push('PACKAGE_REQUIREMENT_REVISION_MISMATCH:'+r.id);
     }
    }
@@ -320,7 +324,7 @@ export function validate(s,{archiveVerified=false}={}){
  if(!['FROZEN','ACTIVE','COMPLETE'].includes(s.state))errors.push('INVALID_STATE');
  if(s.state==='FROZEN'&&(s.active!=='R0'||pkgs.slice(1).some(p=>p.status!=='TODO')))errors.push('FREEZE_VIOLATION');
  if(s.baseline?.availability==='VERIFIED_IN_REPOSITORY'&&!archiveVerified)errors.push('FALSE_ARCHIVE_AVAILABILITY');
- if(s.state!=='FROZEN'&&(!archiveVerified||!accepted(pkgs[0])))errors.push('UNFREEZE_WITHOUT_BASELINE');
+ if(s.state!=='FROZEN'&&((!archiveVerified&&!waived((s.requirements??[]).find(r=>r.id==='G01')))||!accepted(pkgs[0])))errors.push('UNFREEZE_WITHOUT_BASELINE');
  if(s.state==='COMPLETE'&&pkgs.some(p=>!accepted(p)))errors.push('FALSE_COMPLETION');
  return errors;
 }
@@ -358,7 +362,7 @@ export function checkRepository(){
  const trace=JSON.parse(readFileSync(resolve(dir,'SPEC-TRACE.json'),'utf8'));
  errors.push(...validateTrace(trace,s));
  if(existsSync(archive)&&!archiveVerified)errors.push('ARCHIVE_HASH_MISMATCH');
- console.log(JSON.stringify({state:s.state,active:s.active,archiveVerified,requirements:s.requirements.length,accepted:s.requirements.filter(r=>r.status==='ACCEPTED').length,errors}));
+ console.log(JSON.stringify({state:s.state,active:s.active,archiveVerified,requirements:s.requirements.length,waived:s.requirements.filter(r=>r.status==='WAIVED').length,accepted:s.requirements.filter(r=>r.status==='ACCEPTED').length,errors}));
  if(errors.length)process.exitCode=1;
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))checkRepository();

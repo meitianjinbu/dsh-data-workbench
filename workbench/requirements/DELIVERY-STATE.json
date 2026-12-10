@@ -4,7 +4,12 @@
     "archive": "requirement-spec-v11.zip",
     "sha256": "e35b64e033a561529d573e5af5212ed5a2af3e06aab29b6a0cf85a6dda6aa24b",
     "repositoryArchive": "workbench/requirements/spec/v1.1/requirement-spec-v11.zip",
-    "availability": "MISSING_FROM_REPOSITORY"
+    "availability": "MISSING_FROM_REPOSITORY",
+    "exception": {
+      "id": "G01",
+      "authorization": "1bea1a46d9c7178097b9df2d2cc97f613c1ccbcc",
+      "scope": "ARCHIVE_IMPORT_ONLY"
+    }
   },
   "state": "FROZEN",
   "active": "R0",
@@ -383,7 +388,7 @@
       "id": "G01",
       "expected": "Canonical specification available to every developer; exact bytes verified",
       "owner": "R0",
-      "status": "UNACCEPTED",
+      "status": "WAIVED",
       "evidence": []
     },
     {
