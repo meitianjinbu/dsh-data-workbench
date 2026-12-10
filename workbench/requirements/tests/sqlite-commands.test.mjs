@@ -218,3 +218,20 @@ test('trusted verification persists negative evidence without resolving issue; s
  assert.equal(store.listIssueEvidence(bp,'d1','scope').length,1)
  }finally{store.close()}
 })
+
+test('issue collaboration rejects missing and duplicate issues and stale answers',()=>{
+ const store=createSqliteDemandStore(':memory:')
+ try{
+ store.submit(business,rich);store.advance(bp,advance)
+ const r={demandId:'d1',expectedRevision:2,commandId:'i1',idempotencyKey:'i1',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Dashboard'}]}}
+ const intent=store.saveIntentDraft(bp,r)
+ store.reportIssueDraft(bp,{demandId:'d1',expectedRevision:3,commandId:'q1',idempotencyKey:'q1',issueId:'scope',question:'Which scope?',intentRevision:1,intentHash:intent.contentHash})
+ const req={demandId:'d1',expectedRevision:4,commandId:'c1-review',idempotencyKey:'c1-review',issueId:'scope',requestId:'review1',targetRole:'BUSINESS',reason:'Business ownership choice'}
+ rejects('NOT_FOUND',()=>store.requestIssueCollaboration(bp,{...req,issueId:'missing'}))
+ const q=store.requestIssueCollaboration(bp,req)
+ assert.deepEqual(store.requestIssueCollaboration(bp,req),q)
+ rejects('COLLABORATION_ALREADY_OPEN',()=>store.requestIssueCollaboration(bp,{...req,expectedRevision:5,commandId:'c2-review',idempotencyKey:'c2-review',requestId:'review2'}))
+ store.saveIntentDraft(bp,{...r,expectedRevision:5,commandId:'i2',idempotencyKey:'i2'})
+ rejects('STALE_CONFIRMATION',()=>store.answerCollaboration(business,{requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Sales',commandId:'a1',idempotencyKey:'a1'}))
+ }finally{store.close()}
+})

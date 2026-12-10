@@ -290,6 +290,29 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         const d=domain.get(p,id)
         return db.prepare('SELECT document FROM issue_evidence WHERE tenant_id=? AND demand_id=? AND issue_id=? ORDER BY evidence_id').all(d.tenantId,id,issueId).map(row=>JSON.parse(row.document))
       },
+      requestIssueCollaboration(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'issue-collaboration',d.demandId,()=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(d.status!=='ANALYZING')fail('INVALID_TRANSITION')
+          if(!text(r.issueId)||!text(r.requestId)||!text(r.reason))fail('INVALID_INPUT')
+          const row=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? AND issue_id=?').get(d.tenantId,d.demandId,r.issueId)
+          if(!row)fail('NOT_FOUND')
+          const issue=JSON.parse(row.document)
+          const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
+          if(issue.intentRevision!==latest)fail('STALE_INTENT')
+          if(issue.status!=='OPEN')fail('ISSUE_NOT_OPEN')
+          const existing=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=?').all(d.tenantId,d.demandId).map(x=>JSON.parse(x.document))
+          if(existing.some(q=>q.status==='OPEN'&&q.issueIds.includes(issue.id)))fail('COLLABORATION_ALREADY_OPEN')
+          const subject={issueId:issue.id,intentRevision:issue.intentRevision,intentHash:issue.intentHash,question:issue.question,reason:r.reason}
+          const q={...bindQuestion(d,{id:r.requestId,question:issue.question,targetRole:r.targetRole,issueIds:[issue.id]},{revision:d.revision,contentHash:hash(subject)}),intentRevision:issue.intentRevision,reason:r.reason,authorized:false}
+          db.prepare('INSERT INTO review_snapshot VALUES(?,?,?,?)').run(d.tenantId,d.demandId,r.requestId,JSON.stringify(subject))
+          db.prepare('INSERT INTO review_request VALUES(?,?,?,?)').run(d.tenantId,q.id,d.demandId,JSON.stringify(q))
+          event(d,'collaboration.requested',r,{requestIds:[q.id],subjectHash:q.subjectHash})
+          return q
+        })
+      })},
       openAnalysisReview(p,r){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
@@ -310,6 +333,10 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         const q=readRequest(p,r.requestId)
         const d=domain.get(p,q.demandId)
         return receipt(p,r,'answer',d.demandId,()=>{
+          if(q.intentRevision!==undefined){
+            const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
+            if(q.intentRevision!==latest||!['ANALYZING','READY_FOR_REVIEW'].includes(d.status))fail('STALE_CONFIRMATION')
+          }
           const answer=answerQuestion(q,p,r)
           db.prepare('UPDATE review_request SET document=? WHERE tenant_id=? AND request_id=?').run(JSON.stringify(answer),p.tenantId,q.id)
           event(d,'collaboration.responded',r,{requestId:q.id,subjectHash:q.subjectHash})

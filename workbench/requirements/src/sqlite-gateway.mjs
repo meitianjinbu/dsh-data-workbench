@@ -75,6 +75,10 @@ export function createSqliteReviewGateway({ path, authenticate, verifier } = {})
       requestFields(request,['demandId','issueId'])
       return store.listIssueEvidence(await identity(context),request.demandId,request.issueId)
     },
+    async requestIssueCollaboration(context,request) {
+      requestFields(request,['demandId','issueId','requestId','commandId','idempotencyKey','reason'])
+      return store.requestIssueCollaboration(await identity(context,'DATA_BP'),structuredClone(request))
+    },
     async openAnalysisReview(context,request) {
       const p=await identity(context,'DATA_BP')
       requestFields(request,['demandId','analysisId','commandId','idempotencyKey'])
