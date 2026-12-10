@@ -335,6 +335,11 @@ export function validateTrace(trace,state){
   const row=rows.find(r=>r.key===expected.key);
   if(!row||row.owner!==expected.owner)errors.push('TRACE_CONTRACT_DRIFT:'+expected.key);
   else if(row.status!=='UNACCEPTED')errors.push('TRACE_ACCEPTANCE_NOT_QUALIFIED:'+expected.key);
+  if(row){
+   const links=row.requirements;
+   if(!Array.isArray(links)||!links.length||new Set(links).size!==links.length||links.some(id=>!requiredIds.includes(id)))errors.push('TRACE_INVALID_REQUIREMENT_LINK:'+expected.key);
+   else if(!links.some(id=>inventory.some(r=>r.id===id&&r.owner===row.owner)))errors.push('TRACE_MISSING_OWNER_LINK:'+expected.key);
+  }
  }
  // Until source archive and independent evidence verification are wired, fail closed.
  if(state.state!=='FROZEN')errors.push('TRACE_RELEASE_NOT_QUALIFIED');
