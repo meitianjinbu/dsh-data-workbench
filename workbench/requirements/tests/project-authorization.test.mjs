@@ -38,3 +38,21 @@ test('authorized project BP can claim and replay exactly once',()=>{
  denied(()=>store.advance(bp,advance))
  assert.equal(store.eventCount(),2)
 })
+
+test('missing project scope must fail closed on submit, read and advance',()=>{
+ const store=createDemandStore()
+ const {projectIds:ignored,...unscoped}=business
+ denied(()=>store.submit(unscoped,submit))
+ store.submit(business,submit)
+ denied(()=>store.get(unscoped,'d'))
+ denied(()=>store.getInitialIntake(unscoped,'d'))
+ denied(()=>store.events(unscoped,'d'))
+ const {projectIds:ignoredBp,...unscopedBp}=bp
+ denied(()=>store.advance(unscopedBp,advance))
+ assert.equal(store.eventCount(),1)
+})
+test('trusted scope cannot authorize a demand without a project',()=>{
+ const store=createDemandStore()
+ denied(()=>store.submit(business,{...submit,payload:{title:'Missing project'}}))
+ assert.equal(store.eventCount(),0)
+})
