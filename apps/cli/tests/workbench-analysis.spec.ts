@@ -336,3 +336,27 @@ it('preserves detached immutable project grants in trusted identity snapshots',a
  expect(Object.isFrozen(snapshot.projectIds)).toBe(true)
  expect(()=>authenticatedPrincipal({...source,projectIds:['']})).toThrow()
 })
+
+it('native state tool reads current SQLite state and rejects revoked project scope',async()=>{
+ const ctx=new Context()
+ const {createSqliteReviewGateway}=await import('../../../workbench/requirements/src/sqlite-gateway.mjs')
+ const gateway=createSqliteReviewGateway({path:':memory:',authenticate:actor=>actor})
+ const principal={tenantId:'t1',actorId:'b',roles:['BUSINESS'],projectIds:['p1']}
+ let current=principal
+ try{
+ await gateway.submitDemand(principal,{demandId:'d1',projectId:'p1',title:'Renewal',commandId:'c1',idempotencyKey:'k1',intake:{message:'Renewal',sourceRefs:[],attachments:[]}})
+ await ctx.plugin(PersistedSessionDataService)
+ await ctx.plugin(SessionProjectionRegistry)
+ await ctx.plugin(SystemPrompt)
+ await ctx.plugin(ToolRuntime)
+ await ctx.plugin(NativeToolRegistry)
+ await ctx.plugin(createRequirementAnalysisPlugin({connector:{async search(){throw Error('unexpected search')}},resolvePrincipal:()=>current,loadDemandState:(actor,demandId)=>gateway.getDemand(actor,{demandId})}))
+ const invoke=()=>ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('state'),name:'demand_load_state',arguments:JSON.stringify({demandId:'d1',principal:{tenantId:'evil'}})}],signal:new AbortController().signal})
+ const result=(await invoke()).results[0]?.result
+ expect(result?.isError).toBe(false)
+ if(result?.isError||typeof result?.value!=='string')throw Error('unexpected result')
+ expect(JSON.parse(result.value)).toMatchObject({tenantId:'t1',demandId:'d1',revision:1,status:'DRAFT'})
+ current={...principal,projectIds:[]}
+ expect((await invoke()).results[0]?.result.isError).toBe(true)
+ }finally{await ctx.fiber.dispose();gateway.close()}
+})

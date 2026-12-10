@@ -42,6 +42,8 @@ export interface AnalysisPluginDependencies {
   connector: AnalysisConnector
   /** Host-owned cooperative deadline, enforced by DSH's native timeout policy. */
   timeoutMs?: number
+  /** Authorized compact state projection; no raw source content. */
+  loadDemandState?: (principal: TrustedPrincipal, demandId: string, signal: AbortSignal) => Promise<unknown> | unknown
   /** Optional host-authorized source loader. When supplied, model intake is ignored. */
   loadInitialIntake?: (principal: TrustedPrincipal, demandId: string, signal: AbortSignal) => Promise<unknown> | unknown
   /** Derive from verified host/session gateway, never from tool arguments. */
@@ -66,6 +68,26 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
     name:'workbench-professional-analysis',
     inject:['tools'] as const,
     apply(ctx: Context) {
+      if(deps.loadDemandState) ctx.tools.register(defineTool({
+        name:'demand_load_state',
+        timeoutMs,
+        description:'Read the current authorized demand state before choosing professional investigation tools. No mutation.',
+        parameters:{demandId:{type:'string',required:true}},
+        output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
+        isConcurrencySafe:()=>true,
+        async execute({demandId},exec){
+          exec.signal.throwIfAborted()
+          const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
+          exec.signal.throwIfAborted()
+          if(!principal.roles.includes('BUSINESS')&&!principal.roles.includes('DATA_BP'))throw Error('FORBIDDEN')
+          const state=await deps.loadDemandState!(principal,demandId,exec.signal)
+          exec.signal.throwIfAborted()
+          if(state==null)throw Error('NOT_FOUND')
+          const output=JSON.stringify(state)
+          if(Buffer.byteLength(output,'utf8')>32768)throw Error('STATE_TOO_LARGE')
+          return output
+        }
+      }))
       ctx.tools.register(defineTool({
         name:'requirement_context_analyze',
         timeoutMs,
