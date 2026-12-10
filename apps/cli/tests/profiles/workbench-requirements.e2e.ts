@@ -111,6 +111,7 @@ it('resumes the same native Agent session and persisted demand in a second proce
  try{
   const patch=join(dir,'resume.patch.yml')
   const sessionId='workbench-resume-session'
+  let firstHistory:unknown[]=[]
   for(const phase of ['agent','agent-resume']){
    const identity=phase==='agent'?{sessionId}:{resumeSessionId:sessionId}
    await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db')}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir,...identity}]}}]))
@@ -121,6 +122,15 @@ it('resumes the same native Agent session and persisted demand in a second proce
    const evidence=JSON.parse(line!.slice('WORKBENCH_AGENT_PROBE '.length))
    expect(evidence).toMatchObject({sessionId,inbox:true,completed:true,output:{demandId:'agent-demand',intake:{message:'分析财务与销售续约率差异'},authorized:false,readiness:'BLOCKED_MISSING_CONTEXT'}})
    expect(evidence.calls).toEqual([{name:'requirement_context_analyze',demandId:'agent-demand'}])
+   expect(evidence.history.map((event:{seq:number})=>event.seq)).toEqual(evidence.history.map((_:unknown,i:number)=>i))
+   expect(evidence.history.filter((event:{type:string})=>event.type==='tool/result').length).toBeGreaterThan(0)
+   if(phase==='agent')firstHistory=evidence.history
+   else{
+    expect(firstHistory.length).toBeGreaterThan(0)
+    expect(evidence.history.slice(0,firstHistory.length)).toEqual(firstHistory)
+    expect(evidence.history.length).toBeGreaterThan(firstHistory.length)
+    expect(evidence.history.slice(firstHistory.length).some((event:{type:string})=>event.type==='tool/result')).toBe(true)
+   }
   }
  }finally{await rm(dir,{recursive:true,force:true})}
 },200000)

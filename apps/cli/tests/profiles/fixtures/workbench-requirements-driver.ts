@@ -47,7 +47,10 @@ try {
       }})
       if(!calls.some(call=>call.name==='requirement_context_analyze'))throw new Error('Agent did not call requirement_context_analyze')
       const output=JSON.parse(turn.output)
-      process.stdout.write('WORKBENCH_AGENT_PROBE '+JSON.stringify({sessionId:turn.sessionId,inbox,calls,completed,usage:turn.usage,output})+'\n')
+      const agent=ctx.agents.list().find(a=>a.session.id===turn.sessionId)
+      if(!agent)throw new Error('Completed Agent session missing')
+      const history=await agent.session.readEvents()
+      process.stdout.write('WORKBENCH_AGENT_PROBE '+JSON.stringify({sessionId:turn.sessionId,inbox,calls,completed,usage:turn.usage,output,history})+'\n')
     }else{
     if(phase==='submit')await local.submit({demandId:'local-demand',title:'续约率',commandId:'local-command',idempotencyKey:'local-key',intake:{message:'按月分析续约率，供 BI 使用',sourceRefs:[],attachments:[]}})
     const response=await ctx.tools.execute({
