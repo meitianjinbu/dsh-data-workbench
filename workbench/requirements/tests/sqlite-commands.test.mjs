@@ -113,7 +113,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     store.close()
     // Reconstruct the previous schema from the unchanged v1 tables.
     inspector = new DatabaseSync(path)
-    inspector.exec('DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
+    inspector.exec('DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
     inspector.close(); inspector = undefined
     store = createSqliteDemandStore(path)
     assert.deepEqual(store.submit(business,input),first)
@@ -121,7 +121,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     assert.equal(store.getInitialIntake(business,'d1'),null)
     store.close()
     inspector = new DatabaseSync(path)
-    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,4)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,5)
   } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -143,7 +143,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  const first=store.submit(business,rich)
  store.close()
  inspector=new DatabaseSync(path)
- inspector.exec('DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
+ inspector.exec('DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
  inspector.close();inspector=undefined
  store=createSqliteDemandStore(path)
  assert.deepEqual(store.submit(business,rich),first)
@@ -151,7 +151,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  assert.equal(store.events(business,'d1').length,1)
  store.close()
  inspector=new DatabaseSync(path)
- assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,4)
+ assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,5)
  assert.equal(inspector.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('review_request','review_snapshot')").get().n,2)
  }finally{inspector?.close();store?.close();rmSync(dir,{recursive:true,force:true})}
 })
@@ -172,4 +172,26 @@ test('intent drafts are immutable versioned candidates linked to original intake
  assert.deepEqual(store.getInitialIntake(bp,'d1'),intake)
  rejects('FORBIDDEN',()=>store.getIntentDraft({...bp,projectIds:[]},'d1',1))
  }finally{store.close()}
+})
+
+test('issue drafts bind current intent and preserve stale history across restart',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'req-issue-'))
+ const path=join(dir,'requirements.db')
+ let store
+ try{
+ store=createSqliteDemandStore(path);store.submit(business,rich);store.advance(bp,advance)
+ const r={demandId:'d1',expectedRevision:2,commandId:'i1',idempotencyKey:'i1',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Monthly dashboard'}]}}
+ const intent=store.saveIntentDraft(bp,r)
+ const q={demandId:'d1',expectedRevision:3,commandId:'q1',idempotencyKey:'q1',issueId:'scope',question:'Which customer scope?',intentRevision:1,intentHash:intent.contentHash}
+ rejects('STALE_INTENT',()=>store.reportIssueDraft(bp,{...q,intentHash:'wrong'}))
+ const issue=store.reportIssueDraft(bp,q)
+ assert.equal(issue.status,'OPEN')
+ assert.deepEqual(store.reportIssueDraft(bp,q),issue)
+ store.close();store=createSqliteDemandStore(path)
+ assert.equal(store.listIssueDrafts(business,'d1')[0].stale,false)
+ store.saveIntentDraft(bp,{...r,expectedRevision:4,commandId:'i2',idempotencyKey:'i2',intent:{...r.intent,goal:'New scope'}})
+ assert.equal(store.listIssueDrafts(bp,'d1')[0].stale,true)
+ rejects('STALE_INTENT',()=>store.reportIssueDraft(bp,{...q,expectedRevision:5,commandId:'q2',idempotencyKey:'q2',issueId:'other'}))
+ rejects('FORBIDDEN',()=>store.listIssueDrafts({...bp,projectIds:[]},'d1'))
+ }finally{store?.close();rmSync(dir,{recursive:true,force:true})}
 })

@@ -77,6 +77,15 @@ CREATE TRIGGER intent_no_delete BEFORE DELETE ON intent_revision BEGIN SELECT RA
 CREATE TRIGGER intent_no_replace BEFORE INSERT ON intent_revision WHEN EXISTS(SELECT 1 FROM intent_revision WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND revision=NEW.revision) BEGIN SELECT RAISE(ABORT,'immutable intent'); END;
 PRAGMA user_version=4;
 `;
+const migration5 = `
+CREATE TABLE issue_draft (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,issue_id TEXT NOT NULL,intent_revision INTEGER NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,demand_id,issue_id),
+ FOREIGN KEY(tenant_id,demand_id,intent_revision) REFERENCES intent_revision(tenant_id,demand_id,revision)
+) STRICT;
+PRAGMA user_version=5;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -115,10 +124,11 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
+      if (version < 5) db.exec(migration5)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -205,6 +215,27 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         const row=db.prepare('SELECT * FROM intent_revision WHERE tenant_id=? AND demand_id=? AND revision=?').get(d.tenantId,id,revision)
         if(!row)fail('NOT_FOUND')
         return {demandId:id,revision,contentHash:row.content_hash,...JSON.parse(row.content)}
+      },
+      reportIssueDraft(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'issue-draft',d.demandId,()=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(d.status!=='ANALYZING')fail('INVALID_TRANSITION')
+          if(!text(r.issueId)||!text(r.question)||!Number.isSafeInteger(r.intentRevision)||r.intentRevision<1||!text(r.intentHash))fail('INVALID_ISSUE_DRAFT')
+          const intent=db.prepare('SELECT revision,content_hash FROM intent_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,d.demandId)
+          if(!intent||intent.revision!==r.intentRevision||intent.content_hash!==r.intentHash)fail('STALE_INTENT')
+          if(db.prepare('SELECT 1 FROM issue_draft WHERE tenant_id=? AND demand_id=? AND issue_id=?').get(d.tenantId,d.demandId,r.issueId))fail('ISSUE_EXISTS')
+          const issue={id:r.issueId,demandId:d.demandId,intentRevision:r.intentRevision,intentHash:r.intentHash,question:r.question,status:'OPEN',revision:1,authorId:p.actorId,authorized:false}
+          db.prepare('INSERT INTO issue_draft VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.issueId,r.intentRevision,JSON.stringify(issue))
+          event(d,'issue.opened',r,{issueId:r.issueId,intentRevision:r.intentRevision})
+          return issue
+        })
+      })},
+      listIssueDrafts(p,id){
+        const d=domain.get(p,id)
+        const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id).n
+        return db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? ORDER BY issue_id').all(d.tenantId,id).map(row=>{const issue=JSON.parse(row.document);return {...issue,stale:issue.intentRevision!==latest}})
       },
       openAnalysisReview(p,r){return transaction(()=>{
         const d=domain.get(p,r.demandId)
