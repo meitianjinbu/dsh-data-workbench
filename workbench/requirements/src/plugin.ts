@@ -55,7 +55,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
       async loadDemandState(actor,demandId,signal){
         signal.throwIfAborted()
         if(actor.tenantId!==principal.tenantId||actor.actorId!==principal.actorId)throw Error('FORBIDDEN')
-        const demand=await gateway.getDemand(hostCapability,{demandId})
+        const demand=await gateway.loadDemandState(hostCapability,{demandId})
         signal.throwIfAborted()
         return demand
       },

@@ -206,6 +206,21 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     }
     return {
       ...domain,
+      loadDemandState(p,id){return transaction(()=>{
+        const demand=domain.get(p,id)
+        const professional=p.roles.includes('DATA_BP')&&demand.bpId===p.actorId
+        const row=db.prepare('SELECT revision,content_hash,content FROM intent_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(demand.tenantId,id)
+        const intent=row?{revision:row.revision,contentHash:row.content_hash,...JSON.parse(row.content)}:null
+        const requests=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=? ORDER BY request_id').all(demand.tenantId,id).map(x=>JSON.parse(x.document))
+        const collaboration=requests.filter(q=>professional||(q.targetActorId===p.actorId&&p.roles.includes(q.targetRole))).map(q=>({id:q.id,issueIds:q.issueIds,status:q.status,question:q.question,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,stale:q.intentRevision!==undefined&&q.intentRevision!==intent?.revision,...(q.response?{response:q.response}:{})}))
+        // Evidence locators and professional investigation details are not exposed to business users.
+        const issues=professional?db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? ORDER BY issue_id').all(demand.tenantId,id).map(x=>{
+          const issue=JSON.parse(x.document)
+          const evidence=db.prepare('SELECT document FROM issue_evidence WHERE tenant_id=? AND demand_id=? AND issue_id=? ORDER BY evidence_id').all(demand.tenantId,id,issue.id).map(e=>{const v=JSON.parse(e.document);return {evidenceId:v.evidenceId,sourceId:v.sourceId,revision:v.revision,outcome:v.outcome,contentHash:v.contentHash}})
+          return {...issue,stale:issue.intentRevision!==intent?.revision,evidence}
+        }):[]
+        return {demand,intent,issues,collaboration,authorized:false}
+      })},
       saveIntentDraft(p,r){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')

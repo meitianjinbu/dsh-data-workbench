@@ -235,3 +235,19 @@ test('issue collaboration rejects missing and duplicate issues and stale answers
  rejects('STALE_CONFIRMATION',()=>store.answerCollaboration(business,{requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Sales',commandId:'a1',idempotencyKey:'a1'}))
  }finally{store.close()}
 })
+
+test('state projection binds current intent and hides professional investigation from business',()=>{
+ const store=createSqliteDemandStore(':memory:')
+ try{
+ store.submit(business,rich);store.advance(bp,advance)
+ const intent=store.saveIntentDraft(bp,{demandId:'d1',expectedRevision:2,commandId:'i1',idempotencyKey:'i1',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Dashboard'}]}})
+ store.reportIssueDraft(bp,{demandId:'d1',expectedRevision:3,commandId:'q1',idempotencyKey:'q1',issueId:'scope',question:'Internal source?',intentRevision:1,intentHash:intent.contentHash})
+ const state=store.loadDemandState(bp,'d1')
+ assert.equal(state.demand.revision,4)
+ assert.equal(state.intent.contentHash,intent.contentHash)
+ assert.equal(state.issues[0].id,'scope')
+ assert.deepEqual(state.issues[0].evidence,[])
+ assert.deepEqual(store.loadDemandState(business,'d1').issues,[])
+ rejects('FORBIDDEN',()=>store.loadDemandState({...bp,projectIds:[]},'d1'))
+ }finally{store.close()}
+})

@@ -43,6 +43,10 @@ export function createSqliteReviewGateway({ path, authenticate, verifier } = {})
       const id = request.demandId
       return store.get(await identity(context),id)
     },
+    async loadDemandState(context,request) {
+      requestFields(request,['demandId'])
+      return store.loadDemandState(await identity(context),request.demandId)
+    },
     async getInitialIntake(context, request) {
       requestFields(request,['demandId'])
       const id = request.demandId
