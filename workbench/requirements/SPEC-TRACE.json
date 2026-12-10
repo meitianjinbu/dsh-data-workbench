@@ -2,7 +2,8 @@
   "source": {
     "archiveSha256": "e35b64e033a561529d573e5af5212ed5a2af3e06aab29b6a0cf85a6dda6aa24b",
     "schema": "domain.schema.json",
-    "transitions": "transitions.json"
+    "transitions": "transitions.json",
+    "implementation": "implementation.md"
   },
   "status": "DRAFT_NOT_ACCEPTED",
   "definitions": [
@@ -614,5 +615,157 @@
       ]
     }
   ],
-  "mappingStatus": "PROPOSED_NOT_REVIEWED"
+  "mappingStatus": "PROPOSED_NOT_REVIEWED",
+  "clauses": [
+    {
+      "id": "C01",
+      "heading": "持久化与事务",
+      "paragraph": 1,
+      "requirements": [
+        "G03",
+        "DB02",
+        "DB07",
+        "DB08",
+        "DB14"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C02",
+      "heading": "持久化与事务",
+      "paragraph": 2,
+      "requirements": [
+        "DB04",
+        "DB05",
+        "DB06",
+        "DB13",
+        "G05",
+        "G07"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C03",
+      "heading": "接口与权限",
+      "paragraph": 1,
+      "requirements": [
+        "T01",
+        "T08",
+        "T11",
+        "G05",
+        "G08"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C04",
+      "heading": "接口与权限",
+      "paragraph": 2,
+      "requirements": [
+        "G07",
+        "G09",
+        "G08"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C05",
+      "heading": "DSH 适配任务",
+      "paragraph": 1,
+      "requirements": [
+        "G02",
+        "G03",
+        "G08",
+        "DB12"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C06",
+      "heading": "事件",
+      "paragraph": 1,
+      "requirements": [
+        "DB14",
+        "T12",
+        "T25",
+        "T15"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C07",
+      "heading": "开发顺序",
+      "paragraph": 1,
+      "requirements": [
+        "G02",
+        "G04",
+        "G06",
+        "G09"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C08",
+      "heading": "验收用例（除参考测试外均待执行）",
+      "paragraph": 1,
+      "requirements": [
+        "G11",
+        "G12"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "scope": "P5 real AI evaluation excluded; proxy metrics only"
+    },
+    {
+      "id": "C09",
+      "heading": "V1.1 增量（优先于前文冲突规则）",
+      "paragraph": 1,
+      "requirements": [
+        "G09",
+        "T10",
+        "T13",
+        "T18",
+        "T22"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C10",
+      "heading": "V1.1 增量（优先于前文冲突规则）",
+      "paragraph": 2,
+      "requirements": [
+        "G04",
+        "G09",
+        "T19",
+        "T20",
+        "T21",
+        "DB11"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C11",
+      "heading": "V1.1 增量（优先于前文冲突规则）",
+      "paragraph": 3,
+      "requirements": [
+        "G10",
+        "T14",
+        "T24",
+        "T25",
+        "T26",
+        "T27"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    }
+  ]
 }

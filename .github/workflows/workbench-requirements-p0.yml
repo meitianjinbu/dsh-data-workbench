@@ -48,7 +48,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node workbench/requirements/governance/verify-runs.mjs
       - name: Verify governance negative controls
-        run: node --test workbench/requirements/governance/check.test.mjs
+        run: node --test workbench/requirements/governance/*.test.mjs
 
   domain-unit:
     runs-on: ubuntu-latest

@@ -341,6 +341,10 @@ export function validateTrace(trace,state){
    else if(!links.some(id=>inventory.some(r=>r.id===id&&r.owner===row.owner)))errors.push('TRACE_MISSING_OWNER_LINK:'+expected.key);
   }
  }
+ const clauses=[{"id":"C01","heading":"持久化与事务","paragraph":1},{"id":"C02","heading":"持久化与事务","paragraph":2},{"id":"C03","heading":"接口与权限","paragraph":1},{"id":"C04","heading":"接口与权限","paragraph":2},{"id":"C05","heading":"DSH 适配任务","paragraph":1},{"id":"C06","heading":"事件","paragraph":1},{"id":"C07","heading":"开发顺序","paragraph":1},{"id":"C08","heading":"验收用例（除参考测试外均待执行）","paragraph":1},{"id":"C09","heading":"V1.1 增量（优先于前文冲突规则）","paragraph":1},{"id":"C10","heading":"V1.1 增量（优先于前文冲突规则）","paragraph":2},{"id":"C11","heading":"V1.1 增量（优先于前文冲突规则）","paragraph":3}];
+ const actual=trace.clauses??[];
+ if(trace.source?.implementation!=='implementation.md'||actual.length!==clauses.length||new Set(actual.map(r=>r.id)).size!==actual.length)errors.push('CLAUSE_INVENTORY_DRIFT');
+ for(const c of clauses){const r=actual.find(x=>x.id===c.id);if(!r||r.heading!==c.heading||r.paragraph!==c.paragraph||r.status!=='UNACCEPTED')errors.push('CLAUSE_CONTRACT_DRIFT:'+c.id);else if(!Array.isArray(r.requirements)||!r.requirements.length||new Set(r.requirements).size!==r.requirements.length||r.requirements.some(id=>!requiredIds.includes(id)))errors.push('CLAUSE_INVALID_LINK:'+c.id);}
  // Until source archive and independent evidence verification are wired, fail closed.
  if(state.state!=='FROZEN')errors.push('TRACE_RELEASE_NOT_QUALIFIED');
  return errors;
