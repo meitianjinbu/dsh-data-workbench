@@ -162,3 +162,20 @@ it('repairs an interrupted native turn after abrupt process termination',async()
   expect(history.slice(prefix.length).some((event:{type:string;data:unknown})=>event.type==='tool/result'&&JSON.stringify(event.data).includes('TOOL_OUTCOME_UNKNOWN'))).toBe(true)
  }finally{await rm(dir,{recursive:true,force:true})}
 },200000)
+
+// Public source launcher, not the direct-Agent fixture driver.
+it('boots the public CLI headless help with the Workbench overlay',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-public-cli-'))
+ try{
+  const cli=fileURLToPath(new URL('../../src/bin.ts',import.meta.url))
+  const patch=join(dir,'cli-workbench.patch.yml')
+  await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db')}}]}]))
+  const run=(args:string[])=>runLoaderSmoke({label:'workbench-public-cli',cwd:dir,binScript:cli,binArgs:['--profile','headless','--patch',patch,...args],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1'}})
+  const dump=await run(['--dump-config'])
+  expect(dump.stdout).toContain('workbench-local-fixture')
+  expect(dump.stdout).toContain('headless-runner')
+  const help=await run(['--help'])
+  expect(help.stdout+'\n'+help.stderr).toContain('--session-id')
+  expect(help.stdout+'\n'+help.stderr).not.toMatch(/typert-loader[^\n]*(?:failed to register|AggregateError|failed:|ERR_MODULE_NOT_FOUND)/i)
+ }finally{await rm(dir,{recursive:true,force:true})}
+},200000)
