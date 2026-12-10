@@ -117,8 +117,8 @@ it('resumes the same native Agent session and persisted demand in a second proce
    const identity=phase==='agent'?{sessionId}:{resumeSessionId:sessionId}
    await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db')}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir,...identity}]}}]))
    const {stdout,stderr}=await runLoaderSmoke({label:'workbench-'+phase,cwd:dir,binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1'}})
-   expect(stdout+'\\n'+stderr).not.toMatch(/typert-loader[^\\n]*(?:failed to register|AggregateError|failed:|ERR_MODULE_NOT_FOUND)/i)
-   const line=stdout.split('\\n').find(v=>v.startsWith('WORKBENCH_AGENT_PROBE '))
+   expect(stdout+'\n'+stderr).not.toMatch(/typert-loader[^\n]*(?:failed to register|AggregateError|failed:|ERR_MODULE_NOT_FOUND)/i)
+   const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_AGENT_PROBE '))
    expect(line).toBeDefined()
    const evidence=JSON.parse(line!.slice('WORKBENCH_AGENT_PROBE '.length))
    expect(evidence).toMatchObject({sessionId,inbox:true,completed:true,output:{demandId:'agent-demand',intake:{message:'分析财务与销售续约率差异'},authorized:false,readiness:'BLOCKED_MISSING_CONTEXT'}})
@@ -177,5 +177,23 @@ it('boots the public CLI headless help with the Workbench overlay',async()=>{
   const help=await run(['--help'])
   expect(help.stdout+'\n'+help.stderr).toContain('--session-id')
   expect(help.stdout+'\n'+help.stderr).not.toMatch(/typert-loader[^\n]*(?:failed to register|AggregateError|failed:|ERR_MODULE_NOT_FOUND)/i)
+ }finally{await rm(dir,{recursive:true,force:true})}
+},200000)
+
+it('executes a persisted Workbench demand through the public headless CLI',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-cli-turn-'))
+ try{
+  const cli=fileURLToPath(new URL('../../src/bin.ts',import.meta.url))
+  const seed=join(dir,'seed.patch.yml')
+  const patch=join(dir,'cli.patch.yml')
+  const plugin={id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db')}}
+  await writeFile(seed,JSON.stringify([{insert:[plugin,{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
+  await runLoaderSmoke({label:'workbench-cli-seed',cwd:dir,binScript:driver,libBinScript:driver,binArgs:[basePatch,seed,'agent'],configPath:seed,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1'}})
+  await writeFile(patch,JSON.stringify([{insert:[plugin,{id:'workbench-mock-llm',name:agentMock}]},{id:'llm-deepseek',disabled:true},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
+  const {stdout,stderr}=await runLoaderSmoke({label:'workbench-cli-turn',cwd:dir,binScript:cli,binArgs:['--profile','headless','--patch',patch,'--json','Analyze persisted demand agent-demand using requirement_context_analyze.'],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1'}})
+  expect(stdout+'\n'+stderr).not.toMatch(/typert-loader[^\n]*(?:failed to register|AggregateError|failed:|ERR_MODULE_NOT_FOUND)/i)
+  expect(stdout).toContain('agent-demand')
+  expect(stdout).toContain('BLOCKED_MISSING_CONTEXT')
+  expect(stdout).toContain('requirement_context_analyze')
  }finally{await rm(dir,{recursive:true,force:true})}
 },200000)
