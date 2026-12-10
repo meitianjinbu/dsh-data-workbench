@@ -468,5 +468,11 @@
       "status": "UNACCEPTED",
       "evidence": []
     }
-  ]
+  ],
+  "reviewPolicy": {
+    "development": "ENGINEERING_REVIEW_WITH_INDEPENDENT_EXPECTATIONS",
+    "formalRelease": "INDEPENDENT_HUMAN_SIGNATURE_REQUIRED",
+    "formalReleaseStatus": "NOT_AUTHORIZED",
+    "authorizedOn": "2026-12-10"
+  }
 }
