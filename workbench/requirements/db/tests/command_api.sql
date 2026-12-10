@@ -160,3 +160,46 @@ BEGIN
 END $rich$;
 
 SELECT 'P1_TRANSACTION_COMMAND_API_PASS' AS result;
+
+-- R1: actual PostgreSQL negative controls, not mocked authorization.
+SET workbench.tenant_id='tenant-project';
+SET workbench.actor_id='business-project';
+SET workbench.actor_role='BUSINESS';
+SET workbench.project_ids='["p1"]';
+DO $project$
+DECLARE failures text[]:=ARRAY[]::text[];
+BEGIN
+ PERFORM workbench.submit_demand('project-demand','Project scoped demand','p1','project-create','project-create');
+ PERFORM set_config('workbench.project_ids','[]',false);
+ BEGIN
+  PERFORM workbench.submit_demand('project-demand','Project scoped demand','p1','project-create','project-create');
+  failures:=array_append(failures,'REVOKED_REPLAY_ALLOWED');
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'FORBIDDEN' THEN RAISE; END IF; END;
+ BEGIN
+  PERFORM workbench.submit_demand('outside-demand','Outside project','p2','outside-create','outside-create');
+  failures:=array_append(failures,'CROSS_PROJECT_SUBMIT_ALLOWED');
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'FORBIDDEN' THEN RAISE; END IF; END;
+ PERFORM set_config('workbench.project_ids','["p1"]',false);
+ BEGIN
+  PERFORM workbench.submit_demand('no-project','Missing project',NULL,'no-project','no-project');
+  failures:=array_append(failures,'MISSING_PROJECT_ALLOWED');
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'FORBIDDEN' THEN RAISE; END IF; END;
+ PERFORM set_config('workbench.actor_id','bp-project',false);
+ PERFORM set_config('workbench.actor_role','DATA_BP',false);
+ PERFORM set_config('workbench.project_ids','["p2"]',false);
+ BEGIN
+  PERFORM workbench.advance_demand('project-demand','ANALYZING',1,'project-advance','project-advance');
+  failures:=array_append(failures,'CROSS_PROJECT_CLAIM_ALLOWED');
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'FORBIDDEN' THEN RAISE; END IF; END;
+ PERFORM set_config('workbench.project_ids','["p1"]',false);
+ PERFORM workbench.advance_demand('project-demand','ANALYZING',1,'project-advance','project-advance');
+ PERFORM set_config('workbench.project_ids','[]',false);
+ BEGIN
+  PERFORM workbench.advance_demand('project-demand','ANALYZING',1,'project-advance','project-advance');
+  failures:=array_append(failures,'REVOKED_BP_REPLAY_ALLOWED');
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'FORBIDDEN' THEN RAISE; END IF; END;
+ IF (SELECT count(*) FROM workbench.outbox_event WHERE tenant_id='tenant-project')<>2 THEN
+  failures:=array_append(failures,'UNAUTHORIZED_OUTBOX_MUTATION');
+ END IF;
+ IF cardinality(failures)>0 THEN RAISE EXCEPTION 'PROJECT_AUTHORIZATION_FAILURES: %',failures; END IF;
+END $project$;
