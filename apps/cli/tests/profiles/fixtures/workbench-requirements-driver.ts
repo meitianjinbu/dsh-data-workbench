@@ -24,12 +24,12 @@ try {
       mode:string
     }}).workbenchLocal
     if(!local||local.mode!=='LOCAL_FIXTURE')throw new Error('Trusted local fixture service not mounted')
-    if(phase==='agent'){
-      await local.submit({demandId:'agent-demand',title:'续约率',commandId:'agent-command',idempotencyKey:'agent-key',intake:{message:'分析财务与销售续约率差异',sourceRefs:[],attachments:[]}})
+    if(phase==='agent'||phase==='agent-resume'){
+      if(phase==='agent')await local.submit({demandId:'agent-demand',title:'续约率',commandId:'agent-command',idempotencyKey:'agent-key',intake:{message:'分析财务与销售续约率差异',sourceRefs:[],attachments:[]}})
       let inbox=false
       let completed=false
       const calls:Array<{name:string;demandId?:string}>=[]
-      const turn=await runFixtureTurn(ctx,{task:'Analyze persisted demand agent-demand. Use the requirement analysis tool and report its result.',onEvent(_id,event){
+      const turn=await runFixtureTurn(ctx,{task:phase==='agent-resume'?'Reanalyze persisted demand agent-demand. Use the requirement analysis tool and report its result.':'Analyze persisted demand agent-demand. Use the requirement analysis tool and report its result.',onEvent(_id,event){
         if(event.type==='agent/inbox/spliced')inbox=true
         if(event.type==='assistant/message'){
           for(const block of event.data.message.content){
