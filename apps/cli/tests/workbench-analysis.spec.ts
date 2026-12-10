@@ -78,13 +78,13 @@ describe('persisted requirement analysis entry',()=>{
  it('uses stored intake, rejects unowned demand and never trusts model replacement',async()=>{
   const ctx=new Context()
   const queries:string[]=[]
-  const principal={tenantId:'t1',actorId:'business',roles:['BUSINESS']}
+  const principal={tenantId:'t1',actorId:'business',roles:['BUSINESS'],projectIds:['p-1']}
   let currentPrincipal=principal
   const {createSqliteReviewGateway}=await import('../../../workbench/requirements/src/sqlite-gateway.mjs')
   const gateway=createSqliteReviewGateway({path:':memory:',authenticate:(actor)=>actor})
   try{
    await gateway.submitDemand(principal,{
-    demandId:'stored',title:'续约率',commandId:'c1',idempotencyKey:'k1',
+    projectId:'p-1',demandId:'stored',title:'续约率',commandId:'c1',idempotencyKey:'k1',
     intake:{message:'原始需求：按月分析续约率',sourceRefs:[],attachments:[]}
    })
    await ctx.plugin(PersistedSessionDataService)

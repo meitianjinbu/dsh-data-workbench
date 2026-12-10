@@ -44,3 +44,24 @@ test('host entry fails closed for missing identity, input and unsupported formal
   assert.throws(()=>createSqliteReviewGateway({path:':memory:'}),/ADAPTER_REQUIRED/)
  } finally {gateway.close()}
 })
+
+test('project authorization survives reopen and revoked grants block replay',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'req-project-'))
+ const path=join(dir,'requirements.db')
+ let current=business
+ let gateway
+ try {
+  gateway=createSqliteReviewGateway({path,authenticate:()=>current})
+  const first=await gateway.submitDemand({},request)
+  gateway.close()
+  gateway=createSqliteReviewGateway({path,authenticate:()=>current})
+  current={...business,projectIds:[]}
+  await rejects('FORBIDDEN',()=>gateway.submitDemand({},request))
+  await rejects('FORBIDDEN',()=>gateway.getInitialIntake({},{demandId:'d1'}))
+  current={...bp,projectIds:['other']}
+  await rejects('FORBIDDEN',()=>gateway.advanceDemand({},{demandId:'d1',next:'ANALYZING',expectedRevision:1,commandId:'c2',idempotencyKey:'k2'}))
+  current=business
+  assert.deepEqual(await gateway.getDemand({},{demandId:'d1'}),first.demand)
+  assert.deepEqual(await gateway.submitDemand({},request),first)
+ } finally {gateway?.close();rmSync(dir,{recursive:true,force:true})}
+})

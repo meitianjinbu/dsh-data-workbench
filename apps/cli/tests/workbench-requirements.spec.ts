@@ -86,7 +86,7 @@ describe('local fixture composition boundary',()=>{
    await fiber
    const local=ctx.workbenchLocal
    expect(local.mode).toBe('LOCAL_FIXTURE')
-   const request={demandId:'d',title:'KPI',commandId:'c',idempotencyKey:'k',intake:{message:'Need KPI',sourceRefs:[],attachments:[]}}
+   const request={projectId:'local-project',demandId:'d',title:'KPI',commandId:'c',idempotencyKey:'k',intake:{message:'Need KPI',sourceRefs:[],attachments:[]}}
    await expect(local.submit(request)).resolves.toMatchObject({demand:{demandId:'d'}})
    await fiber.dispose()
    expect(ctx.get('workbenchLocal')).toBeUndefined()
