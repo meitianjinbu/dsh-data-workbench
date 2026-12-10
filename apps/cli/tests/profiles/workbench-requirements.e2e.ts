@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { runLoaderSmoke } from '@deepseek-ai/dsh-loader-smoke'
+import { resolveExampleLaunch, runLoaderSmoke } from '@deepseek-ai/dsh-loader-smoke'
 
 const driver = fileURLToPath(new URL('./fixtures/workbench-requirements-driver.ts', import.meta.url))
 const basePatch = fileURLToPath(new URL('./headless/tests/fixtures/cli.patch.yml', import.meta.url))
@@ -134,5 +134,31 @@ it('resumes the same native Agent session and persisted demand in a second proce
     expect(evidence.history.slice(firstHistory.length).some((event:{type:string})=>event.type==='tool/result')).toBe(true)
    }
   }
+ }finally{await rm(dir,{recursive:true,force:true})}
+},200000)
+
+it('repairs an interrupted native turn after abrupt process termination',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-crash-resume-'))
+ try{
+  const patch=join(dir,'crash.patch.yml')
+  const sessionId='workbench-crash-session'
+  const configure=async(identity:object)=>writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db')}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir,...identity}]}}]))
+  await configure({sessionId})
+  const env={DSH_HOME:join(dir,'.dsh'),DSH_AGENTS_HOME:join(dir,'.agents'),DSH_TELEMETRY_DISABLED:'1'}
+  const launch=resolveExampleLaunch({srcBin:driver,configArgs:[basePatch,patch,'agent'],tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',env:{...env,WORKBENCH_CRASH_AFTER_TOOL_START:'1'}})
+  const {execa}=await import('execa')
+  const crashed=await execa(launch.command,launch.args,{cwd:dir,env:launch.env,input:'',reject:false,timeout:90000,killSignal:'SIGKILL'})
+  expect(crashed.timedOut).toBe(false)
+  expect(crashed.signal).toBe('SIGKILL')
+  const prefix=JSON.parse(await readHistoryFile(join(dir,'workbench-crash-prefix.json'),'utf8'))
+  expect(prefix.some((event:{type:string})=>event.type==='tool/call')).toBe(true)
+  expect(prefix.some((event:{type:string})=>event.type==='turn/end')).toBe(false)
+  await configure({resumeSessionId:sessionId})
+  await runLoaderSmoke({label:'workbench-crash-resume',cwd:dir,binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,'agent-resume'],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{...env,WORKBENCH_CRASH_AFTER_TOOL_START:'0'}})
+  const history=JSON.parse(await readHistoryFile(join(dir,'workbench-history-agent-resume.json'),'utf8'))
+  expect(history.slice(0,prefix.length)).toEqual(prefix)
+  const endings=history.filter((event:{type:string})=>event.type==='turn/end').map((event:{data:{reason:{kind:string}}})=>event.data.reason.kind)
+  expect(endings).toEqual(['interrupted','completed'])
+  expect(history.slice(prefix.length).some((event:{type:string;data:unknown})=>event.type==='tool/result'&&JSON.stringify(event.data).includes('TOOL_OUTCOME_UNKNOWN'))).toBe(true)
  }finally{await rm(dir,{recursive:true,force:true})}
 },200000)
