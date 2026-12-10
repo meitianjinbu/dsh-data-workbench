@@ -6,7 +6,7 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const text = value => typeof value === 'string' && value.trim().length > 0
 const fail = code => { throw new ReviewGatewayError(code) }
 
-export function createSqliteReviewGateway({ path, authenticate } = {}) {
+export function createSqliteReviewGateway({ path, authenticate, verifier } = {}) {
   if (typeof authenticate !== 'function') fail('ADAPTER_REQUIRED')
   const store = createSqliteDemandStore(path)
   async function identity(context, role) {
@@ -64,6 +64,16 @@ export function createSqliteReviewGateway({ path, authenticate } = {}) {
     async listIssueDrafts(context,request) {
       requestFields(request,['demandId'])
       return store.listIssueDrafts(await identity(context),request.demandId)
+    },
+    async verifyIssueEvidence(context,request,signal) {
+      const p=await identity(context,'DATA_BP')
+      requestFields(request,['demandId','issueId','evidenceId','commandId','idempotencyKey'])
+      if(typeof verifier!=='function')fail('CAPABILITY_UNAVAILABLE')
+      return store.verifyIssueEvidence(p,structuredClone(request),verifier,signal)
+    },
+    async listIssueEvidence(context,request) {
+      requestFields(request,['demandId','issueId'])
+      return store.listIssueEvidence(await identity(context),request.demandId,request.issueId)
     },
     async openAnalysisReview(context,request) {
       const p=await identity(context,'DATA_BP')

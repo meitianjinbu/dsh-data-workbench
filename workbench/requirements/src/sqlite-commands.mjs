@@ -4,6 +4,7 @@ import { mkdirSync, openSync, closeSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { createDemandStore, DemandCommandError } from './commands.mjs'
 import { bindQuestion, answerQuestion } from './collaboration-policy.mjs'
+import { verifyCandidate } from './evidence-verification.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 
 const schema = `
@@ -86,6 +87,18 @@ CREATE TABLE issue_draft (
 ) STRICT;
 PRAGMA user_version=5;
 `;
+const migration6 = `
+CREATE TABLE issue_evidence (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,issue_id TEXT NOT NULL,evidence_id TEXT NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,demand_id,evidence_id),
+ FOREIGN KEY(tenant_id,demand_id,issue_id) REFERENCES issue_draft(tenant_id,demand_id,issue_id)
+) STRICT;
+CREATE TRIGGER evidence_no_update BEFORE UPDATE ON issue_evidence BEGIN SELECT RAISE(ABORT,'immutable evidence'); END;
+CREATE TRIGGER evidence_no_delete BEFORE DELETE ON issue_evidence BEGIN SELECT RAISE(ABORT,'immutable evidence'); END;
+CREATE TRIGGER evidence_no_replace BEFORE INSERT ON issue_evidence WHEN EXISTS(SELECT 1 FROM issue_evidence WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND evidence_id=NEW.evidence_id) BEGIN SELECT RAISE(ABORT,'immutable evidence'); END;
+PRAGMA user_version=6;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -124,11 +137,12 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
       if (version < 5) db.exec(migration5)
+      if (version < 6) db.exec(migration6)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -236,6 +250,45 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         const d=domain.get(p,id)
         const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id).n
         return db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? ORDER BY issue_id').all(d.tenantId,id).map(row=>{const issue=JSON.parse(row.document);return {...issue,stale:issue.intentRevision!==latest}})
+      },
+      async verifyIssueEvidence(p,r,verifier,signal){
+        p=structuredClone(p);r=structuredClone(r)
+        const check=()=>{
+          const d=domain.get(p,r.demandId)
+          if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+          if(!text(r.evidenceId)||!text(r.issueId)||!text(r.commandId)||!text(r.idempotencyKey))fail('INVALID_INPUT')
+          return d
+        }
+        const currentIssue=d=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(d.status!=='ANALYZING')fail('INVALID_TRANSITION')
+          const row=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? AND issue_id=?').get(d.tenantId,d.demandId,r.issueId)
+          if(!row)fail('NOT_FOUND')
+          const issue=JSON.parse(row.document)
+          const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
+          if(issue.intentRevision!==latest)fail('STALE_INTENT')
+          return issue
+        }
+        const d=check()
+        const old=storage.getReceipt(p.tenantId,r.idempotencyKey)
+        if(old)return transaction(()=>receipt(p,r,'verify-issue',check().demandId,()=>{throw Error('RECEIPT_MISSING')}))
+        currentIssue(d)
+        const evidence=await verifyCandidate({candidate:r.candidate,principal:structuredClone(p),demandId:d.demandId,verifier,signal})
+        signal?.throwIfAborted()
+        return transaction(()=>{
+          const fresh=check()
+          return receipt(p,r,'verify-issue',fresh.demandId,()=>{
+            const issue=currentIssue(fresh)
+            const doc={...evidence,evidenceId:r.evidenceId,issueId:issue.id,intentRevision:issue.intentRevision,authorized:false}
+            db.prepare('INSERT INTO issue_evidence VALUES(?,?,?,?,?)').run(fresh.tenantId,fresh.demandId,issue.id,r.evidenceId,JSON.stringify(doc))
+            event(fresh,'evidence.recorded',r,{issueId:issue.id,evidenceId:r.evidenceId,outcome:doc.outcome})
+            return doc
+          })
+        })
+      },
+      listIssueEvidence(p,id,issueId){
+        const d=domain.get(p,id)
+        return db.prepare('SELECT document FROM issue_evidence WHERE tenant_id=? AND demand_id=? AND issue_id=? ORDER BY evidence_id').all(d.tenantId,id,issueId).map(row=>JSON.parse(row.document))
       },
       openAnalysisReview(p,r){return transaction(()=>{
         const d=domain.get(p,r.demandId)

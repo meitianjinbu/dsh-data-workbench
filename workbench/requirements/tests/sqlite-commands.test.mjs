@@ -113,7 +113,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     store.close()
     // Reconstruct the previous schema from the unchanged v1 tables.
     inspector = new DatabaseSync(path)
-    inspector.exec('DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
+    inspector.exec('DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
     inspector.close(); inspector = undefined
     store = createSqliteDemandStore(path)
     assert.deepEqual(store.submit(business,input),first)
@@ -121,7 +121,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     assert.equal(store.getInitialIntake(business,'d1'),null)
     store.close()
     inspector = new DatabaseSync(path)
-    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,5)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,6)
   } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -143,7 +143,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  const first=store.submit(business,rich)
  store.close()
  inspector=new DatabaseSync(path)
- inspector.exec('DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
+ inspector.exec('DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
  inspector.close();inspector=undefined
  store=createSqliteDemandStore(path)
  assert.deepEqual(store.submit(business,rich),first)
@@ -151,7 +151,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  assert.equal(store.events(business,'d1').length,1)
  store.close()
  inspector=new DatabaseSync(path)
- assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,5)
+ assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,6)
  assert.equal(inspector.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('review_request','review_snapshot')").get().n,2)
  }finally{inspector?.close();store?.close();rmSync(dir,{recursive:true,force:true})}
 })
@@ -194,4 +194,27 @@ test('issue drafts bind current intent and preserve stale history across restart
  rejects('STALE_INTENT',()=>store.reportIssueDraft(bp,{...q,expectedRevision:5,commandId:'q2',idempotencyKey:'q2',issueId:'other'}))
  rejects('FORBIDDEN',()=>store.listIssueDrafts({...bp,projectIds:[]},'d1'))
  }finally{store?.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('trusted verification persists negative evidence without resolving issue; stale result rejected',async()=>{
+ const store=createSqliteDemandStore(':memory:')
+ try{
+ store.submit(business,rich);store.advance(bp,advance)
+ const r={demandId:'d1',expectedRevision:2,commandId:'i1',idempotencyKey:'i1',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Monthly dashboard'}]}}
+ const intent=store.saveIntentDraft(bp,r)
+ store.reportIssueDraft(bp,{demandId:'d1',expectedRevision:3,commandId:'q1',idempotencyKey:'q1',issueId:'scope',question:'Correct source?',intentRevision:1,intentHash:intent.contentHash})
+ const req={demandId:'d1',issueId:'scope',evidenceId:'e1',expectedRevision:4,commandId:'e1',idempotencyKey:'e1',candidate:{sourceId:'contracts',revision:1,locator:'catalog:contracts',assurance:'RETRIEVED_NOT_VERIFIED'}}
+ const verifier=async()=>({access:'ALLOW',sourceId:'contracts',revision:1,independent:true,method:'sample',locator:'fixture:sample',outcome:'FAIL'})
+ await assert.rejects(store.verifyIssueEvidence(bp,req,async()=>({...await verifier(),access:'DENY'})),/UNVERIFIED_SOURCE/)
+ assert.equal(store.listIssueEvidence(bp,'d1','scope').length,0)
+ const e=await store.verifyIssueEvidence(bp,req,verifier)
+ assert.equal(e.outcome,'FAIL')
+ assert.deepEqual(await store.verifyIssueEvidence(bp,req,()=>{throw Error('must not repeat')}),e)
+ assert.equal(store.listIssueDrafts(bp,'d1')[0].status,'OPEN')
+ await assert.rejects(store.verifyIssueEvidence(bp,{...req,evidenceId:'e2',commandId:'e2',idempotencyKey:'e2',expectedRevision:5},async()=>{
+ store.saveIntentDraft(bp,{...r,expectedRevision:5,commandId:'i2',idempotencyKey:'i2'})
+ return verifier()
+ }),e=>e.code==='REVISION_CONFLICT')
+ assert.equal(store.listIssueEvidence(bp,'d1','scope').length,1)
+ }finally{store.close()}
 })
