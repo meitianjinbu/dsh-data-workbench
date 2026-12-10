@@ -50,6 +50,7 @@ class WorkbenchMockAdapter extends LlmAdapter {
       return
     }
 
+    if(process.env.WORKBENCH_CRASH_AFTER_TOOL_START==='1')throw new Error('Crash fixture missed interruption boundary')
     const toolText = toolResult.content
       .filter(block => block.type === 'text')
       .map(block => block.text)
@@ -69,16 +70,18 @@ export const inject = ['llm', 'tools']
 /** Register the keyless `workbench-mock` adapter and select `off` effort for the step after a tool call. */
 export function apply(ctx: Context): void {
   ctx.llm.registerAdapter(['workbench-mock'], new WorkbenchMockAdapter())
-  ctx.on('tools/execute', async (exec, next) => {
-    if(process.env.WORKBENCH_CRASH_AFTER_TOOL_START==='1' && exec.agent!==undefined){
-      await ctx.sessions.flush(exec.agent.session)
-      const history=await exec.agent.session.readEvents()
-      const lastCall=history.findLast(event=>event.type==='tool/call')
-      if(!lastCall)throw new Error('Crash fixture requires durable tool/call')
+  ctx.on('session/event',(session,event)=>{
+    if(process.env.WORKBENCH_CRASH_AFTER_TOOL_START!=='1'||event.type!=='tool/call')return
+    void (async()=>{
+      await ctx.sessions.flush(session)
+      const history=await session.readEvents()
       const {writeFile}=await import('node:fs/promises')
       await writeFile('workbench-crash-prefix.json',JSON.stringify(history),{mode:0o600})
       process.kill(process.pid,'SIGKILL')
-    }
+    })().catch(error=>{console.error(error);process.exit(91)})
+  })
+  ctx.on('tools/execute', async (exec, next) => {
+    if(process.env.WORKBENCH_CRASH_AFTER_TOOL_START==='1')await new Promise<never>(()=>{})
     const result = await next()
     const current = exec.agent === undefined ? undefined : exec.agent.model.current()
     if (exec.agent !== undefined && current !== undefined) {
