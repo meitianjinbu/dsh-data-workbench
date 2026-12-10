@@ -63,18 +63,19 @@ BEGIN
   'analysis',p_analysis,'questions',p_questions,'commandId',p_command_id
  )::text,'UTF8')),'hex');
  PERFORM pg_advisory_xact_lock(hashtextextended(jsonb_build_array(ident.tenant,p_key)::text,0));
+ SELECT * INTO item FROM workbench.demand
+ WHERE tenant_id=ident.tenant AND demand_id=p_demand_id FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='NOT_FOUND'; END IF;
+ IF item.bp_id IS DISTINCT FROM ident.actor THEN
+  RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='FORBIDDEN';
+ END IF;
+ PERFORM workbench.authorize_project(item.project_id);
  SELECT * INTO receipt FROM workbench.command_receipt
  WHERE tenant_id=ident.tenant AND idempotency_key=p_key;
  IF FOUND THEN
   IF receipt.actor_id<>ident.actor THEN RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='FORBIDDEN'; END IF;
   IF receipt.request_hash<>fingerprint THEN RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='IDEMPOTENCY_CONFLICT'; END IF;
   RETURN receipt.response;
- END IF;
- SELECT * INTO item FROM workbench.demand
- WHERE tenant_id=ident.tenant AND demand_id=p_demand_id FOR UPDATE;
- IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='NOT_FOUND'; END IF;
- IF item.bp_id IS DISTINCT FROM ident.actor THEN
-  RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='FORBIDDEN';
  END IF;
  IF item.revision<>p_expected_revision THEN
   RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='REVISION_CONFLICT';
@@ -159,6 +160,13 @@ BEGIN
   'revision',p_subject_revision,'subjectHash',p_subject_hash,
   'answer',p_answer,'commandId',p_command_id)::text,'UTF8')),'hex');
  PERFORM pg_advisory_xact_lock(hashtextextended(jsonb_build_array(tenant,p_key)::text,0));
+ SELECT * INTO item FROM workbench.collaboration_request
+ WHERE tenant_id=tenant AND request_id=p_request_id FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='NOT_FOUND'; END IF;
+ IF item.target_actor_id IS DISTINCT FROM actor OR item.target_role IS DISTINCT FROM role THEN
+  RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='FORBIDDEN';
+ END IF;
+ PERFORM workbench.authorize_project((SELECT d.project_id FROM workbench.demand d WHERE d.tenant_id=item.tenant_id AND d.demand_id=item.demand_id));
  SELECT * INTO receipt FROM workbench.command_receipt
   WHERE tenant_id=tenant AND idempotency_key=p_key;
  IF FOUND THEN
@@ -167,12 +175,6 @@ BEGIN
    RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='IDEMPOTENCY_CONFLICT';
   END IF;
   RETURN receipt.response;
- END IF;
- SELECT * INTO item FROM workbench.collaboration_request
- WHERE tenant_id=tenant AND request_id=p_request_id FOR UPDATE;
- IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='NOT_FOUND'; END IF;
- IF item.target_actor_id IS DISTINCT FROM actor OR item.target_role IS DISTINCT FROM role THEN
-  RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='FORBIDDEN';
  END IF;
  IF item.subject_revision<>p_subject_revision OR item.subject_hash<>p_subject_hash THEN
   RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='STALE_CONFIRMATION';

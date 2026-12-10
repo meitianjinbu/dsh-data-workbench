@@ -8,8 +8,9 @@ BEGIN;
 SET LOCAL workbench.tenant_id = 'tenant-concurrent';
 SET LOCAL workbench.actor_id = 'business-concurrent';
 SET LOCAL workbench.actor_role = 'BUSINESS';
-SELECT workbench.submit_demand('d-retry', 'Concurrent identical replay', NULL, 'c-retry', 'k-retry');
-SELECT workbench.submit_demand('d-race', 'Competing BP transitions', NULL, 'c-race', 'k-race');
+SET LOCAL workbench.project_ids='["p1"]';
+SELECT workbench.submit_demand('d-retry', 'Concurrent identical replay', 'p1', 'c-retry', 'k-retry');
+SELECT workbench.submit_demand('d-race', 'Competing BP transitions', 'p1', 'c-race', 'k-race');
 COMMIT;
 SQL
 
@@ -22,6 +23,7 @@ BEGIN;
 SET LOCAL workbench.tenant_id = 'tenant-concurrent';
 SET LOCAL workbench.actor_id = 'bp-concurrent';
 SET LOCAL workbench.actor_role = 'DATA_BP';
+SET LOCAL workbench.project_ids='["p1"]';
 SELECT workbench.advance_demand('d-retry', 'ANALYZING', 1, 'same-advance', 'same-key');
 SELECT pg_sleep($hold);
 COMMIT;
@@ -47,6 +49,7 @@ BEGIN;
 SET LOCAL workbench.tenant_id = 'tenant-concurrent';
 SET LOCAL workbench.actor_id = 'bp-concurrent';
 SET LOCAL workbench.actor_role = 'DATA_BP';
+SET LOCAL workbench.project_ids='["p1"]';
 SELECT workbench.advance_demand('d-race', '$next', 1, '$key', '$key');
 SELECT pg_sleep($hold);
 COMMIT;

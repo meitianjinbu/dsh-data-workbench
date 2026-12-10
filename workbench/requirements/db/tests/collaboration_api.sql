@@ -4,10 +4,12 @@ SET search_path TO workbench,public;
 SET workbench.tenant_id='collab-t1';
 SET workbench.actor_id='requester-1';
 SET workbench.actor_role='BUSINESS';
-SELECT workbench.submit_demand('d1','Need recurring renewal KPI with BI and agents',NULL,'create-1','create-key',
+SET workbench.project_ids='["p1"]';
+SELECT workbench.submit_demand('d1','Need recurring renewal KPI with BI and agents', 'p1', 'create-1','create-key',
   '{"message":"按月续约率，销售和财务口径存在冲突；重签合同需要去重，BI和Agent都要用","attachments":[],"sourceRefs":[]}'::jsonb);
 SET workbench.actor_id='bp-1';
 SET workbench.actor_role='DATA_BP';
+SET workbench.project_ids='["p1"]';
 SELECT workbench.advance_demand('d1','ANALYZING',1,'start-1','start-key');
 
 -- Analysis Issues must already exist in the tenant-specific professional review context.
@@ -39,6 +41,7 @@ END $verify$;
 SET workbench.tenant_id='collab-t1';
 SET workbench.actor_id='requester-1';
 SET workbench.actor_role='BUSINESS';
+SET workbench.project_ids='["p1"]';
 DO $verify$
 DECLARE
   r workbench.collaboration_request%ROWTYPE;
@@ -72,6 +75,7 @@ END $verify$;
 
 SET workbench.actor_id='bp-1';
 SET workbench.actor_role='DATA_BP';
+SET workbench.project_ids='["p1"]';
 DO $verify$
 DECLARE r workbench.collaboration_request%ROWTYPE; denied boolean:=false;
 BEGIN

@@ -19,6 +19,24 @@ BEGIN
   RETURN NEXT;
 END $$;
 
+CREATE FUNCTION workbench.authorize_project(p_project text) RETURNS void
+LANGUAGE plpgsql STABLE AS $
+DECLARE grants jsonb;
+BEGIN
+ BEGIN
+  grants := nullif(current_setting('workbench.project_ids',true),'')::jsonb;
+ EXCEPTION WHEN invalid_text_representation THEN
+  RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='FORBIDDEN';
+ END;
+ IF p_project IS NULL OR btrim(p_project)='' OR jsonb_typeof(grants) IS DISTINCT FROM 'array' THEN
+  RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='FORBIDDEN';
+ END IF;
+ IF EXISTS (SELECT 1 FROM jsonb_array_elements(grants) AS g(value)
+  WHERE jsonb_typeof(value)<>'string' OR btrim(value #>> '{}')='') OR NOT (grants ? p_project) THEN
+  RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='FORBIDDEN';
+ END IF;
+END $;
+
 CREATE FUNCTION submit_demand(
   p_demand_id text, p_title text, p_project_id text, p_command_id text, p_key text,
   p_intake jsonb DEFAULT NULL
@@ -33,6 +51,7 @@ DECLARE
   envelope jsonb;
 BEGIN
   SELECT * INTO ident FROM workbench.command_identity('BUSINESS');
+  PERFORM workbench.authorize_project(p_project_id);
   IF nullif(btrim(p_demand_id), '') IS NULL OR nullif(btrim(p_title), '') IS NULL
     OR nullif(btrim(p_command_id), '') IS NULL OR nullif(btrim(p_key), '') IS NULL
     OR (p_project_id IS NOT NULL AND nullif(btrim(p_project_id), '') IS NULL) THEN
@@ -122,6 +141,15 @@ BEGIN
   )::text, 'UTF8')), 'hex');
   PERFORM pg_advisory_xact_lock(hashtextextended(
     jsonb_build_array(ident.tenant, p_key)::text, 0));
+  SELECT * INTO item FROM workbench.demand
+    WHERE tenant_id = ident.tenant AND demand_id = p_demand_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'NOT_FOUND';
+  END IF;
+  PERFORM workbench.authorize_project(item.project_id);
+  IF item.bp_id IS NOT NULL AND item.bp_id <> ident.actor THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'FORBIDDEN';
+  END IF;
   SELECT * INTO previous FROM workbench.command_receipt
     WHERE tenant_id = ident.tenant AND idempotency_key = p_key;
   IF FOUND THEN
@@ -132,14 +160,6 @@ BEGIN
       RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'IDEMPOTENCY_CONFLICT';
     END IF;
     RETURN previous.response;
-  END IF;
-  SELECT * INTO item FROM workbench.demand
-    WHERE tenant_id = ident.tenant AND demand_id = p_demand_id FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'NOT_FOUND';
-  END IF;
-  IF item.bp_id IS NOT NULL AND item.bp_id <> ident.actor THEN
-    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'FORBIDDEN';
   END IF;
   IF p_next IN ('BASELINED', 'HANDED_OFF', 'FULFILLED', 'CLOSED') THEN
     RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'FORMAL_GATE_UNAVAILABLE';

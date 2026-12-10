@@ -5,22 +5,23 @@ SET search_path TO workbench, public;
 SET workbench.tenant_id = 'tenant-a';
 SET workbench.actor_id = 'requester-a';
 SET workbench.actor_role = 'BUSINESS';
+SET workbench.project_ids='["p1"]';
 
 DO $test$
 DECLARE first jsonb; replay jsonb; invalid boolean := false;
 BEGIN
-  first := workbench.submit_demand('d-command', 'Predict equipment fault', NULL, 'submit-1', 'key-a');
+  first := workbench.submit_demand('d-command', 'Predict equipment fault', 'p1', 'submit-1', 'key-a');
   IF first->'demand'->>'status' <> 'DRAFT' OR (first->'demand'->>'revision')::int <> 1
      OR first->'demand'->>'requester_id' <> 'requester-a' THEN
     RAISE EXCEPTION 'CREATION_FAILED';
   END IF;
-  replay := workbench.submit_demand('d-command', 'Predict equipment fault', NULL, 'submit-1', 'key-a');
+  replay := workbench.submit_demand('d-command', 'Predict equipment fault', 'p1', 'submit-1', 'key-a');
   IF replay IS DISTINCT FROM first THEN RAISE EXCEPTION 'REPLAY_CHANGED'; END IF;
   IF (SELECT count(*) FROM workbench.outbox_event WHERE demand_id = 'd-command') <> 1 THEN
     RAISE EXCEPTION 'DUPLICATE_OUTBOX';
   END IF;
   BEGIN
-    PERFORM workbench.submit_demand('d-command', 'Changed content', NULL, 'submit-1', 'key-a');
+    PERFORM workbench.submit_demand('d-command', 'Changed content', 'p1', 'submit-1', 'key-a');
   EXCEPTION WHEN raise_exception THEN
     IF SQLERRM <> 'IDEMPOTENCY_CONFLICT' THEN RAISE; END IF;
     invalid := true;
@@ -34,7 +35,7 @@ SET workbench.actor_id = 'requester-b';
 DO $test$
 DECLARE r jsonb;
 BEGIN
-  r := workbench.submit_demand('d-command', 'Different organization', NULL, 'submit-1', 'key-a');
+  r := workbench.submit_demand('d-command', 'Different organization', 'p1', 'submit-1', 'key-a');
   IF r->'demand'->>'tenant_id' <> 'tenant-b' THEN RAISE EXCEPTION 'TENANT_ISOLATION_FAILED'; END IF;
 END $test$;
 
@@ -84,6 +85,7 @@ END $test$;
 
 SET workbench.actor_id = 'requester-a';
 SET workbench.actor_role = 'BUSINESS';
+SET workbench.project_ids='["p1"]';
 DO $test$
 DECLARE denied boolean := false;
 BEGIN
@@ -98,7 +100,7 @@ END $test$;
 
 -- Transaction rollback: the aggregate, receipt and outbox must all roll back.
 BEGIN;
-SELECT workbench.submit_demand('rollback-demand', 'Must not persist', NULL, 'rollback-1', 'key-rollback');
+SELECT workbench.submit_demand('rollback-demand', 'Must not persist', 'p1', 'rollback-1', 'key-rollback');
 ROLLBACK;
 DO $test$
 BEGIN
@@ -113,10 +115,11 @@ END $test$;
 SET workbench.tenant_id = 'tenant-a';
 SET workbench.actor_id = 'requester-a';
 SET workbench.actor_role = 'BUSINESS';
+SET workbench.project_ids='["p1"]';
 DO $test$
 DECLARE old jsonb;
 BEGIN
-  old := workbench.submit_demand('d-command', 'Predict equipment fault', NULL, 'submit-1', 'key-a');
+  old := workbench.submit_demand('d-command', 'Predict equipment fault', 'p1', 'submit-1', 'key-a');
   IF (old->'demand'->>'revision')::int <> 1 THEN RAISE EXCEPTION 'RESTART_REPLAY_FAILED'; END IF;
   IF (SELECT count(*) FROM workbench.outbox_event WHERE tenant_id='tenant-a' AND demand_id='d-command') <> 2
   THEN RAISE EXCEPTION 'RESTART_ADDED_EVENT'; END IF;
@@ -127,6 +130,7 @@ END $test$;
 SET workbench.tenant_id = 'tenant-a';
 SET workbench.actor_id = 'requester-a';
 SET workbench.actor_role = 'BUSINESS';
+SET workbench.project_ids='["p1"]';
 DO $rich$
 DECLARE
   payload jsonb := jsonb_build_object(
@@ -138,8 +142,8 @@ DECLARE
   b jsonb;
   conflict boolean := false;
 BEGIN
-  a := workbench.submit_demand('d-rich','续约率分析需求',NULL,'cmd-rich','key-rich',payload);
-  b := workbench.submit_demand('d-rich','续约率分析需求',NULL,'cmd-rich','key-rich',payload);
+  a := workbench.submit_demand('d-rich','续约率分析需求', 'p1', 'cmd-rich','key-rich',payload);
+  b := workbench.submit_demand('d-rich','续约率分析需求', 'p1', 'cmd-rich','key-rich',payload);
   IF a IS DISTINCT FROM b THEN RAISE EXCEPTION 'RICH_REPLAY_CHANGED'; END IF;
   IF (SELECT count(*) FROM workbench.artifact_revision
     WHERE tenant_id='tenant-a' AND demand_id='d-rich' AND kind='InitialIntake') <> 1 THEN
@@ -150,7 +154,7 @@ BEGIN
     RAISE EXCEPTION 'RICH_ATTACHMENT_LOST';
   END IF;
   BEGIN
-    PERFORM workbench.submit_demand('d-rich','续约率分析需求',NULL,'cmd-rich','key-rich',
+    PERFORM workbench.submit_demand('d-rich','续约率分析需求', 'p1', 'cmd-rich','key-rich',
       jsonb_set(payload,'{message}','"changed"'::jsonb));
   EXCEPTION WHEN raise_exception THEN
     IF SQLERRM <> 'IDEMPOTENCY_CONFLICT' THEN RAISE; END IF;

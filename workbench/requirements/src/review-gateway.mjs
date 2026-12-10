@@ -50,6 +50,7 @@ export function createReviewGateway({authenticate,runTransaction}={}) {
    await db.query("SELECT set_config('workbench.tenant_id',$1,true) AS value",[principal.tenantId])
    await db.query("SELECT set_config('workbench.actor_id',$1,true) AS value",[principal.actorId])
    await db.query("SELECT set_config('workbench.actor_role',$1,true) AS value",[role])
+   await db.query("SELECT set_config('workbench.project_ids',$1,true) AS value",[JSON.stringify(Array.isArray(principal.projectIds)&&principal.projectIds.every(validText)?principal.projectIds:[])])
    const result=await db.query(statement,parameters)
    if(!Array.isArray(result?.rows)||!result.rows.length||!object(result.rows[0].payload))fail('INVALID_DB_RESPONSE')
    return structuredClone(result.rows[0].payload)
