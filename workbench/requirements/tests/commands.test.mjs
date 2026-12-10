@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createDemandStore, DemandCommandError } from '../src/commands.mjs'
 
-const requester = { tenantId: 'tenant-a', actorId: 'business-1', roles: ['BUSINESS'] }
-const bp = { tenantId: 'tenant-a', actorId: 'bp-1', roles: ['DATA_BP'] }
-const stranger = { tenantId: 'tenant-b', actorId: 'bp-2', roles: ['DATA_BP'] }
+const requester = { tenantId: 'tenant-a', actorId: 'business-1', roles: ['BUSINESS'], projectIds: ['p-1'] }
+const bp = { tenantId: 'tenant-a', actorId: 'bp-1', roles: ['DATA_BP'], projectIds: ['p-1'] }
+const stranger = { tenantId: 'tenant-b', actorId: 'bp-2', roles: ['DATA_BP'], projectIds: ['p-1'] }
 const create = (store, principal = requester, id = 'd-1', key = 'create-d1') =>
   store.submit(principal, {
     commandId: 'cmd-' + key, idempotencyKey: key, demandId: id,
@@ -90,7 +90,7 @@ test('transition rejects unauthorized actor or illegal transition', () => {
 test('tenant isolation applies to idempotency keys and demand identifiers', () => {
   const store = createDemandStore()
   create(store)
-  const other = { tenantId: 'tenant-b', actorId: 'business-b', roles: ['BUSINESS'] }
+  const other = { tenantId: 'tenant-b', actorId: 'business-b', roles: ['BUSINESS'], projectIds: ['p-1'] }
   const response = create(store, other)
   assert.equal(response.demand.tenantId, 'tenant-b')
   assert.equal(store.get(requester, 'd-1').tenantId, 'tenant-a')
@@ -100,9 +100,9 @@ test('invalid command and untrusted principal input fail closed', () => {
   const store = createDemandStore()
   rejects('INVALID_INPUT', () => store.submit(requester, {
     commandId: 'empty', idempotencyKey: 'empty', demandId: 'empty',
-    payload: { title: '  ' }
+    payload: { title: '  ', projectId: 'p-1' }
   }))
-  rejects('UNAUTHENTICATED', () => store.submit({ tenantId: '', actorId: 'a', roles: ['BUSINESS'] }, {
+  rejects('UNAUTHENTICATED', () => store.submit({ tenantId: '', actorId: 'a', roles: ['BUSINESS'], projectIds: ['p-1'] }, {
     commandId: 'x', idempotencyKey: 'x', demandId: 'x',
     payload: { title: 'Hi' }
   }))
@@ -120,7 +120,7 @@ test('returned snapshots are detached and cannot mutate source state', () => {
 test('same-tenant unrelated business actor cannot read demand or audit events', () => {
   const store = createDemandStore()
   create(store)
-  const unrelated = { tenantId: 'tenant-a', actorId: 'business-2', roles: ['BUSINESS'] }
+  const unrelated = { tenantId: 'tenant-a', actorId: 'business-2', roles: ['BUSINESS'], projectIds: ['p-1'] }
   rejects('FORBIDDEN', () => store.get(unrelated, 'd-1'))
   rejects('FORBIDDEN', () => store.events(unrelated, 'd-1'))
   assert.equal(store.get(requester, 'd-1').requesterId, 'business-1')
@@ -129,7 +129,7 @@ test('BP identity becomes bound after first accepted transition', () => {
   const store = createDemandStore()
   create(store)
   start(store)
-  const unrelated = { tenantId: 'tenant-a', actorId: 'bp-2', roles: ['DATA_BP'] }
+  const unrelated = { tenantId: 'tenant-a', actorId: 'bp-2', roles: ['DATA_BP'], projectIds: ['p-1'] }
   rejects('FORBIDDEN', () => store.get(unrelated, 'd-1'))
   rejects('FORBIDDEN', () => store.advance(unrelated, {
     commandId: 'hijack', idempotencyKey: 'hijack', demandId: 'd-1',

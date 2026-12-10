@@ -6,10 +6,10 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createSqliteDemandStore } from '../src/sqlite-commands.mjs'
 
-const business = { tenantId: 'a', actorId: 'requester', roles: ['BUSINESS'] }
-const bp = { tenantId: 'a', actorId: 'bp', roles: ['DATA_BP'] }
-const alien = { tenantId: 'b', actorId: 'bp', roles: ['DATA_BP'] }
-const input = { commandId: 'c1', idempotencyKey: 'k1', demandId: 'd1', payload: { title: 'Renewal analysis' } }
+const business = { tenantId: 'a', actorId: 'requester', roles: ['BUSINESS'], projectIds: ['p-1'] }
+const bp = { tenantId: 'a', actorId: 'bp', roles: ['DATA_BP'], projectIds: ['p-1'] }
+const alien = { tenantId: 'b', actorId: 'bp', roles: ['DATA_BP'], projectIds: ['p-1'] }
+const input = { commandId: 'c1', idempotencyKey: 'k1', demandId: 'd1', payload: { title: 'Renewal analysis', projectId: 'p-1' } }
 const advance = { commandId: 'c2', idempotencyKey: 'k2', demandId: 'd1', expectedRevision: 1, payload: { next: 'ANALYZING' } }
 const rejects = (code, fn) => assert.throws(fn, e => e.code === code)
 
@@ -26,7 +26,7 @@ test('DB01/05/09 file SQLite persists demand, receipt and outbox across reopen',
     assert.deepEqual(store.submit(business, input), first)
     assert.deepEqual(store.get(business, 'd1'), first.demand)
     assert.equal(store.events(business, 'd1').length, 1)
-    rejects('IDEMPOTENCY_CONFLICT', () => store.submit(business, { ...input, payload: { title: 'changed' } }))
+    rejects('IDEMPOTENCY_CONFLICT', () => store.submit(business, { ...input, payload: { title: 'changed', projectId: 'p-1' } }))
   } finally { store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
 

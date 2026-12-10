@@ -26,7 +26,7 @@ try {
     }}).workbenchLocal
     if(!local||local.mode!=='LOCAL_FIXTURE')throw new Error('Trusted local fixture service not mounted')
     if(phase==='agent'||phase==='agent-resume'){
-      if(phase==='agent')await local.submit({demandId:'agent-demand',title:'续约率',commandId:'agent-command',idempotencyKey:'agent-key',intake:{message:'分析财务与销售续约率差异',sourceRefs:[],attachments:[]}})
+      if(phase==='agent')await local.submit({demandId:'agent-demand',title:'续约率', projectId:'local-project',commandId:'agent-command',idempotencyKey:'agent-key',intake:{message:'分析财务与销售续约率差异',sourceRefs:[],attachments:[]}})
       let inbox=false
       let completed=false
       const calls:Array<{name:string;demandId?:string}>=[]
@@ -54,7 +54,7 @@ try {
       await writeFile('workbench-history-'+phase+'.json',JSON.stringify(history),{mode:0o600})
       process.stdout.write('WORKBENCH_AGENT_PROBE '+JSON.stringify({sessionId:turn.sessionId,inbox,calls,completed,usage:turn.usage,output})+'\n')
     }else{
-    if(phase==='submit')await local.submit({demandId:'local-demand',title:'续约率',commandId:'local-command',idempotencyKey:'local-key',intake:{message:'按月分析续约率，供 BI 使用',sourceRefs:[],attachments:[]}})
+    if(phase==='submit')await local.submit({demandId:'local-demand',title:'续约率', projectId:'local-project',commandId:'local-command',idempotencyKey:'local-key',intake:{message:'按月分析续约率，供 BI 使用',sourceRefs:[],attachments:[]}})
     const response=await ctx.tools.execute({
      calls:[{type:'tool-call',id:brandString<ToolCallId>('local-'+phase),name:'requirement_context_analyze',arguments:JSON.stringify({demandId:'local-demand'})}],
      signal:new AbortController().signal

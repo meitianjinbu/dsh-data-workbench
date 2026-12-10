@@ -26,9 +26,7 @@ function principalOf(principal) {
 function requires(principal, role) {
   if (!principal.roles.includes(role)) fail('FORBIDDEN')
 }
-// Transitional compatibility: unscoped legacy callers are not qualified for R1 acceptance.
 function authorizeProject(principal, projectId) {
-  if (principal.projectIds === undefined) return
   if (!Array.isArray(principal.projectIds) || !hasText(projectId)
       || !principal.projectIds.every(hasText) || !principal.projectIds.includes(projectId)) fail('FORBIDDEN')
 }

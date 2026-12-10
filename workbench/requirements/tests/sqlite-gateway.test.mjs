@@ -5,11 +5,11 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createSqliteReviewGateway } from '../src/sqlite-gateway.mjs'
 
-const business={tenantId:'t1',actorId:'b1',roles:['BUSINESS']}
-const bp={tenantId:'t1',actorId:'bp1',roles:['DATA_BP']}
-const other={tenantId:'t2',actorId:'b1',roles:['BUSINESS']}
+const business={tenantId:'t1',actorId:'b1',roles:['BUSINESS'], projectIds: ['p-1']}
+const bp={tenantId:'t1',actorId:'bp1',roles:['DATA_BP'], projectIds: ['p-1']}
+const other={tenantId:'t2',actorId:'b1',roles:['BUSINESS'], projectIds: ['p-1']}
 const authenticate=ctx=>({business,bp,other})[ctx.token]??null
-const request={demandId:'d1',title:'续约率',commandId:'c1',idempotencyKey:'k1',intake:{message:'按月统计续约率',sourceRefs:[],attachments:[]},tenantId:'spoof',actorId:'spoof',roles:['ADMIN']}
+const request={projectId:'p-1',demandId:'d1',title:'续约率',commandId:'c1',idempotencyKey:'k1',intake:{message:'按月统计续约率',sourceRefs:[],attachments:[]},tenantId:'spoof',actorId:'spoof',roles:['ADMIN']}
 const rejects=(code,fn)=>assert.rejects(fn,e=>e.code===code)
 
 test('host entry derives identity, saves input and supports restart',async()=>{

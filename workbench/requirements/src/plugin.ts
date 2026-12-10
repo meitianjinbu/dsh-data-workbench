@@ -33,7 +33,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     const { createSqliteReviewGateway } = await import('./sqlite-gateway.mjs')
     const { createRequirementAnalysisPlugin } = await import('./analysis-tool.ts')
     const principal = Object.freeze({
-      tenantId: 'local-fixture', actorId: 'local-business', roles: Object.freeze(['BUSINESS']),
+      tenantId: 'local-fixture', actorId: 'local-business', roles: Object.freeze(['BUSINESS']), projectIds: Object.freeze(['local-project']),
     })
     // The gateway accepts only this private in-process host capability.
     // No model argument or service request can supply a principal.
