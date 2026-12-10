@@ -113,7 +113,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     store.close()
     // Reconstruct the previous schema from the unchanged v1 tables.
     inspector = new DatabaseSync(path)
-    inspector.exec('DROP TABLE initial_intake; PRAGMA user_version=1;')
+    inspector.exec('DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
     inspector.close(); inspector = undefined
     store = createSqliteDemandStore(path)
     assert.deepEqual(store.submit(business,input),first)
@@ -121,7 +121,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     assert.equal(store.getInitialIntake(business,'d1'),null)
     store.close()
     inspector = new DatabaseSync(path)
-    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,2)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,3)
   } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -132,4 +132,26 @@ test('DB03 malformed intake is rejected without partial creation', () => {
     assert.equal(store.eventCount(),0)
     rejects('NOT_FOUND',()=>store.get(business,'d1'))
   } finally {store.close()}
+})
+
+test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'requirement-v2-'))
+ const path=join(dir,'requirements.db')
+ let store,inspector
+ try{
+ store=createSqliteDemandStore(path)
+ const first=store.submit(business,rich)
+ store.close()
+ inspector=new DatabaseSync(path)
+ inspector.exec('DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
+ inspector.close();inspector=undefined
+ store=createSqliteDemandStore(path)
+ assert.deepEqual(store.submit(business,rich),first)
+ assert.deepEqual(store.getInitialIntake(business,'d1'),intake)
+ assert.equal(store.events(business,'d1').length,1)
+ store.close()
+ inspector=new DatabaseSync(path)
+ assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,3)
+ assert.equal(inspector.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('review_request','review_snapshot')").get().n,2)
+ }finally{inspector?.close();store?.close();rmSync(dir,{recursive:true,force:true})}
 })
