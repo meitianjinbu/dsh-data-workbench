@@ -190,7 +190,8 @@ it('executes a persisted Workbench demand through the public headless CLI',async
   await writeFile(seed,JSON.stringify([{insert:[plugin,{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
   await runLoaderSmoke({label:'workbench-cli-seed',cwd:dir,binScript:driver,libBinScript:driver,binArgs:[basePatch,seed,'agent'],configPath:seed,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1'}})
   await writeFile(patch,JSON.stringify([{insert:[plugin,{id:'workbench-mock-llm',name:agentMock}]},{id:'llm-deepseek',disabled:true},{id:'agent-default-model',config:{provider:'workbench-mock',model:'workbench-mock'}},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
-  const {stdout,stderr}=await runLoaderSmoke({label:'workbench-cli-turn',cwd:dir,binScript:cli,binArgs:['--profile','headless','--patch',patch,'--json','Analyze persisted demand agent-demand using requirement_context_analyze.'],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1'}})
+  const run=(args:string[],cwd=dir,expectedExitCode=0)=>runLoaderSmoke({label:'workbench-cli-turn',cwd,expectedExitCode,binScript:cli,binArgs:['--profile','headless','--patch',patch,'--json',...args,'Analyze persisted demand agent-demand using requirement_context_analyze.'],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',DSH_HOME:join(dir,'.cli-home'),DSH_AGENTS_HOME:join(dir,'.cli-agents')}})
+  const {stdout,stderr}=await run([])
   expect(stdout+'\n'+stderr).not.toMatch(/typert-loader[^\n]*(?:failed to register|AggregateError|failed:|ERR_MODULE_NOT_FOUND)/i)
   const events=stdout.trim().split('\n').map(line=>JSON.parse(line))
   expect(events[0]).toMatchObject({type:'session',sessionId:expect.any(String),cwd:dir})
@@ -200,5 +201,22 @@ it('executes a persisted Workbench demand through the public headless CLI',async
   expect(events.some(event=>event.type==='tool_call'&&JSON.stringify(event).includes('requirement_context_analyze'))).toBe(true)
   expect(events.some(event=>event.type==='tool_result'&&!event.error)).toBe(true)
   expect(events.some(event=>event.type==='error')).toBe(false)
+  const sessionId=events[0].sessionId
+  const resumed=await run(['--session-id',sessionId])
+  const resumedEvents=resumed.stdout.trim().split('\n').map(line=>JSON.parse(line))
+  expect(resumedEvents[0]).toMatchObject({type:'session',sessionId,cwd:dir})
+  expect(resumedEvents.at(-1)).toMatchObject({type:'final',sessionId,reason:{kind:'completed'}})
+  expect(JSON.parse(resumedEvents.at(-1).text)).toMatchObject({demandId:'agent-demand',intake:{message:'分析财务与销售续约率差异'},authorized:false,readiness:'BLOCKED_MISSING_CONTEXT'})
+  expect(resumedEvents.some(event=>event.type==='tool_call'&&JSON.stringify(event).includes('requirement_context_analyze'))).toBe(true)
+  const other=await mkdtemp(join(tmpdir(),'workbench-cli-other-'))
+  try{
+   for(const [id,cwd] of [['missing-workbench-session',dir],[sessionId,other]] as const){
+    const rejected=await run(['--session-id',id],cwd,1)
+    const rejectedEvents=rejected.stdout.trim().split('\n').map(line=>JSON.parse(line))
+    expect(rejectedEvents.some(event=>event.type==='error')).toBe(true)
+    expect(rejectedEvents.some(event=>event.type==='tool_call'||event.type==='final'||event.phase==='turn_start')).toBe(false)
+    expect(rejected.stderr).toMatch(/session|cwd|directory/i)
+   }
+  }finally{await rm(other,{recursive:true,force:true})}
  }finally{await rm(dir,{recursive:true,force:true})}
 },200000)
