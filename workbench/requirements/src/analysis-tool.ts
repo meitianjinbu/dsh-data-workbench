@@ -34,6 +34,7 @@ export interface TrustedPrincipal {
   readonly tenantId: string
   readonly actorId: string
   readonly roles: readonly string[]
+  readonly projectIds?: readonly string[]
 }
 export interface AnalysisPluginDependencies {
   /** Must enforce source ACLs, honor the supplied signal, and settle only after cleanup.

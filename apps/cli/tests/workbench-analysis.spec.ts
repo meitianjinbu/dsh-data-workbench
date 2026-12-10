@@ -326,3 +326,13 @@ describe('trusted execution context end to end',()=>{
   }finally{await ctx.fiber.dispose()}
  })
 })
+
+it('preserves detached immutable project grants in trusted identity snapshots',async()=>{
+ const {authenticatedPrincipal}=await import('../../../workbench/requirements/src/analysis.mjs')
+ const source={tenantId:'t1',actorId:'alice',roles:['BUSINESS'],projectIds:['p1']}
+ const snapshot=authenticatedPrincipal(source)
+ source.projectIds.push('p2')
+ expect(snapshot.projectIds).toEqual(['p1'])
+ expect(Object.isFrozen(snapshot.projectIds)).toBe(true)
+ expect(()=>authenticatedPrincipal({...source,projectIds:['']})).toThrow()
+})
