@@ -113,7 +113,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     store.close()
     // Reconstruct the previous schema from the unchanged v1 tables.
     inspector = new DatabaseSync(path)
-    inspector.exec('DROP TABLE consumption_verification; DROP TABLE component_handoff; DROP TABLE agreement_baseline; DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
+    inspector.exec('DROP TABLE component_invalidation; DROP TABLE consumption_verification; DROP TABLE component_handoff; DROP TABLE agreement_baseline; DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
     inspector.close(); inspector = undefined
     store = createSqliteDemandStore(path)
     assert.deepEqual(store.submit(business,input),first)
@@ -121,7 +121,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     assert.equal(store.getInitialIntake(business,'d1'),null)
     store.close()
     inspector = new DatabaseSync(path)
-    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,14)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,15)
   } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -143,7 +143,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  const first=store.submit(business,rich)
  store.close()
  inspector=new DatabaseSync(path)
- inspector.exec('DROP TABLE consumption_verification; DROP TABLE component_handoff; DROP TABLE agreement_baseline; DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
+ inspector.exec('DROP TABLE component_invalidation; DROP TABLE consumption_verification; DROP TABLE component_handoff; DROP TABLE agreement_baseline; DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
  inspector.close();inspector=undefined
  store=createSqliteDemandStore(path)
  assert.deepEqual(store.submit(business,rich),first)
@@ -151,7 +151,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  assert.equal(store.events(business,'d1').length,1)
  store.close()
  inspector=new DatabaseSync(path)
- assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,14)
+ assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,15)
  assert.equal(inspector.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('review_request','review_snapshot')").get().n,2)
  }finally{inspector?.close();store?.close();rmSync(dir,{recursive:true,force:true})}
 })
@@ -474,6 +474,17 @@ test('agreement draft binds current intent and derives only actual work',()=>{
  assert.equal(result.authorized,false)
  assert.deepEqual(store.recordConsumptionVerification(bp,check,independent),result)
  assert.deepEqual(store.listConsumptionVerifications(bp,'d1'),[result])
+ const invalidation={demandId:'d1',agreementHash:baseline.contentHash,verificationRevision:1,expectedRevision:10,commandId:'invalidate-bi',idempotencyKey:'invalidate-bi'}
+ const assess=({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,evidenceRef:'fixture-impact',impacts:[{componentId:'bi',reason:'Wrong month filter'}]})
+ rejects('CAPABILITY_UNAVAILABLE',()=>store.invalidateComponents(bp,invalidation))
+ rejects('INVALID_IMPACT',()=>store.invalidateComponents(bp,invalidation,x=>({...assess(x),impacts:[{componentId:'unknown',reason:'invalid'}]})))
+ const invalidated=store.invalidateComponents(bp,invalidation,assess)
+ assert.deepEqual(invalidated.map(x=>x.componentId),['bi'])
+ assert.deepEqual(store.invalidateComponents(bp,invalidation,assess),invalidated)
+ assert.deepEqual(store.listComponentInvalidations(bp,'d1'),invalidated)
+ assert.deepEqual(store.getAgreementBaseline(bp,'d1'),baseline)
+ assert.equal(store.listComponentHandoffs(bp,'d1').length,2)
+
  assert.equal(store.get(bp,'d1').status,'HANDED_OFF')
 
  assert.deepEqual(store.getAgreementBaseline(bp,'d1'),baseline)

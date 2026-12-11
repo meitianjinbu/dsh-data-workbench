@@ -191,6 +191,19 @@ CREATE TRIGGER consumption_verification_no_delete BEFORE DELETE ON consumption_v
 CREATE TRIGGER consumption_verification_no_replace BEFORE INSERT ON consumption_verification WHEN EXISTS(SELECT 1 FROM consumption_verification WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND revision=NEW.revision) BEGIN SELECT RAISE(ABORT,'immutable verification'); END;
 PRAGMA user_version=14;
 `;
+const migration15 = `
+CREATE TABLE component_invalidation (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,verification_revision INTEGER NOT NULL,component_id TEXT NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,demand_id,verification_revision,component_id),
+ FOREIGN KEY(tenant_id,demand_id,verification_revision) REFERENCES consumption_verification(tenant_id,demand_id,revision),
+ FOREIGN KEY(tenant_id,demand_id,component_id) REFERENCES component_handoff(tenant_id,demand_id,component_id)
+) STRICT;
+CREATE TRIGGER component_invalidation_no_update BEFORE UPDATE ON component_invalidation BEGIN SELECT RAISE(ABORT,'immutable invalidation'); END;
+CREATE TRIGGER component_invalidation_no_delete BEFORE DELETE ON component_invalidation BEGIN SELECT RAISE(ABORT,'immutable invalidation'); END;
+CREATE TRIGGER component_invalidation_no_replace BEFORE INSERT ON component_invalidation WHEN EXISTS(SELECT 1 FROM component_invalidation WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND verification_revision=NEW.verification_revision AND component_id=NEW.component_id) BEGIN SELECT RAISE(ABORT,'immutable invalidation'); END;
+PRAGMA user_version=15;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -229,7 +242,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
@@ -243,6 +256,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if (version < 12) db.exec(migration12)
       if (version < 13) db.exec(migration13)
       if (version < 14) db.exec(migration14)
+      if (version < 15) db.exec(migration15)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -462,6 +476,43 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             return {...doc,contentHash}
           })
         })
+      },
+      invalidateComponents(p,r,assess){
+        return transaction(()=>{
+          const d=domain.get(p,r.demandId)
+          if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+          return receipt(p,r,'component-invalidation',d.demandId,()=>{
+            if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+            if(d.status!=='HANDED_OFF')fail('INVALID_TRANSITION')
+            const row=db.prepare('SELECT revision,document FROM consumption_verification WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,d.demandId)
+            if(!row||row.revision!==r.verificationRevision)fail('STALE_CONFIRMATION')
+            const verification=JSON.parse(row.document)
+            if(verification.consumptionStatus!=='FAIL'&&verification.componentStatus==='PASS')fail('INVALID_TRANSITION')
+            const baseline=db.prepare('SELECT document,content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId)
+            if(!baseline||baseline.content_hash!==r.agreementHash||verification.agreementHash!==r.agreementHash)fail('STALE_CONFIRMATION')
+            const handoffs=db.prepare('SELECT document FROM component_handoff WHERE tenant_id=? AND demand_id=? ORDER BY component_id').all(d.tenantId,d.demandId).map(x=>JSON.parse(x.document))
+            const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:r.agreementHash,verification,handoffs}
+            const subjectHash=hash(subject)
+            if(typeof assess!=='function')fail('CAPABILITY_UNAVAILABLE')
+            const proof=assess(structuredClone({principal:p,subject,subjectHash}))
+            if(!proof||proof.subjectHash!==subjectHash||proof.actorId!==p.actorId||!text(proof.evidenceRef)||!Array.isArray(proof.impacts)||!proof.impacts.length)fail('FORBIDDEN')
+            const ids=new Set()
+            for(const impact of proof.impacts){
+              if(!impact||!handoffs.some(h=>h.component.id===impact.componentId)||ids.has(impact.componentId)||!text(impact.reason))fail('INVALID_IMPACT')
+              ids.add(impact.componentId)
+            }
+            if(verification.componentResults.some(x=>x.status==='FAIL'&&!ids.has(x.componentId)))fail('INVALID_IMPACT')
+            const records=proof.impacts.map(x=>({componentId:x.componentId,reason:x.reason,verificationRevision:row.revision,agreementHash:r.agreementHash,subjectHash,evidenceRef:proof.evidenceRef,status:'INVALIDATED'}))
+            for(const doc of records)db.prepare('INSERT INTO component_invalidation VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,row.revision,doc.componentId,JSON.stringify(doc))
+            event(d,'component.invalidated',r,{verificationRevision:row.revision,componentIds:[...ids],agreementHash:r.agreementHash})
+            return records
+          })
+        })
+      },
+      listComponentInvalidations(p,id){
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return db.prepare('SELECT document FROM component_invalidation WHERE tenant_id=? AND demand_id=? ORDER BY verification_revision,component_id').all(d.tenantId,id).map(x=>JSON.parse(x.document))
       },
       recordConsumptionVerification(p,r,verify){
         return transaction(()=>{
