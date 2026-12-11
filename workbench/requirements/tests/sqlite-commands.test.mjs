@@ -113,7 +113,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     store.close()
     // Reconstruct the previous schema from the unchanged v1 tables.
     inspector = new DatabaseSync(path)
-    inspector.exec('DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
+    inspector.exec('DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
     inspector.close(); inspector = undefined
     store = createSqliteDemandStore(path)
     assert.deepEqual(store.submit(business,input),first)
@@ -121,7 +121,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     assert.equal(store.getInitialIntake(business,'d1'),null)
     store.close()
     inspector = new DatabaseSync(path)
-    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,10)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,11)
   } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -143,7 +143,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  const first=store.submit(business,rich)
  store.close()
  inspector=new DatabaseSync(path)
- inspector.exec('DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
+ inspector.exec('DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
  inspector.close();inspector=undefined
  store=createSqliteDemandStore(path)
  assert.deepEqual(store.submit(business,rich),first)
@@ -151,7 +151,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  assert.equal(store.events(business,'d1').length,1)
  store.close()
  inspector=new DatabaseSync(path)
- assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,10)
+ assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,11)
  assert.equal(inspector.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('review_request','review_snapshot')").get().n,2)
  }finally{inspector?.close();store?.close();rmSync(dir,{recursive:true,force:true})}
 })
@@ -413,5 +413,24 @@ test('resolution preflight is scoped, read-only and never promotes generic PASS 
 
 
  assert.equal(store.inspectIssueResolution(bp,'d1','scope').canResolve,false)
+ }finally{store.close()}
+})
+
+test('agreement draft binds current intent and derives only actual work',()=>{
+ const store=createSqliteDemandStore(':memory:')
+ try{
+ store.submit(business,rich);store.advance(bp,advance)
+ const intent=store.saveIntentDraft(bp,{demandId:'d1',expectedRevision:2,commandId:'i1',idempotencyKey:'i1',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Dashboard'}]}})
+ const r={demandId:'d1',expectedRevision:3,commandId:'a1',idempotencyKey:'a1',intentRevision:1,intentHash:intent.contentHash,components:[{id:'metric',type:'METRIC',action:'REUSE',workScope:'NONE',specification:{name:'Renewal'}},{id:'bi',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{name:'Monthly renewal'}}],authorized:true}
+ rejects('FORBIDDEN',()=>store.saveAgreementDraft(business,r))
+ rejects('STALE_INTENT',()=>store.saveAgreementDraft(bp,{...r,intentHash:'wrong'}))
+ const draft=store.saveAgreementDraft(bp,r)
+ assert.equal(draft.authorized,false)
+ assert.equal(draft.packages.length,1)
+ assert.equal(draft.packages[0].kind,'NON_DEVELOPMENT_WORK')
+ assert.equal(draft.packages[0].componentId,'bi')
+ assert.deepEqual(store.saveAgreementDraft(bp,r),draft)
+ assert.deepEqual(store.getAgreementDraft(bp,'d1',1),draft)
+ assert.equal(store.get(bp,'d1').status,'ANALYZING')
  }finally{store.close()}
 })

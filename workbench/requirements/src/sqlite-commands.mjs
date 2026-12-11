@@ -1,3 +1,4 @@
+import {deriveDraftPackages} from './delivery-derivation.mjs'
 import {checkEvidenceObligations} from './obligation-check.mjs'
 import { mayTransition } from './domain.mjs'
 /** Local relational storage for requirement commands. Not a production auth gateway. */
@@ -141,6 +142,18 @@ CREATE TRIGGER obligation_no_delete BEFORE DELETE ON issue_obligation_set BEGIN 
 CREATE TRIGGER obligation_no_replace BEFORE INSERT ON issue_obligation_set WHEN EXISTS(SELECT 1 FROM issue_obligation_set WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND issue_id=NEW.issue_id AND revision=NEW.revision) BEGIN SELECT RAISE(ABORT,'immutable obligations'); END;
 PRAGMA user_version=10;
 `;
+const migration11 = `
+CREATE TABLE agreement_draft_revision (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),
+ document TEXT NOT NULL CHECK(json_valid(document)),content_hash TEXT NOT NULL,
+ PRIMARY KEY(tenant_id,demand_id,revision),
+ FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id)
+) STRICT;
+CREATE TRIGGER agreement_draft_no_update BEFORE UPDATE ON agreement_draft_revision BEGIN SELECT RAISE(ABORT,'immutable agreement draft'); END;
+CREATE TRIGGER agreement_draft_no_delete BEFORE DELETE ON agreement_draft_revision BEGIN SELECT RAISE(ABORT,'immutable agreement draft'); END;
+CREATE TRIGGER agreement_draft_no_replace BEFORE INSERT ON agreement_draft_revision WHEN EXISTS(SELECT 1 FROM agreement_draft_revision WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND revision=NEW.revision) BEGIN SELECT RAISE(ABORT,'immutable agreement draft'); END;
+PRAGMA user_version=11;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -179,7 +192,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
@@ -189,6 +202,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if (version < 8) db.exec(migration8)
       if (version < 9) db.exec(migration9)
       if (version < 10) db.exec(migration10)
+      if (version < 11) db.exec(migration11)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -368,6 +382,32 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         }):[]
         return {demand,intent,issues,collaboration,authorized:false}
       })},
+      saveAgreementDraft(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'agreement-draft',d.demandId,()=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(!['ANALYZING','READY_FOR_REVIEW'].includes(d.status))fail('INVALID_TRANSITION')
+          const intent=db.prepare('SELECT revision,content_hash,content FROM intent_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,d.demandId)
+          if(!intent||intent.revision!==r.intentRevision||intent.content_hash!==r.intentHash)fail('STALE_INTENT')
+          let packages
+          try{packages=deriveDraftPackages(r.components)}catch{fail('INVALID_COMPONENTS')}
+          const components=r.components.map(({id,type,action,workScope,specification})=>({id,type,action,workScope,specification:structuredClone(specification)}))
+          const revision=db.prepare('SELECT coalesce(max(revision),0)+1 AS n FROM agreement_draft_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
+          const doc={demandId:d.demandId,revision,intentRevision:intent.revision,intentHash:intent.content_hash,consumptionRequirements:JSON.parse(intent.content).consumptionRequirements,components,packages,authorId:p.actorId,status:'DRAFT',authorized:false}
+          const contentHash=hash(doc)
+          db.prepare('INSERT INTO agreement_draft_revision VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,revision,JSON.stringify(doc),contentHash)
+          event(d,'agreement.draft_updated',r,{revision,contentHash})
+          return {...doc,contentHash}
+        })
+      })},
+      getAgreementDraft(p,id,revision){
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const row=db.prepare('SELECT document,content_hash FROM agreement_draft_revision WHERE tenant_id=? AND demand_id=? AND revision=?').get(d.tenantId,id,revision)
+        if(!row)fail('NOT_FOUND')
+        return {...JSON.parse(row.document),contentHash:row.content_hash}
+      },
       saveIntentDraft(p,r){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
