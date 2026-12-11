@@ -73,7 +73,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
         return role === 'DATA_BP' ? {loadDemandState,loadInitialIntake,...professional} : {loadDemandState,loadInitialIntake}
       })(),
     }))
-    const {createResumeRecovery} = await import('./resume-dispatch.mjs')
+    const {createResumeRecovery,createResumeWakeController} = await import('./resume-dispatch.mjs')
     const {createNativeResumeReceiver} = await import('./native-resume-receiver.mjs')
     // Local fixture only: never adopt an arbitrary persisted session.
     const ownedSessions = new Set<string>()
@@ -90,8 +90,14 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
         return receiver(event,options)
       }})
       isLive=sessionId=>native.agents.list().some(agent=>agent.session.id===sessionId)
-      recovery=()=>recover(hostCapability)
-      native.effect(()=>()=>{recovery=undefined;isLive=undefined;ownedSessions.clear()},'workbench.nativeRecovery.clear')
+      const controller=createResumeWakeController({recover,context:hostCapability})
+      recovery=controller.wake
+      native.effect(()=>async()=>{
+        recovery=undefined
+        isLive=undefined
+        ownedSessions.clear()
+        await controller.close()
+      },'workbench.nativeRecovery.clear')
     })
     ctx.provide('workbenchLocal', Object.freeze({
       mode: 'LOCAL_FIXTURE' as const,
