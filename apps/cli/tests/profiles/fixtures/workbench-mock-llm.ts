@@ -44,6 +44,9 @@ class WorkbenchMockAdapter extends LlmAdapter {
       let args:object={}
       const demandId='local-demand'
       if(!value){name='demand_load_state';args={demandId}}
+      else if(value.demand&&value.issues?.some((issue:{status:string})=>issue.status==='INVESTIGATING')){
+        // Recovery turn reads current authoritative state, then stops.
+      }
       else if(value.demand){
         name='intent_save_draft'
         this.bpRevision=value.demand.revision
@@ -62,7 +65,7 @@ class WorkbenchMockAdapter extends LlmAdapter {
         yield {type:'finish',reason:{kind:'tool-calls'}}
         return
       }
-      if(!value||value.authorized!==false||!Array.isArray(value.packages))throw Error('Unexpected BP draft result')
+      if(!value||value.authorized!==false||(!Array.isArray(value.packages)&&!value.demand))throw Error('Unexpected BP draft result')
     }
     if (toolResult === undefined) {
       const reasoning = 'Inspecting the task before the tool call.'

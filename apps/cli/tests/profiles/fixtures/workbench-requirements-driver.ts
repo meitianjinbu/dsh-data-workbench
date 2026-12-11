@@ -1,6 +1,6 @@
 /** Real shipped headless-profile Loader probe for the Workbench diagnostics plugin. */
 import type {} from '@deepseek-ai/dsh-tools'
-import {writeFile} from 'node:fs/promises'
+import {writeFile,readFile} from 'node:fs/promises'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import {createSqliteReviewGateway} from '../../../../../workbench/requirements/src/sqlite-gateway.mjs'
@@ -33,7 +33,7 @@ try {
       mode:string
     }}).workbenchLocal
     if(!local||local.mode!=='LOCAL_FIXTURE')throw new Error('Trusted local fixture service not mounted')
-    if(phase==='bp-drafts'||phase==='bp-reopen'||phase==='bp-agent'){
+    if(phase==='bp-drafts'||phase==='bp-reopen'||phase==='bp-agent'||phase==='bp-collab'){
       const demandId='local-demand'
       const invoke=async(name:string,args:object)=>{
         const result=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('bp-'+name),name,arguments:JSON.stringify(args)}],signal:new AbortController().signal})).results[0]?.result
@@ -47,7 +47,7 @@ try {
         const draft=await invoke('agreement_save_draft',{demandId,requestJson:JSON.stringify({commandId:'draft',idempotencyKey:'draft',expectedRevision:3,intentRevision:intent.revision,intentHash:intent.contentHash,components:[{id:'bi',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{month:'required'}}]})})
         if(draft.authorized!==false)throw Error('Draft unexpectedly authorized')
       }
-      if(phase==='bp-agent'){
+      if(phase==='bp-agent'||phase==='bp-collab'){
         await local.claim({demandId,expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
         const calls:string[]=[]
         const turn=await runFixtureTurn(ctx,{task:'Prepare a provisional delivery agreement for local-demand.',onEvent(_id,event){
@@ -62,6 +62,26 @@ try {
         if(JSON.stringify(recovery)!==JSON.stringify({discovered:0,acknowledged:0,failedDemandIds:[]}))throw Error('Unexpected pending events')
         if(JSON.stringify(calls)!==JSON.stringify(['demand_load_state','intent_save_draft','agreement_save_draft']))throw Error('Unexpected BP agent tool sequence')
         process.stdout.write('WORKBENCH_BP_AGENT '+JSON.stringify({calls,output:JSON.parse(turn.output)})+'\n')
+        if(phase==='bp-collab'){
+          const state=await invoke('demand_load_state',{demandId})
+          await invoke('issue_report',{demandId,requestJson:JSON.stringify({commandId:'issue',idempotencyKey:'issue',expectedRevision:state.demand.revision,issueId:'scope',question:'Which scope?',intentRevision:state.intent.revision,intentHash:state.intent.contentHash})})
+          const q=await invoke('collaboration_request',{demandId,requestJson:JSON.stringify({commandId:'request',idempotencyKey:'request',expectedRevision:state.demand.revision+1,issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Business scope choice'})})
+          const patch=JSON.parse(await readFile(subjectPatch,'utf8'))
+          const path=patch[0].insert.find((x:{id:string})=>x.id==='workbench-local-fixture').config.databasePath
+          const business={tenantId:'local-fixture',actorId:'local-business',roles:['BUSINESS'],projectIds:['local-project']}
+          const gateway=createSqliteReviewGateway({path,authenticate:actor=>actor===business?business:null})
+          try{
+            await gateway.answerCollaboration(business,{requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Sales',commandId:'answer',idempotencyKey:'answer'})
+          }finally{gateway.close()}
+          const first=await local.recoverLiveSessions()
+          const replay=await local.recoverLiveSessions()
+          const agent=ctx.agents.list().find(a=>a.session.id===turn.sessionId)
+          if(!agent)throw Error('Missing BP agent')
+          const inserted=agent.session.snapshotEvents().filter(e=>e.type==='agent/inbox/spliced').flatMap(e=>e.data.inserted).filter(m=>m.id.startsWith('workbench-resume:'))
+          const latest=await invoke('demand_load_state',{demandId})
+          process.stdout.write('WORKBENCH_SAME_STORE '+JSON.stringify({first,replay,count:inserted.length,status:latest.issues[0]?.status})+'\n')
+        }
+
       }
       const state=await invoke('demand_load_state',{demandId})
       process.stdout.write('WORKBENCH_BP_PROBE '+JSON.stringify({phase,state})+'\n')
