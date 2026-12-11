@@ -454,6 +454,6 @@ test('agreement draft binds current intent and derives only actual work',()=>{
  assert.deepEqual(store.getAgreementBaseline(bp,'d1'),baseline)
 
 
- assert.equal(store.get(bp,'d1').status,'ANALYZING')
+ assert.equal(store.get(bp,'d1').status,'BASELINED')
  }finally{store.close()}
 })
