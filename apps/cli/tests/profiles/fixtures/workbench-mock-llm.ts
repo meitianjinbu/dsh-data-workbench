@@ -46,7 +46,7 @@ class WorkbenchMockAdapter extends LlmAdapter {
       let name:string|undefined
       let args:object={}
       const demandId='local-demand'
-      if(process.env.WORKBENCH_INVESTIGATION==='1' && this.investigationStep<6){
+      if(process.env.WORKBENCH_INVESTIGATION==='1' && this.investigationStep<8){
         const step=this.investigationStep++
         const command=(id:string,expectedRevision:number,fields:object)=>({demandId,requestJson:JSON.stringify({commandId:id,idempotencyKey:id,expectedRevision,...fields})})
         if(step===0){name='demand_load_intake';args={demandId}}
@@ -66,9 +66,18 @@ class WorkbenchMockAdapter extends LlmAdapter {
           const candidates=value?.candidates
           if(!Array.isArray(candidates)||candidates.length!==2||candidates.some(c=>c.assurance!=='RETRIEVED_NOT_VERIFIED'))throw Error('Expected conflicting provisional semantic candidates')
           this.investigationQuestion='Which business goal applies: '+candidates.map(c=>c.summary).join(' or ')+'?'
-          name='issue_report';args=command('investigation-issue',this.bpRevision+1,{issueId:'scope',question:this.investigationQuestion,intentRevision:this.investigationIntent.revision,intentHash:this.investigationIntent.contentHash})
+          name='catalog_search';args={demandId,query:'contract history'}
         }
         if(step===5){
+          const source=value?.candidates?.find((c:{sourceId:string})=>c.sourceId==='contract-history')
+          if(!source)throw Error('Missing contract source')
+          name='data_profile';args={demandId,sourceId:source.sourceId,sourceRevision:source.revision}
+        }
+        if(step===6){
+          if(value?.profile?.rowCount!==4||value.profile.distinctContracts!==3||value.profile.latestActiveContracts!==2||value.authorized!==false)throw Error('Unexpected contract profile')
+          name='issue_report';args=command('investigation-issue',this.bpRevision+1,{issueId:'scope',question:this.investigationQuestion,intentRevision:this.investigationIntent.revision,intentHash:this.investigationIntent.contentHash})
+        }
+        if(step===7){
           if(value?.issueId!=='scope'&&value?.id!=='scope')throw Error('Issue not persisted')
           name='collaboration_request';args=command('investigation-request',this.bpRevision+2,{issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Conflicting semantic candidates require business goal choice'})
         }

@@ -330,7 +330,7 @@ it('persists a model-issued business question based on retrieved conflicting sem
    const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_INVESTIGATION '))
    expect(line).toBeDefined()
    const {calls,state}=JSON.parse(line!.slice('WORKBENCH_INVESTIGATION '.length))
-   expect(calls).toEqual(['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','issue_report','collaboration_request'])
+   expect(calls).toEqual(['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','collaboration_request'])
    expect(state).toMatchObject({demand:{revision:5},issues:[{status:'WAITING_DECISION'}],collaboration:[{status:'OPEN'}]})
    expect(state.collaboration[0].question).toContain('CRM account')
    expect(state.collaboration[0].question).toContain('billing entity')

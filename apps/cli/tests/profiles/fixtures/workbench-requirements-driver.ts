@@ -37,10 +37,22 @@ try {
     if(phase==='bp-investigate'){
       const demandId='local-demand'
       await local.claim({demandId,expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
+      const preflight=async(name:string,args:object)=>{
+        const result=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('preflight-'+name),name,arguments:JSON.stringify(args)}],signal:new AbortController().signal})).results[0]?.result
+        if(result?.isError||typeof result?.value!=='string')throw Error('Investigation preflight '+name+': '+JSON.stringify(result))
+        return JSON.parse(result.value)
+      }
+      const intake=await preflight('demand_load_intake',{demandId})
+      if(intake.message!=='按月分析续约率，供 BI 使用')throw Error('Unexpected intake: '+JSON.stringify(intake))
+      const profile=await preflight('data_profile',{demandId,sourceId:'contract-history',sourceRevision:1})
+      if(profile.profile?.rowCount!==4||profile.profile?.latestActiveContracts!==2||profile.authorized!==false)throw Error('Unexpected profile: '+JSON.stringify(profile))
       const calls:string[]=[]
+      const events:unknown[]=[]
       const turn=await runFixtureTurn(ctx,{task:'Investigate local-demand using the professional investigation skill. Stop at necessary human collaboration.',onEvent(_id,event){
+        if(event.type!=='assistant/message')events.push(event)
         if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
       }})
+      if(calls.at(-1)!=='collaboration_request'||!turn.output)throw Error('Investigation did not complete: '+JSON.stringify({calls,output:turn.output,events:events.slice(-12)}))
       await local.bindDemandSession({demandId,sessionId:turn.sessionId})
       const result=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('verify-investigation'),name:'demand_load_state',arguments:JSON.stringify({demandId})}],signal:new AbortController().signal})).results[0]?.result
       if(result?.isError||typeof result?.value!=='string')throw Error('Cannot verify investigation')
