@@ -15,9 +15,6 @@ const OFF = brandString<ReasoningEffortId>('off')
 /** Workbench-only deterministic transport fixture; not a model quality evaluation. */
 class WorkbenchMockAdapter extends LlmAdapter {
   private bpRevision = 0
-  private investigationStep = 0
-  private investigationIntent: any
-  private investigationQuestion = ''
   override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
     return {
       provider,
@@ -39,6 +36,14 @@ class WorkbenchMockAdapter extends LlmAdapter {
       return
     }
     const last = options.messages.at(-1)
+    if(last?.role==='user'&&last.source?.kind==='dsh-session-title-llm'){
+      const title='Requirement investigation'
+      yield {type:'block-start',index:0,blockType:'text'}
+      yield {type:'text-delta',index:0,text:title}
+      yield {type:'block-end',index:0,block:{type:'text',text:title}}
+      yield {type:'finish',reason:{kind:'stop'}}
+      return
+    }
     const toolResult = last?.role === 'tool' ? last : undefined
     if(process.env.WORKBENCH_BP_AGENT==='1'){
       const result=toolResult?.content.filter(b=>b.type==='text').map(b=>b.text).join('')
@@ -46,8 +51,15 @@ class WorkbenchMockAdapter extends LlmAdapter {
       let name:string|undefined
       let args:object={}
       const demandId='local-demand'
-      if(process.env.WORKBENCH_INVESTIGATION==='1' && this.investigationStep<8){
-        const step=this.investigationStep++
+      if(process.env.WORKBENCH_INVESTIGATION==='1'){
+        const sequence=['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','collaboration_request']
+        const step=toolResult?sequence.findIndex(n=>'bp-'+n===toolResult.toolCallId)+1:0
+        if(toolResult&&(step===0||toolResult.isError))throw Error('Unexpected investigation tool result: '+result)
+        const prior=(name:string)=>{
+          const message=options.messages.findLast(m=>m.role==='tool'&&m.toolCallId==='bp-'+name)
+          if(!message||message.role!=='tool'||message.isError)throw Error('Missing investigation result: '+name)
+          return JSON.parse(message.content.filter(b=>b.type==='text').map(b=>b.text).join(''))
+        }
         const command=(id:string,expectedRevision:number,fields:object)=>({demandId,requestJson:JSON.stringify({commandId:id,idempotencyKey:id,expectedRevision,...fields})})
         if(step===0){name='demand_load_intake';args={demandId}}
         if(step===1){
@@ -55,17 +67,14 @@ class WorkbenchMockAdapter extends LlmAdapter {
           name='demand_load_state';args={demandId}
         }
         if(step===2){
-          this.bpRevision=value.demand.revision
-          name='intent_save_draft';args=command('investigation-intent',this.bpRevision,{intent:{goal:'Monthly renewal',consumptionRequirements:[{scenario:'BI review'}]}})
+          name='intent_save_draft';args=command('investigation-intent',value.demand.revision,{intent:{goal:'Monthly renewal',consumptionRequirements:[{scenario:'BI review'}]}})
         }
         if(step===3){
-          this.investigationIntent=value
           name='semantic_resolve';args={demandId,query:'renewal'}
         }
         if(step===4){
           const candidates=value?.candidates
           if(!Array.isArray(candidates)||candidates.length!==2||candidates.some(c=>c.assurance!=='RETRIEVED_NOT_VERIFIED'))throw Error('Expected conflicting provisional semantic candidates')
-          this.investigationQuestion='Which business goal applies: '+candidates.map(c=>c.summary).join(' or ')+'?'
           name='catalog_search';args={demandId,query:'contract history'}
         }
         if(step===5){
@@ -75,14 +84,16 @@ class WorkbenchMockAdapter extends LlmAdapter {
         }
         if(step===6){
           if(value?.profile?.rowCount!==4||value.profile.distinctContracts!==3||value.profile.latestActiveContracts!==2||value.authorized!==false)throw Error('Unexpected contract profile')
-          name='issue_report';args=command('investigation-issue',this.bpRevision+1,{issueId:'scope',question:this.investigationQuestion,intentRevision:this.investigationIntent.revision,intentHash:this.investigationIntent.contentHash})
+          const intent=prior('intent_save_draft')
+          const candidates=prior('semantic_resolve').candidates
+          const question='Which business goal applies: '+candidates.map((c:{summary:string})=>c.summary).join(' or ')+'?'
+          name='issue_report';args=command('investigation-issue',prior('demand_load_state').demand.revision+1,{issueId:'scope',question,intentRevision:intent.revision,intentHash:intent.contentHash})
         }
         if(step===7){
           if(value?.issueId!=='scope'&&value?.id!=='scope')throw Error('Issue not persisted')
-          name='collaboration_request';args=command('investigation-request',this.bpRevision+2,{issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Conflicting semantic candidates require business goal choice'})
+          name='collaboration_request';args=command('investigation-request',prior('demand_load_state').demand.revision+2,{issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Conflicting semantic candidates require business goal choice'})
         }
-      }else if(process.env.WORKBENCH_INVESTIGATION==='1'&&value?.status==='OPEN'){
-        // Stop at the durable human wait boundary.
+        if(step===8&&value?.status!=='OPEN')throw Error('Expected durable human wait: '+result)
       }else if(!value){name='demand_load_state';args={demandId}}
       else if(value.demand&&value.issues?.some((issue:{status:string})=>issue.status==='INVESTIGATING')){
         const answer=value.collaboration.find((q:{status:string})=>q.status==='ANSWERED')?.response?.answer
