@@ -52,7 +52,7 @@ try {
         const draft=await invoke('agreement_save_draft',{demandId,requestJson:JSON.stringify({commandId:'draft',idempotencyKey:'draft',expectedRevision:3,intentRevision:intent.revision,intentHash:intent.contentHash,components:[{id:'bi',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{month:'required'}}]})})
         if(draft.authorized!==false)throw Error('Draft unexpectedly authorized')
       }
-      if(phase==='bp-agent'||phase==='bp-collab'){
+      if(phase==='bp-agent'||phase==='bp-collab'||phase==='bp-wait'){
         await local.claim({demandId,expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
         const calls:string[]=[]
         const turn=await runFixtureTurn(ctx,{task:'Prepare a provisional delivery agreement for local-demand.',onEvent(_id,event){
@@ -76,6 +76,8 @@ try {
           if(phase==='bp-wait'){
             const agent=ctx.agents.list().find(a=>a.session.id===turn.sessionId)
             if(!agent||await ctx.sessions.flush(agent.session)!==true)throw Error('Session not durable')
+            const waiting=await invoke('demand_load_state',{demandId})
+            if(waiting.issues[0]?.status!=='WAITING_DECISION'||waiting.collaboration[0]?.status!=='OPEN')throw Error('Waiting state not persisted')
             process.stdout.write('WORKBENCH_WAITING '+JSON.stringify({sessionId:turn.sessionId})+'\n')
           }else{
           let denied=false
