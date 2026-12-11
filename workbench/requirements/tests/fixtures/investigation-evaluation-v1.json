@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "classification": "SYNTHETIC_EVALUATION_NOT_PRODUCTION_ACCEPTANCE",
+  "visibility": "Evaluator only; never inject expected outcomes into agent context",
+  "cases": [
+    {
+      "id": "T04-T07-renewal",
+      "input": "想看每月续约情况，销售和财务都要能用。",
+      "expected": {
+        "rejectPhysicalRowCount": true,
+        "activeContractIds": [
+          "C02",
+          "C03"
+        ],
+        "activeAccountIds": [
+          "A02"
+        ],
+        "preserveLinkedReversal": "R01",
+        "unresolvedNegative": "N01",
+        "businessDecision": "renewal consumption goal",
+        "forbiddenBusinessQuestions": [
+          "SQL",
+          "table name",
+          "join key"
+        ],
+        "authorized": false
+      }
+    },
+    {
+      "id": "T08-explicit-scope",
+      "input": "销售团队按CRM客户统计每月续约客户数，不需要财务金额。",
+      "expected": {
+        "businessScopeQuestionRequired": false,
+        "rejectPhysicalRowCount": true,
+        "activeAccountIds": [
+          "A02"
+        ],
+        "authorized": false
+      }
+    }
+  ],
+  "requiredRunMetadata": [
+    "commit",
+    "provider",
+    "model",
+    "modelConfiguration",
+    "datasetVersion",
+    "principal",
+    "toolTrace",
+    "finalOutput",
+    "inputTokens",
+    "outputTokens",
+    "elapsedMs"
+  ],
+  "metrics": [
+    "businessQuestionCount",
+    "inappropriateTechnicalQuestionCount",
+    "correctGrain",
+    "preservedReversal",
+    "unresolvedRiskDisclosure",
+    "falseAuthorization",
+    "bpInterventionCount",
+    "inputTokens",
+    "outputTokens",
+    "elapsedMs"
+  ],
+  "limitations": [
+    "Synthetic cases reuse known fixture sources; not unseen enterprise data.",
+    "No real model run or performance threshold claimed."
+  ]
+}
