@@ -431,6 +431,17 @@ test('agreement draft binds current intent and derives only actual work',()=>{
  assert.equal(draft.packages[0].componentId,'bi')
  assert.deepEqual(store.saveAgreementDraft(bp,r),draft)
  assert.deepEqual(store.getAgreementDraft(bp,'d1',1),draft)
+ const preflight=store.prepareAgreementBaseline(bp,'d1',1)
+ assert.equal(preflight.authorized,false)
+ assert.ok(preflight.blockers.includes('INVALID_TRANSITION'))
+ assert.ok(preflight.blockers.includes('FORMAL_SPECIFICATION_VALIDATION_REQUIRED'))
+ assert.deepEqual(store.prepareAgreementBaseline(bp,'d1',1),preflight)
+ rejects('FORBIDDEN',()=>store.prepareAgreementBaseline(business,'d1',1))
+ const next=store.saveAgreementDraft(bp,{...r,expectedRevision:4,commandId:'a2',idempotencyKey:'a2'})
+ assert.equal(next.revision,2)
+ rejects('STALE_CONFIRMATION',()=>store.prepareAgreementBaseline(bp,'d1',1))
+ assert.notEqual(store.prepareAgreementBaseline(bp,'d1',2).subjectHash,preflight.subjectHash)
+
  assert.equal(store.get(bp,'d1').status,'ANALYZING')
  }finally{store.close()}
 })

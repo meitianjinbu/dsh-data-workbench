@@ -382,6 +382,26 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         }):[]
         return {demand,intent,issues,collaboration,authorized:false}
       })},
+      prepareAgreementBaseline(p,id,revision){return transaction(()=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const row=db.prepare('SELECT document,content_hash,revision FROM agreement_draft_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,id)
+        if(!row)fail('NOT_FOUND')
+        if(row.revision!==revision)fail('STALE_CONFIRMATION')
+        const draft=JSON.parse(row.document)
+        const intent=db.prepare('SELECT revision,content_hash FROM intent_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,id)
+        const issues=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? ORDER BY issue_id').all(d.tenantId,id).map(x=>JSON.parse(x.document))
+        const requests=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=? ORDER BY request_id').all(d.tenantId,id).map(x=>JSON.parse(x.document))
+        const blockers=[]
+        if(d.status!=='READY_FOR_REVIEW')blockers.push('INVALID_TRANSITION')
+        if(!intent||intent.revision!==draft.intentRevision||intent.content_hash!==draft.intentHash)blockers.push('STALE_INTENT')
+        if(issues.some(i=>i.intentRevision!==draft.intentRevision||i.status!=='RESOLVED'||i.authorized!==true||!i.resolution))blockers.push('UNRESOLVED_ISSUES')
+        if(requests.some(q=>q.status==='OPEN'))blockers.push('COLLABORATION_PENDING')
+        // Structural draft checks are not proof of professional sufficiency.
+        blockers.push('FORMAL_SPECIFICATION_VALIDATION_REQUIRED','HUMAN_AUTHORIZATION_REQUIRED')
+        const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,draft,contentHash:row.content_hash,issues,requests}
+        return {subject,subjectHash:hash(subject),blockers,authorized:false}
+      })},
       saveAgreementDraft(p,r){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
