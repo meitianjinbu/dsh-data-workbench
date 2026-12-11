@@ -433,7 +433,10 @@ it('native draft tools persist provisional intent and agreement, ignoring model 
  await ctx.plugin(SystemPrompt)
  await ctx.plugin(ToolRuntime)
  await ctx.plugin(NativeToolRegistry)
- await ctx.plugin(createRequirementAnalysisPlugin({connector:{async search(){return []}},resolvePrincipal:()=>current,saveIntentDraft:(actor,request)=>gateway.saveIntentDraft(actor,request),saveAgreementDraft:(actor,request)=>gateway.saveAgreementDraft(actor,request)}))
+ const {createNativeGatewayAdapter}=await import('../../../workbench/requirements/src/native-gateway-adapter.ts')
+ const adapter=createNativeGatewayAdapter(gateway,actor=>actor.actorId===current.actorId?current:null)
+ expect(Object.keys(adapter).sort()).toEqual(['advanceIssue','loadDemandState','loadInitialIntake','reportIssue','requestCollaboration','saveAgreementDraft','saveIntentDraft','verifyIssue'].sort())
+ await ctx.plugin(createRequirementAnalysisPlugin({connector:{async search(){return []}},resolvePrincipal:()=>current,...adapter}))
  const invoke=async(name:string,request:unknown)=>(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('draft-'+name),name,arguments:JSON.stringify({demandId:'d1',requestJson:JSON.stringify(request)})}],signal:new AbortController().signal})).results[0]?.result
  const first=await invoke('intent_save_draft',{commandId:'i1',idempotencyKey:'i1',expectedRevision:2,demandId:'evil',authorized:true,intent:{goal:'Export',consumptionRequirements:[{scenario:'Review'}]}})
  if(first?.isError||typeof first?.value!=='string')throw Error('intent failed')
@@ -447,4 +450,17 @@ it('native draft tools persist provisional intent and agreement, ignoring model 
  current=business
  expect((await invoke('agreement_save_draft',request))?.isError).toBe(true)
  }finally{await ctx.fiber.dispose();gateway.close()}
+})
+
+it('native gateway adapter denies missing host context and cancellation before dispatch',async()=>{
+ const {createNativeGatewayAdapter}=await import('../../../workbench/requirements/src/native-gateway-adapter.ts')
+ const actor={tenantId:'t1',actorId:'bp',roles:['DATA_BP']}
+ let calls=0
+ const gateway={async saveIntentDraft(){calls++;return {}}}
+ const denied=createNativeGatewayAdapter(gateway,()=>null)
+ await expect(denied.saveIntentDraft(actor,{},new AbortController().signal)).rejects.toThrow('FORBIDDEN')
+ const controller=new AbortController()
+ const cancelled=createNativeGatewayAdapter(gateway,()=>{controller.abort();return {}})
+ await expect(cancelled.saveIntentDraft(actor,{},controller.signal)).rejects.toThrow()
+ expect(calls).toBe(0)
 })
