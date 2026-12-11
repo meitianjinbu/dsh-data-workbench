@@ -3,6 +3,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import {writeFile} from 'node:fs/promises'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import {createNativeResumeReceiver} from '../../../../../workbench/requirements/src/native-resume-receiver.mjs'
 import { runFixtureTurn } from '@deepseek-ai/dsh-loader-smoke'
 import { bootProductionProfile } from '../../../../../packages/test-support/loader-smoke/tests/fixtures/production-profile.ts'
 
@@ -25,8 +26,8 @@ try {
       mode:string
     }}).workbenchLocal
     if(!local||local.mode!=='LOCAL_FIXTURE')throw new Error('Trusted local fixture service not mounted')
-    if(phase==='agent'||phase==='agent-resume'){
-      if(phase==='agent')await local.submit({demandId:'agent-demand',title:'续约率', projectId:'local-project',commandId:'agent-command',idempotencyKey:'agent-key',intake:{message:'分析财务与销售续约率差异',sourceRefs:[],attachments:[]}})
+    if(phase==='agent'||phase==='agent-resume'||phase==='native-receiver'){
+      if(phase==='agent'||phase==='native-receiver')await local.submit({demandId:'agent-demand',title:'续约率', projectId:'local-project',commandId:'agent-command',idempotencyKey:'agent-key',intake:{message:'分析财务与销售续约率差异',sourceRefs:[],attachments:[]}})
       let inbox=false
       let completed=false
       const calls:Array<{name:string;demandId?:string}>=[]
@@ -50,6 +51,16 @@ try {
       const output=JSON.parse(turn.output)
       const agent=ctx.agents.list().find(a=>a.session.id===turn.sessionId)
       if(!agent)throw new Error('Completed Agent session missing')
+      if(phase==='native-receiver'){
+        const receiver=createNativeResumeReceiver({agents:ctx.agents,sessions:ctx.sessions,resumeOptions:async()=>{throw Error('live agent expected')},retainHandle:()=>{throw Error('unexpected resume')}})
+        const event={eventId:'native-fixture-event',sessionId:turn.sessionId,demandId:'agent-demand'}
+        await receiver(event)
+        await agent.whenIdle()
+        await receiver(event)
+        const count=agent.session.snapshotEvents().filter(e=>e.type==='agent/inbox/spliced'&&e.data.inserted.some(m=>m.id==='workbench-resume:native-fixture-event')).length
+        if(count!==1)throw Error('Native resume delivery was not deduplicated')
+        process.stdout.write('WORKBENCH_NATIVE_RECEIVER '+JSON.stringify({count})+'\n')
+      }
       const history=await agent.session.readEvents()
       await writeFile('workbench-history-'+phase+'.json',JSON.stringify(history),{mode:0o600})
       process.stdout.write('WORKBENCH_AGENT_PROBE '+JSON.stringify({sessionId:turn.sessionId,inbox,calls,completed,usage:turn.usage,output})+'\n')

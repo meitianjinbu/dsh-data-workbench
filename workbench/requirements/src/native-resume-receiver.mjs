@@ -26,7 +26,7 @@ export function createNativeResumeReceiver({agents,sessions,resumeOptions,retain
    const admitted=()=>agent.session.snapshotEvents().some(e=>e.type==='user/message'&&matches(e.data))
    const pending=()=>[...agent.inbox.nextTurn,...agent.inbox.nextStep].some(matches)
    signal?.throwIfAborted()
-   if(!admitted()&&!pending())agent.followup({source:{kind:marker},content:[{type:'text',text:'A collaboration response is available. Read the latest authorized demand state before continuing.'}]})
+   if(!admitted()&&!pending())agent.followup({id:marker,role:'user',source:{kind:marker},content:[{type:'text',text:'A collaboration response is available. Read the latest authorized demand state before continuing.'}]})
    if(await sessions.flush(agent.session)!==true)throw Error('SESSION_DURABILITY_UNAVAILABLE')
    if(!admitted()&&!pending())throw Error('RESUME_NOT_CONFIRMED')
    return {eventId,sessionId,durable:true}

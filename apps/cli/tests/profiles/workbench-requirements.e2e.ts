@@ -87,13 +87,14 @@ describe('Workbench native Agent turn',()=>{
     config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db')}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
    const {stdout,stderr}=await runLoaderSmoke({
     label:'workbench-agent-turn',tempDirPrefix:'workbench-agent-run-',binScript:driver,libBinScript:driver,
-    binArgs:[basePatch,subjectPatch,'agent'],configPath:subjectPatch,tsconfigPath:tsconfig,
+    binArgs:[basePatch,subjectPatch,'native-receiver'],configPath:subjectPatch,tsconfigPath:tsconfig,
     mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1'}
    })
    expect(stdout+'\n'+stderr).not.toMatch(/typert-loader[^\n]*(?:failed to register|AggregateError|failed:|ERR_MODULE_NOT_FOUND)/i)
    const line=stdout.split('\n').find(value=>value.startsWith('WORKBENCH_AGENT_PROBE '))
    expect(line).toBeDefined()
    const evidence=JSON.parse(line!.slice('WORKBENCH_AGENT_PROBE '.length))
+   expect(stdout).toContain('WORKBENCH_NATIVE_RECEIVER {"count":1}')
    expect(evidence.sessionId).toEqual(expect.any(String))
    expect(evidence.inbox).toBe(true)
    expect(evidence.calls).toEqual([{name:'requirement_context_analyze',demandId:'agent-demand'}])
