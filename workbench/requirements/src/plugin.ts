@@ -69,7 +69,11 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     ctx.provide('workbenchLocal', Object.freeze({
       mode: 'LOCAL_FIXTURE' as const,
       submit: (request: unknown) => gateway.submitDemand(hostCapability, request),
-      claim: (request: unknown) => gateway.advanceDemand(hostCapability, request),
+      claim: (request: unknown) => {
+        if (!request || typeof request !== 'object') throw Error('INVALID_INPUT')
+        const {demandId,expectedRevision,commandId,idempotencyKey} = request as Record<string,unknown>
+        return gateway.advanceDemand(hostCapability, {demandId,expectedRevision,commandId,idempotencyKey,next:'ANALYZING'})
+      },
     }))
   }
 

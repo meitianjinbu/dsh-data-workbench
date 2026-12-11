@@ -25,10 +25,27 @@ try {
     if(!tools.includes('requirement_context_analyze'))throw new Error('Local persisted analysis tool not mounted')
     const local=(ctx as unknown as {workbenchLocal?:{
       submit(request:unknown):Promise<unknown>
+      claim(request:unknown):Promise<unknown>
       mode:string
     }}).workbenchLocal
     if(!local||local.mode!=='LOCAL_FIXTURE')throw new Error('Trusted local fixture service not mounted')
-    if(phase==='agent'||phase==='agent-resume'||phase==='native-receiver'){
+    if(phase==='bp-drafts'||phase==='bp-reopen'){
+      const demandId='local-demand'
+      const invoke=async(name:string,args:object)=>{
+        const result=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('bp-'+name),name,arguments:JSON.stringify(args)}],signal:new AbortController().signal})).results[0]?.result
+        if(result?.isError||typeof result?.value!=='string')throw Error('BP tool failed: '+name)
+        return JSON.parse(result.value)
+      }
+      if(!tools.includes('intent_save_draft')||!tools.includes('agreement_save_draft')||tools.includes('verification_execute'))throw Error('Unexpected BP capabilities')
+      if(phase==='bp-drafts'){
+        await local.claim({demandId,expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
+        const intent=await invoke('intent_save_draft',{demandId,requestJson:JSON.stringify({commandId:'intent',idempotencyKey:'intent',expectedRevision:2,intent:{goal:'Monthly renewal',consumptionRequirements:[{scenario:'BI review'}]}})})
+        const draft=await invoke('agreement_save_draft',{demandId,requestJson:JSON.stringify({commandId:'draft',idempotencyKey:'draft',expectedRevision:3,intentRevision:intent.revision,intentHash:intent.contentHash,components:[{id:'bi',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{month:'required'}}]})})
+        if(draft.authorized!==false)throw Error('Draft unexpectedly authorized')
+      }
+      const state=await invoke('demand_load_state',{demandId})
+      process.stdout.write('WORKBENCH_BP_PROBE '+JSON.stringify({phase,state})+'\n')
+    }else if(phase==='agent'||phase==='agent-resume'||phase==='native-receiver'){
       if(phase==='agent'||phase==='native-receiver')await local.submit({demandId:'agent-demand',title:'续约率', projectId:'local-project',commandId:'agent-command',idempotencyKey:'agent-key',intake:{message:'分析财务与销售续约率差异',sourceRefs:[],attachments:[]}})
       let inbox=false
       let completed=false
