@@ -168,16 +168,7 @@ test('intent drafts are immutable versioned candidates linked to original intake
  rejects('REVISION_CONFLICT',()=>store.saveIntentDraft(bp,{...r,commandId:'i2',idempotencyKey:'i2'}))
  const second=store.saveIntentDraft(bp,{...r,expectedRevision:3,commandId:'i2',idempotencyKey:'i2',intent:{...r.intent,goal:'Revised renewal'}})
  assert.equal(second.revision,2)
- const fulfill={demandId:'d1',agreementHash:baseline.contentHash,verificationRevision:2,expectedRevision:13,commandId:'fulfill',idempotencyKey:'fulfill'}
- const confirm=({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,sourcesCurrent:true,authorizationId:'fixture-fulfill'})
- rejects('STALE_CONFIRMATION',()=>store.fulfillDemand(bp,{...fulfill,verificationRevision:1},confirm))
- rejects('FORBIDDEN',()=>store.fulfillDemand(business,fulfill,confirm))
- rejects('CAPABILITY_UNAVAILABLE',()=>store.fulfillDemand(bp,fulfill))
- rejects('FORBIDDEN',()=>store.fulfillDemand(bp,fulfill,x=>({...confirm(x),sourcesCurrent:false})))
- const fulfilled=store.fulfillDemand(bp,fulfill,confirm)
- assert.equal(fulfilled.status,'FULFILLED')
- assert.deepEqual(store.fulfillDemand(bp,fulfill,confirm),fulfilled)
- assert.deepEqual(store.getFulfillment(business,'d1'),fulfilled)
+
 
  assert.deepEqual(store.getIntentDraft(business,'d1',1),first)
  assert.deepEqual(store.getInitialIntake(bp,'d1'),intake)
@@ -509,6 +500,16 @@ test('agreement draft binds current intent and derives only actual work',()=>{
  })
  assert.equal(second.consumptionStatus,'PASS')
  assert.equal(second.revision,2)
+ const fulfill={demandId:'d1',agreementHash:baseline.contentHash,verificationRevision:2,expectedRevision:13,commandId:'fulfill',idempotencyKey:'fulfill'}
+ const confirm=({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,sourcesCurrent:true,authorizationId:'fixture-fulfill'})
+ rejects('STALE_CONFIRMATION',()=>store.fulfillDemand(bp,{...fulfill,verificationRevision:1},confirm))
+ rejects('FORBIDDEN',()=>store.fulfillDemand(business,fulfill,confirm))
+ rejects('CAPABILITY_UNAVAILABLE',()=>store.fulfillDemand(bp,fulfill))
+ rejects('FORBIDDEN',()=>store.fulfillDemand(bp,fulfill,x=>({...confirm(x),sourcesCurrent:false})))
+ const fulfilled=store.fulfillDemand(bp,fulfill,confirm)
+ assert.equal(fulfilled.status,'FULFILLED')
+ assert.deepEqual(store.fulfillDemand(bp,fulfill,confirm),fulfilled)
+ assert.deepEqual(store.getFulfillment(business,'d1'),fulfilled)
 
  assert.deepEqual(store.getAgreementBaseline(bp,'d1'),baseline)
  assert.equal(store.listComponentHandoffs(bp,'d1').length,2)

@@ -417,3 +417,34 @@ it('native issue and verification tools persist through SQLite gateway without m
  expect((await invoke('issue_report',issue)).results[0]?.result.isError).toBe(true)
  }finally{await ctx.fiber.dispose();gateway.close()}
 })
+
+it('native draft tools persist provisional intent and agreement, ignoring model authority',async()=>{
+ const ctx=new Context()
+ const {createSqliteReviewGateway}=await import('../../../workbench/requirements/src/sqlite-gateway.mjs')
+ const business={tenantId:'t1',actorId:'b',roles:['BUSINESS'],projectIds:['p1']}
+ const bp={...business,actorId:'bp',roles:['DATA_BP']}
+ let current=bp
+ const gateway=createSqliteReviewGateway({path:':memory:',authenticate:actor=>actor})
+ try{
+ await gateway.submitDemand(business,{demandId:'d1',projectId:'p1',title:'Export',commandId:'c1',idempotencyKey:'c1',intake:{message:'Export customers',sourceRefs:[],attachments:[]}})
+ await gateway.advanceDemand(bp,{demandId:'d1',next:'ANALYZING',expectedRevision:1,commandId:'c2',idempotencyKey:'c2'})
+ await ctx.plugin(PersistedSessionDataService)
+ await ctx.plugin(SessionProjectionRegistry)
+ await ctx.plugin(SystemPrompt)
+ await ctx.plugin(ToolRuntime)
+ await ctx.plugin(NativeToolRegistry)
+ await ctx.plugin(createRequirementAnalysisPlugin({connector:{async search(){return []}},resolvePrincipal:()=>current,saveIntentDraft:(actor,request)=>gateway.saveIntentDraft(actor,request),saveAgreementDraft:(actor,request)=>gateway.saveAgreementDraft(actor,request)}))
+ const invoke=async(name:string,request:unknown)=>(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('draft-'+name),name,arguments:JSON.stringify({demandId:'d1',requestJson:JSON.stringify(request)})}],signal:new AbortController().signal})).results[0]?.result
+ const first=await invoke('intent_save_draft',{commandId:'i1',idempotencyKey:'i1',expectedRevision:2,demandId:'evil',authorized:true,intent:{goal:'Export',consumptionRequirements:[{scenario:'Review'}]}})
+ if(first?.isError||typeof first?.value!=='string')throw Error('intent failed')
+ const intent=JSON.parse(first.value)
+ expect(intent).toMatchObject({revision:1,authorized:false})
+ const request={commandId:'a1',idempotencyKey:'a1',expectedRevision:3,intentRevision:1,intentHash:intent.contentHash,authorized:true,components:[{id:'export',type:'DATA_EXPORT',action:'CREATE',workScope:'ONE_TIME',specification:{format:'CSV'}}]}
+ const second=await invoke('agreement_save_draft',request)
+ if(second?.isError||typeof second?.value!=='string')throw Error('agreement failed')
+ expect(JSON.parse(second.value)).toMatchObject({authorized:false,packages:[{kind:'NON_DEVELOPMENT_WORK',authorized:false}]})
+ expect(await gateway.getDemand(bp,{demandId:'d1'})).toMatchObject({revision:4,status:'ANALYZING'})
+ current=business
+ expect((await invoke('agreement_save_draft',request))?.isError).toBe(true)
+ }finally{await ctx.fiber.dispose();gateway.close()}
+})
