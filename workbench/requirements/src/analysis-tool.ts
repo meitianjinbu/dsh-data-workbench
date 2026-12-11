@@ -43,6 +43,8 @@ export interface AnalysisPluginDependencies {
   /** Host-owned cooperative deadline, enforced by DSH's native timeout policy. */
   timeoutMs?: number
   /** Host-owned domain command adapters; never expose signing or arbitrary SQL. */
+  saveIntentDraft?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
+  saveAgreementDraft?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
   advanceIssue?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
   reportIssue?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
   requestCollaboration?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
@@ -144,6 +146,32 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
             // A committed command must not be misreported as rolled back on late cancellation.
             const result=await handler(principal,request,exec.signal)
             return JSON.stringify(result)
+          }
+        }))
+      }
+      for(const [name,handler,fields] of [
+        ['intent_save_draft',deps.saveIntentDraft,['intent']],
+        ['agreement_save_draft',deps.saveAgreementDraft,['intentRevision','intentHash','components']]
+      ] as const){
+        if(!handler)continue
+        ctx.tools.register(defineTool({
+          name,timeoutMs,
+          description:name==='intent_save_draft'?'Save a provisional business intent with goal and consumptionRequirements.':'Save a provisional delivery agreement with components bound to the current intent revision and hash. Never authorize or baseline.',
+          parameters:{demandId:{type:'string',required:true},requestJson:{type:'string',required:true,description:'Draft command with commandId, idempotencyKey, expectedRevision and draft fields.'}},
+          output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
+          isConcurrencySafe:()=>false,
+          async execute({demandId,requestJson},exec){
+            exec.signal.throwIfAborted()
+            const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
+            exec.signal.throwIfAborted()
+            if(!principal.roles.includes('DATA_BP'))throw Error('FORBIDDEN')
+            if(Buffer.byteLength(requestJson,'utf8')>32768)throw Error('COMMAND_TOO_LARGE')
+            const raw=JSON.parse(requestJson)
+            if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('INVALID_COMMAND')
+            const request:Record<string,unknown>={demandId}
+            for(const key of ['commandId','idempotencyKey','expectedRevision',...fields])request[key]=raw[key]
+            exec.signal.throwIfAborted()
+            return JSON.stringify(await handler(principal,request,exec.signal))
           }
         }))
       }
