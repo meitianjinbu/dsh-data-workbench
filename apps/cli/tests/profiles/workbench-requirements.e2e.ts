@@ -330,7 +330,7 @@ it('persists a model-issued business question based on retrieved conflicting sem
    const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_INVESTIGATION '))
    expect(line).toBeDefined()
    const {calls,state}=JSON.parse(line!.slice('WORKBENCH_INVESTIGATION '.length))
-   expect(calls).toEqual(['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','verification_execute','issue_advance','issue_report','collaboration_request'])
+   expect(calls).toEqual(['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','verification_execute','issue_advance','data_trial','issue_report','collaboration_request'])
    expect(state).toMatchObject({demand:{revision:8},collaboration:[{status:'OPEN',issueIds:['scope']}]})
    expect(state.issues).toHaveLength(2)
    expect(state.issues).toEqual(expect.arrayContaining([
