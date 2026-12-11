@@ -548,3 +548,35 @@ test('DB11 unsupported future schema fails closed without changing stored data',
     assert.deepEqual(store.getInitialIntake(business, 'd1'), intake)
   } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
+
+
+test('DB04/11/13 failed multi-step migration rolls back schema and preserves original intake', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'requirement-migration-rollback-'))
+  const path = join(dir, 'requirements.db')
+  let store, inspector
+  try {
+    store = createSqliteDemandStore(path)
+    const original = store.submit(business, rich)
+    store.close(); store = undefined
+    inspector = new DatabaseSync(path)
+    inspector.exec('DROP TABLE demand_fulfillment; DROP TABLE component_rehandoff; DROP TABLE component_invalidation; DROP TABLE consumption_verification; DROP TABLE component_handoff; DROP TABLE agreement_baseline; DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
+    // A conflicting v4 object forces failure after v3 DDL has executed.
+    inspector.exec('CREATE TABLE intent_revision (sentinel TEXT); INSERT INTO intent_revision VALUES (\'preserve\');')
+    const schemaBefore = inspector.prepare("SELECT name,sql FROM sqlite_schema ORDER BY name").all()
+    assert.throws(() => createSqliteDemandStore(path), /intent_revision.*already exists/)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version, 2)
+    assert.deepEqual(inspector.prepare("SELECT name,sql FROM sqlite_schema ORDER BY name").all(), schemaBefore)
+    assert.equal(inspector.prepare('SELECT sentinel FROM intent_revision').get().sentinel, 'preserve')
+    assert.deepEqual(JSON.parse(inspector.prepare('SELECT content FROM initial_intake').get().content), intake)
+    inspector.exec('DROP TABLE intent_revision')
+    inspector.close(); inspector = undefined
+    store = createSqliteDemandStore(path)
+    assert.deepEqual(store.submit(business, rich), original)
+    assert.deepEqual(store.getInitialIntake(business, 'd1'), intake)
+    assert.equal(store.events(business, 'd1').length, 1)
+    store.close(); store = undefined
+    inspector = new DatabaseSync(path)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version, 17)
+    assert.deepEqual(inspector.prepare('PRAGMA foreign_key_check').all(), [])
+  } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
+})
