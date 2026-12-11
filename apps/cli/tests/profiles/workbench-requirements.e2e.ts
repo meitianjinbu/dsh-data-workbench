@@ -325,7 +325,7 @@ it('persists a model-issued business question based on retrieved conflicting sem
   for(const phase of ['submit','bp-investigate']){
    const patch=join(dir,phase+'.patch.yml')
    await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db'),role:phase==='submit'?'BUSINESS':'DATA_BP',syntheticContext:true}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
-   const {stdout}=await runLoaderSmoke({label:'workbench-'+phase,binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_INVESTIGATION:'1'}})
+   const {stdout}=await runLoaderSmoke({label:'workbench-'+phase,tempDirPrefix:'workbench-investigation-run-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_INVESTIGATION:'1'}})
    if(phase==='submit')continue
    const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_INVESTIGATION '))
    expect(line).toBeDefined()
