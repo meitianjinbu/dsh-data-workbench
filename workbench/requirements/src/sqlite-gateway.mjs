@@ -6,7 +6,7 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const text = value => typeof value === 'string' && value.trim().length > 0
 const fail = code => { throw new ReviewGatewayError(code) }
 
-export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline } = {}) {
+export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff } = {}) {
   if (typeof authenticate !== 'function') fail('ADAPTER_REQUIRED')
   const store = createSqliteDemandStore(path)
   async function identity(context, role) {
@@ -70,6 +70,17 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       requestFields(request,['demandId'])
       const id = request.demandId
       return store.getInitialIntake(await identity(context),id)
+    },
+    async handoffComponent(context,request){
+      requestFields(request,['demandId','componentId','agreementHash','commandId','idempotencyKey'])
+      const {demandId,componentId,agreementHash,commandId,idempotencyKey,expectedRevision}=request
+      if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1)fail('INVALID_INPUT')
+      return store.handoffComponent(await identity(context,'DATA_BP'),{demandId,componentId,agreementHash,commandId,idempotencyKey,expectedRevision},authorizeHandoff)
+    },
+    async listComponentHandoffs(context,request){
+      requestFields(request,['demandId'])
+      const {demandId}=request
+      return store.listComponentHandoffs(await identity(context,'DATA_BP'),demandId)
     },
     async saveAgreementDraft(context,request){
       requestFields(request,['demandId','commandId','idempotencyKey','intentHash'])
