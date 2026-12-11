@@ -114,8 +114,19 @@ try {
     }else if(phase==='bp-resume-answer'){
       const demandId='local-demand'
       const binding=await local.getDemandSession({demandId}) as {sessionId:string}
-      const agent=ctx.agents.list().find(a=>a.session.id===binding.sessionId)
-      if(!agent)throw Error('Bound native session not restored')
+      if(!binding?.sessionId)throw Error('Missing persisted demand binding')
+      // Loader settlement precedes asynchronous native session publication.
+      // Subscribe first, then recheck, and never inject a synthetic user turn.
+      const agent=await new Promise<ReturnType<typeof ctx.agents.list>[number]>((resolve,reject)=>{
+        const timer=setTimeout(()=>{dispose();reject(Error('Bound native session publication timeout'))},15000)
+        const check=()=>{
+          const candidate=ctx.agents.list().find(a=>a.session.id===binding.sessionId)
+          if(candidate){clearTimeout(timer);dispose();resolve(candidate)}
+        }
+        const dispose=ctx.on('agent/created',check)
+        check()
+      })
+      await agent.whenIdle()
       await local.bindDemandSession({demandId,sessionId:binding.sessionId})
       const first=await local.recoverLiveSessions()
       const replay=await local.recoverLiveSessions()
