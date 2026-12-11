@@ -84,6 +84,10 @@ export function createSqliteReviewGateway({ path, authenticate, verifier } = {})
       requestFields(request,['demandId','issueId','commandId','idempotencyKey'])
       return store.reportIssueDraft(await identity(context,'DATA_BP'),structuredClone(request))
     },
+    async inspectIssueResolution(context,request){
+      requestFields(request,['demandId','issueId'])
+      return store.inspectIssueResolution(await identity(context,'DATA_BP'),request.demandId,request.issueId)
+    },
     async advanceIssue(context,request) {
       requestFields(request,['demandId','issueId','commandId','idempotencyKey','next','reason'])
       return store.advanceIssue(await identity(context,'DATA_BP'),structuredClone(request))

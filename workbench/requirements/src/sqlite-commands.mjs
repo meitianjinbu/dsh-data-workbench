@@ -345,6 +345,26 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           return issue
         })
       })},
+      // Read-only preflight. This is not a formal resolution decision.
+      inspectIssueResolution(p,id,issueId){return transaction(()=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const row=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? AND issue_id=?').get(d.tenantId,id,issueId)
+        if(!row)fail('NOT_FOUND')
+        const issue=JSON.parse(row.document)
+        const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id).n
+        const evidence=db.prepare('SELECT document FROM issue_evidence WHERE tenant_id=? AND demand_id=? AND issue_id=?').all(d.tenantId,id,issueId).map(x=>JSON.parse(x.document))
+        const requests=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=?').all(d.tenantId,id).map(x=>JSON.parse(x.document)).filter(q=>q.issueIds.includes(issueId))
+        const blockers=[]
+        if(d.status!=='ANALYZING'||issue.status!=='VERIFYING')blockers.push('INVALID_TRANSITION')
+        if(issue.intentRevision!==latest)blockers.push('STALE_INTENT')
+        if(requests.some(q=>q.status==='OPEN'))blockers.push('COLLABORATION_PENDING')
+        if(!evidence.some(e=>e.intentRevision===latest&&e.outcome==='PASS'&&e.assurance==='INDEPENDENT_CHECK'))blockers.push('PASS_EVIDENCE_MISSING')
+        if(evidence.some(e=>e.intentRevision===latest&&e.outcome==='FAIL'))blockers.push('NEGATIVE_EVIDENCE_REVIEW_REQUIRED')
+        // Neither a generic PASS nor a collaboration answer proves all obligations.
+        blockers.push('TYPED_OBLIGATION_DECISION_REQUIRED')
+        return {demandId:id,issueId,aggregateRevision:d.revision,issueRevision:issue.revision,intentRevision:latest,blockers,canResolve:false,authorized:false}
+      })},
       advanceIssue(p,r){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')

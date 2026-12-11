@@ -340,3 +340,25 @@ test('resume events remain pending across restart until host acknowledgement',()
  assert.deepEqual(store.discoverPendingResumeDemands(bp),[])
  }finally{store?.close();rmSync(dir,{recursive:true,force:true})}
 })
+
+test('resolution preflight is scoped, read-only and never promotes generic PASS to authorization',async()=>{
+ const store=createSqliteDemandStore(':memory:')
+ try{
+ store.submit(business,rich);store.advance(bp,advance)
+ const intent=store.saveIntentDraft(bp,{demandId:'d1',expectedRevision:2,commandId:'i1',idempotencyKey:'i1',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Dashboard'}]}})
+ store.reportIssueDraft(bp,{demandId:'d1',expectedRevision:3,commandId:'q1',idempotencyKey:'q1',issueId:'scope',question:'Correct source?',intentRevision:1,intentHash:intent.contentHash})
+ const r={demandId:'d1',issueId:'scope',expectedRevision:4,expectedIssueRevision:1,commandId:'s1',idempotencyKey:'s1',next:'INVESTIGATING',reason:'Inspect'}
+ store.advanceIssue(bp,r)
+ store.advanceIssue(bp,{...r,expectedRevision:5,expectedIssueRevision:2,commandId:'s2',idempotencyKey:'s2',next:'VERIFYING'})
+ const before=store.inspectIssueResolution(bp,'d1','scope')
+ assert.deepEqual(before.blockers,['PASS_EVIDENCE_MISSING','TYPED_OBLIGATION_DECISION_REQUIRED'])
+ rejects('FORBIDDEN',()=>store.inspectIssueResolution(business,'d1','scope'))
+ const req={demandId:'d1',issueId:'scope',evidenceId:'e1',expectedRevision:6,commandId:'e1',idempotencyKey:'e1',candidate:{sourceId:'contracts',revision:1,locator:'catalog:contracts',assurance:'RETRIEVED_NOT_VERIFIED'}}
+ await store.verifyIssueEvidence(bp,req,async()=>({access:'ALLOW',sourceId:'contracts',revision:1,independent:true,method:'sample',locator:'fixture:sample',outcome:'PASS'}))
+ const after=store.inspectIssueResolution(bp,'d1','scope')
+ assert.deepEqual(after.blockers,['TYPED_OBLIGATION_DECISION_REQUIRED'])
+ assert.equal(after.canResolve,false)
+ assert.equal(after.authorized,false)
+ assert.equal(store.loadDemandState(bp,'d1').demand.revision,7)
+ }finally{store.close()}
+})
