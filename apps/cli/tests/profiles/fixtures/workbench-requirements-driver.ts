@@ -38,7 +38,7 @@ try {
       const before=await local.getAgreementDraft({demandId:'local-demand',revision:1})
       const after=await local.getAgreementDraft({demandId:'local-demand',revision:2})
       process.stdout.write('WORKBENCH_PERSISTED_AGREEMENTS '+JSON.stringify({before,after})+'\n')
-    }else if(phase==='bp-drafts'||phase==='bp-reopen'||phase==='bp-agent'||phase==='bp-collab'){
+    }else if(phase==='bp-drafts'||phase==='bp-reopen'||phase==='bp-agent'||phase==='bp-collab'||phase==='bp-wait'){
       const demandId='local-demand'
       const invoke=async(name:string,args:object)=>{
         const result=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('bp-'+name),name,arguments:JSON.stringify(args)}],signal:new AbortController().signal})).results[0]?.result
@@ -67,12 +67,17 @@ try {
         if(JSON.stringify(recovery)!==JSON.stringify({discovered:0,acknowledged:0,failedDemandIds:[]}))throw Error('Unexpected pending events')
         if(JSON.stringify(calls)!==JSON.stringify(['demand_load_state','intent_save_draft','agreement_save_draft']))throw Error('Unexpected BP agent tool sequence')
         process.stdout.write('WORKBENCH_BP_AGENT '+JSON.stringify({calls,output:JSON.parse(turn.output)})+'\n')
-        if(phase==='bp-collab'){
+        if(phase==='bp-collab'||phase==='bp-wait'){
           const state=await invoke('demand_load_state',{demandId})
           await invoke('issue_report',{demandId,requestJson:JSON.stringify({commandId:'issue',idempotencyKey:'issue',expectedRevision:state.demand.revision,issueId:'scope',question:'Which scope?',intentRevision:state.intent.revision,intentHash:state.intent.contentHash})})
           const q=await invoke('collaboration_request',{demandId,requestJson:JSON.stringify({commandId:'request',idempotencyKey:'request',expectedRevision:state.demand.revision+1,issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Business scope choice'})})
           // A separate BUSINESS profile process performs the answer.
           await writeFile(process.env.WORKBENCH_COLLAB_READY!,JSON.stringify({requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash}),{mode:0o600})
+          if(phase==='bp-wait'){
+            const agent=ctx.agents.list().find(a=>a.session.id===turn.sessionId)
+            if(!agent||await ctx.sessions.flush(agent.session)!==true)throw Error('Session not durable')
+            process.stdout.write('WORKBENCH_WAITING '+JSON.stringify({sessionId:turn.sessionId})+'\n')
+          }else{
           let denied=false
           try{await local.getCollaboration({requestId:q.id})}
           catch(error){if((error as {code?:string}).code==='FORBIDDEN')denied=true;else throw error}
@@ -98,11 +103,22 @@ try {
           if(!saved.some(r=>r.commandId==='draft-after-answer'&&r.components[0].specification.scope==='Sales'))throw Error('Agent did not apply business answer')
           const latest=await invoke('demand_load_state',{demandId})
           process.stdout.write('WORKBENCH_SAME_STORE '+JSON.stringify({first,replay,count:inserted.length,status:latest.issues[0]?.status,revision:latest.demand.revision})+'\n')
+          }
         }
 
       }
       const state=await invoke('demand_load_state',{demandId})
       process.stdout.write('WORKBENCH_BP_PROBE '+JSON.stringify({phase,state})+'\n')
+    }else if(phase==='bp-resume-answer'){
+      const demandId='local-demand'
+      const binding=await local.getDemandSession({demandId}) as {sessionId:string}
+      const agent=ctx.agents.list().find(a=>a.session.id===binding.sessionId)
+      if(!agent)throw Error('Bound native session not restored')
+      await local.bindDemandSession({demandId,sessionId:binding.sessionId})
+      const first=await local.recoverLiveSessions()
+      const replay=await local.recoverLiveSessions()
+      const after=await local.getAgreementDraft({demandId,revision:2})
+      process.stdout.write('WORKBENCH_RESTART_RECOVERY '+JSON.stringify({sessionId:agent.session.id,first,replay,after})+'\n')
     }else if(phase==='business-answer'){
       if(tools.includes('intent_save_draft'))throw Error('Business professional tool exposed')
       const request=JSON.parse(await readFile(process.env.WORKBENCH_COLLAB_READY!,'utf8'))

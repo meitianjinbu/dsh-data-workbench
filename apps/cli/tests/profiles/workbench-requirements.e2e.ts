@@ -296,3 +296,25 @@ it('delivers a business answer from a separate shipped profile to the live BP ag
 
  }finally{await rm(dir,{recursive:true,force:true})}
 },300000)
+
+it('recovers a collaboration answer after the original BP process has exited',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-bp-restart-'))
+ try{
+  const sessionId='workbench-bp-wait-session'
+  const ready=join(dir,'ready.json')
+  const run=async(phase:string,role:string,identity:object={})=>{
+   const patch=join(dir,phase+'.patch.yml')
+   await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db'),role}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir,...identity}]}}]))
+   return runLoaderSmoke({label:'workbench-'+phase,cwd:dir,binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_COLLAB_READY:ready}})
+  }
+  await run('submit','BUSINESS')
+  const waiting=await run('bp-wait','DATA_BP',{sessionId})
+  expect(waiting.stdout).toContain('WORKBENCH_WAITING '+JSON.stringify({sessionId}))
+  const answer=await run('business-answer','BUSINESS')
+  expect(answer.stdout).toContain('WORKBENCH_BUSINESS_ANSWERED')
+  const resumed=await run('bp-resume-answer','DATA_BP',{resumeSessionId:sessionId})
+  const line=resumed.stdout.split('\n').find(v=>v.startsWith('WORKBENCH_RESTART_RECOVERY '))
+  expect(line).toBeDefined()
+  expect(JSON.parse(line!.slice('WORKBENCH_RESTART_RECOVERY '.length))).toMatchObject({sessionId,first:{discovered:1,acknowledged:1,failedDemandIds:[]},replay:{discovered:0,acknowledged:0,failedDemandIds:[]},after:{revision:2,authorized:false,components:[{id:'bi',specification:{scope:'Sales'}}]}})
+ }finally{await rm(dir,{recursive:true,force:true})}
+},400000)
