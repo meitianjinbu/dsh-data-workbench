@@ -365,6 +365,20 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         blockers.push('TYPED_OBLIGATION_DECISION_REQUIRED')
         return {demandId:id,issueId,aggregateRevision:d.revision,issueRevision:issue.revision,intentRevision:latest,blockers,canResolve:false,authorized:false}
       })},
+      prepareIssueDecision(p,id,issueId){return transaction(()=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const row=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? AND issue_id=?').get(d.tenantId,id,issueId)
+        if(!row)fail('NOT_FOUND')
+        const issue=JSON.parse(row.document)
+        const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id).n
+        if(issue.intentRevision!==latest)fail('STALE_INTENT')
+        if(d.status!=='ANALYZING'||issue.status!=='VERIFYING')fail('INVALID_TRANSITION')
+        const evidence=db.prepare('SELECT document FROM issue_evidence WHERE tenant_id=? AND demand_id=? AND issue_id=? ORDER BY evidence_id').all(d.tenantId,id,issueId).map(x=>JSON.parse(x.document))
+        const requests=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=? ORDER BY request_id').all(d.tenantId,id).map(x=>JSON.parse(x.document)).filter(q=>q.issueIds.includes(issueId))
+        const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,issue,evidence,requests}
+        return {subject,subjectHash:hash(subject),authorized:false}
+      })},
       advanceIssue(p,r){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
