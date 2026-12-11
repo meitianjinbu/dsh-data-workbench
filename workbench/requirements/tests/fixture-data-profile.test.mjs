@@ -32,3 +32,17 @@ test('trial distinguishes raw rows, latest active contracts and unique active ac
  const c=new AbortController();c.abort()
  assert.throws(()=>trialFixtureContracts({...input,rule:'RAW_ROWS',signal:c.signal}),{name:'AbortError'})
 })
+
+test('T06 signed adjustment trials preserve linked reversal and expose unresolved negative',async()=>{
+ const {profileFixtureSource,trialFixtureContracts}=await import('../src/fixture-data-profile.mjs')
+ const request={principal,sourceId:'finance-adjustments',sourceRevision:1}
+ assert.deepEqual(profileFixtureSource(request),{sourceId:'finance-adjustments',sourceRevision:1,linkedReversalIds:['R01'],unclassifiedNegativeIds:['N01'],assurance:'SYNTHETIC_PROFILE_NOT_INDEPENDENT_VERIFICATION',authorized:false})
+ for(const [rule,totalMinor,includedIds] of [['ALL_SIGNED_AMOUNTS',5000,['P01','R01','N01']],['POSITIVE_ONLY',10000,['P01']],['POSTINGS_AND_LINKED_REVERSALS',7000,['P01','R01']]]){
+  assert.deepEqual(trialFixtureContracts({...request,rule}),{sourceId:'finance-adjustments',sourceRevision:1,rule,totalMinor,includedIds,unclassifiedNegativeIds:['N01'],assurance:'SYNTHETIC_TRIAL_NOT_INDEPENDENT_VERIFICATION',authorized:false})
+ }
+ assert.throws(()=>trialFixtureContracts({...request,rule:'RAW_ROWS'}),/UNSUPPORTED_TRIAL_RULE/)
+ assert.throws(()=>trialFixtureContracts({...request,rule:'POSITIVE_ONLY',sourceRevision:2}),/STALE/)
+ assert.throws(()=>trialFixtureContracts({...request,rule:'POSITIVE_ONLY',principal:{...principal,tenantId:'other'}}),/FORBIDDEN/)
+ const c=new AbortController();c.abort()
+ assert.throws(()=>trialFixtureContracts({...request,rule:'POSITIVE_ONLY',signal:c.signal}),{name:'AbortError'})
+})
