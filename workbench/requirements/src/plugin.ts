@@ -69,6 +69,9 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
       : {async search({signal}:{signal?:AbortSignal}){signal?.throwIfAborted();return []}}
     await ctx.plugin(createRequirementAnalysisPlugin({
       connector,
+      ...(role==='DATA_BP'&&config.syntheticContext===true
+        ? {profileData:(await import('./fixture-data-profile.mjs')).profileFixtureContracts}
+        : {}),
       resolvePrincipal: () => principal,
       ...(() => {
         const adapter = createNativeGatewayAdapter(gateway, actor =>

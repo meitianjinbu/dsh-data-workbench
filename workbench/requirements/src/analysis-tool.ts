@@ -42,6 +42,7 @@ export interface AnalysisPluginDependencies {
   connector: AnalysisConnector
   /** Host-owned cooperative deadline, enforced by DSH's native timeout policy. */
   timeoutMs?: number
+  profileData?: (input:{principal:TrustedPrincipal;demandId:string;sourceId:string;sourceRevision:number;signal:AbortSignal})=>Promise<unknown>|unknown
   /** Host-owned domain command adapters; never expose signing or arbitrary SQL. */
   saveIntentDraft?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
   saveAgreementDraft?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
@@ -111,6 +112,28 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
           if(intake==null)throw Error('INTAKE_NOT_FOUND')
           const output=JSON.stringify(intake)
           if(Buffer.byteLength(output,'utf8')>131072)throw Error('INTAKE_TOO_LARGE')
+          return output
+        }
+      }))
+      if(deps.profileData&&deps.loadDemandState) ctx.tools.register(defineTool({
+        name:'data_profile',timeoutMs,
+        description:'Inspect an authorized versioned data source for grain and current-state counts. Profiling is not independent verification.',
+        parameters:{demandId:{type:'string',required:true},sourceId:{type:'string',required:true},sourceRevision:{type:'number',required:true}},
+        output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
+        isConcurrencySafe:()=>true,
+        async execute({demandId,sourceId,sourceRevision},exec){
+          exec.signal.throwIfAborted()
+          const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
+          exec.signal.throwIfAborted()
+          if(!principal.roles.includes('DATA_BP'))throw Error('FORBIDDEN')
+          if(!sourceId.trim()||Buffer.byteLength(sourceId,'utf8')>256||!Number.isSafeInteger(sourceRevision)||sourceRevision<1)throw Error('INVALID_SOURCE')
+          const state=await deps.loadDemandState!(principal,demandId,exec.signal)
+          exec.signal.throwIfAborted()
+          if(state==null)throw Error('NOT_FOUND')
+          const result=await deps.profileData!({principal,demandId,sourceId,sourceRevision,signal:exec.signal})
+          exec.signal.throwIfAborted()
+          const output=JSON.stringify({demandId,profile:result,authorized:false})
+          if(Buffer.byteLength(output,'utf8')>32768)throw Error('PROFILE_OUTPUT_TOO_LARGE')
           return output
         }
       }))
