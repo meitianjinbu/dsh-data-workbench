@@ -3,6 +3,8 @@ import type {} from '@deepseek-ai/dsh-tools'
 import {writeFile} from 'node:fs/promises'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import {createSqliteReviewGateway} from '../../../../../workbench/requirements/src/sqlite-gateway.mjs'
+import {createResumeDispatcher} from '../../../../../workbench/requirements/src/resume-dispatch.mjs'
 import {createNativeResumeReceiver} from '../../../../../workbench/requirements/src/native-resume-receiver.mjs'
 import { runFixtureTurn } from '@deepseek-ai/dsh-loader-smoke'
 import { bootProductionProfile } from '../../../../../packages/test-support/loader-smoke/tests/fixtures/production-profile.ts'
@@ -53,11 +55,30 @@ try {
       if(!agent)throw new Error('Completed Agent session missing')
       if(phase==='native-receiver'){
         const receiver=createNativeResumeReceiver({agents:ctx.agents,sessions:ctx.sessions,resumeOptions:async()=>{throw Error('live agent expected')},retainHandle:()=>{throw Error('unexpected resume')}})
-        const event={eventId:'native-fixture-event',sessionId:turn.sessionId,demandId:'agent-demand'}
-        await receiver(event)
-        await agent.whenIdle()
-        await receiver(event)
-        const count=agent.session.snapshotEvents().filter(e=>e.type==='agent/inbox/spliced'&&e.data.inserted.some(m=>m.id==='workbench-resume:native-fixture-event')).length
+        const business={tenantId:'fixture',actorId:'business',roles:['BUSINESS'],projectIds:['p']}
+        const bp={...business,actorId:'bp',roles:['DATA_BP']}
+        const gateway=createSqliteReviewGateway({path:'collaboration-fixture.db',authenticate:actor=>actor===business||actor===bp?actor:null})
+        let eventId:string
+        try{
+          const demandId='agent-demand'
+          await gateway.submitDemand(business,{demandId,projectId:'p',title:'Renewal',commandId:'s',idempotencyKey:'s',intake:{message:'Monthly renewal',sourceRefs:[],attachments:[]}})
+          await gateway.advanceDemand(bp,{demandId,expectedRevision:1,next:'ANALYZING',commandId:'c',idempotencyKey:'c'})
+          await gateway.bindDemandSession(bp,{demandId,sessionId:turn.sessionId})
+          const intent=await gateway.saveIntentDraft(bp,{demandId,expectedRevision:2,commandId:'i',idempotencyKey:'i',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Dashboard'}]}})
+          await gateway.reportIssueDraft(bp,{demandId,expectedRevision:3,commandId:'q',idempotencyKey:'q',issueId:'scope',question:'Which scope?',intentRevision:1,intentHash:intent.contentHash})
+          const q=await gateway.requestIssueCollaboration(bp,{demandId,expectedRevision:4,commandId:'r',idempotencyKey:'r',issueId:'scope',requestId:'review',targetRole:'BUSINESS',reason:'Business choice'})
+          const dispatch=createResumeDispatcher({gateway,deliver:receiver})
+          const before=await dispatch(bp,demandId)
+          await gateway.answerCollaboration(business,{requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Sales',commandId:'a',idempotencyKey:'a'})
+          const pending=await gateway.pendingResumeEvents(bp,{demandId})
+          if(pending.length!==1)throw Error('Expected one recovery event')
+          eventId=pending[0].eventId
+          const first=await dispatch(bp,demandId)
+          const replay=await dispatch(bp,demandId)
+          const state=await gateway.loadDemandState(bp,{demandId})
+          process.stdout.write('WORKBENCH_COLLABORATION '+JSON.stringify({before,first,replay,status:state.issues[0]?.status})+'\n')
+        }finally{gateway.close()}
+        const count=agent.session.snapshotEvents().filter(e=>e.type==='agent/inbox/spliced'&&e.data.inserted.some(m=>m.id==='workbench-resume:'+eventId)).length
         if(count!==1)throw Error('Native resume delivery was not deduplicated')
         process.stdout.write('WORKBENCH_NATIVE_RECEIVER '+JSON.stringify({count})+'\n')
       }
