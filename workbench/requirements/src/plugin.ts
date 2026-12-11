@@ -10,10 +10,12 @@ export const inject = ['tools']
 interface LocalConfig {
   mode?: 'LOCAL_FIXTURE'
   databasePath?: string
+  role?: 'BUSINESS' | 'DATA_BP'
 }
 interface LocalFixtureService {
   readonly mode: 'LOCAL_FIXTURE'
   submit(request: unknown): Promise<unknown>
+  claim(request: unknown): Promise<unknown>
 }
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -27,13 +29,16 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
   if (config.mode !== undefined) {
     const profile = ctx.get('profileContext') as {name?: string} | undefined
     if (config.mode !== 'LOCAL_FIXTURE' || profile?.name !== 'headless'
+      || (config.role !== undefined && !['BUSINESS','DATA_BP'].includes(config.role))
       || typeof config.databasePath !== 'string' || !isAbsolute(config.databasePath)) {
       throw new Error('INVALID_LOCAL_FIXTURE_COMPOSITION')
     }
     const { createSqliteReviewGateway } = await import('./sqlite-gateway.mjs')
     const { createRequirementAnalysisPlugin } = await import('./analysis-tool.ts')
+    const { createNativeGatewayAdapter } = await import('./native-gateway-adapter.ts')
+    const role = config.role ?? 'BUSINESS'
     const principal = Object.freeze({
-      tenantId: 'local-fixture', actorId: 'local-business', roles: Object.freeze(['BUSINESS']), projectIds: Object.freeze(['local-project']),
+      tenantId: 'local-fixture', actorId: role === 'DATA_BP' ? 'local-bp' : 'local-business', roles: Object.freeze([role]), projectIds: Object.freeze(['local-project']),
     })
     // The gateway accepts only this private in-process host capability.
     // No model argument or service request can supply a principal.
@@ -52,27 +57,19 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
         },
       },
       resolvePrincipal: () => principal,
-      async loadDemandState(actor,demandId,signal){
-        signal.throwIfAborted()
-        if(actor.tenantId!==principal.tenantId||actor.actorId!==principal.actorId)throw Error('FORBIDDEN')
-        const demand=await gateway.loadDemandState(hostCapability,{demandId})
-        signal.throwIfAborted()
-        return demand
-      },
-      async loadInitialIntake(actor, demandId, signal) {
-        signal.throwIfAborted()
-        if (actor.tenantId !== principal.tenantId || actor.actorId !== principal.actorId
-          || actor.roles.length !== 1 || actor.roles[0] !== 'BUSINESS') {
-          throw new Error('FORBIDDEN')
-        }
-        const intake = await gateway.getInitialIntake(hostCapability, { demandId })
-        signal.throwIfAborted()
-        return intake
-      },
+      ...(() => {
+        const adapter = createNativeGatewayAdapter(gateway, actor =>
+          actor.tenantId === principal.tenantId && actor.actorId === principal.actorId
+          && actor.roles.length === 1 && actor.roles[0] === role ? hostCapability : null)
+        const {loadDemandState,loadInitialIntake,verifyIssue,...professional}=adapter
+        // No independent verifier is configured in this fixture.
+        return role === 'DATA_BP' ? {loadDemandState,loadInitialIntake,...professional} : {loadDemandState,loadInitialIntake}
+      })(),
     }))
     ctx.provide('workbenchLocal', Object.freeze({
       mode: 'LOCAL_FIXTURE' as const,
       submit: (request: unknown) => gateway.submitDemand(hostCapability, request),
+      claim: (request: unknown) => gateway.advanceDemand(hostCapability, request),
     }))
   }
 
