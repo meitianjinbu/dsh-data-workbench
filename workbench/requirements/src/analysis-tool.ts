@@ -43,6 +43,7 @@ export interface AnalysisPluginDependencies {
   /** Host-owned cooperative deadline, enforced by DSH's native timeout policy. */
   timeoutMs?: number
   /** Host-owned domain command adapters; never expose signing or arbitrary SQL. */
+  advanceIssue?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
   reportIssue?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
   requestCollaboration?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
   verifyIssue?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
@@ -117,11 +118,11 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
           }
         }))
       }
-      for(const [name,handler] of [['issue_report',deps.reportIssue],['verification_execute',deps.verifyIssue],['collaboration_request',deps.requestCollaboration]] as const){
+      for(const [name,handler] of [['issue_report',deps.reportIssue],['issue_advance',deps.advanceIssue],['verification_execute',deps.verifyIssue],['collaboration_request',deps.requestCollaboration]] as const){
         if(!handler)continue
         ctx.tools.register(defineTool({
           name,timeoutMs,
-          description:name==='issue_report'?'Persist an issue draft bound to the current intent revision and hash.':name==='collaboration_request'?'Request human clarification of a current issue; supply reason, targetRole and requestId. Never sign.':'Request trusted verification of a candidate for an existing issue. Never authorize delivery.',
+          description:name==='issue_advance'?'Request a permitted issue transition with expectedIssueRevision, next and reason. Formal resolution remains gated.':name==='issue_report'?'Persist an issue draft bound to the current intent revision and hash.':name==='collaboration_request'?'Request human clarification of a current issue; supply reason, targetRole and requestId. Never sign.':'Request trusted verification of a candidate for an existing issue. Never authorize delivery.',
           parameters:{
             demandId:{type:'string',required:true},
             requestJson:{type:'string',required:true,description:'Domain command with commandId, idempotencyKey, expectedRevision, issueId; issue_report also needs question, intentRevision, intentHash; verification_execute needs evidenceId and candidate.'}
@@ -136,7 +137,7 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
             if(Buffer.byteLength(requestJson,'utf8')>16384)throw Error('COMMAND_TOO_LARGE')
             const raw=JSON.parse(requestJson)
             if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('INVALID_COMMAND')
-            const keys=name==='issue_report'?['commandId','idempotencyKey','expectedRevision','issueId','question','intentRevision','intentHash']:name==='collaboration_request'?['commandId','idempotencyKey','expectedRevision','issueId','requestId','reason','targetRole']:['commandId','idempotencyKey','expectedRevision','issueId','evidenceId','candidate']
+            const keys=name==='issue_advance'?['commandId','idempotencyKey','expectedRevision','issueId','expectedIssueRevision','next','reason']:name==='issue_report'?['commandId','idempotencyKey','expectedRevision','issueId','question','intentRevision','intentHash']:name==='collaboration_request'?['commandId','idempotencyKey','expectedRevision','issueId','requestId','reason','targetRole']:['commandId','idempotencyKey','expectedRevision','issueId','evidenceId','candidate']
             const request:Record<string,unknown>={demandId}
             for(const key of keys)request[key]=raw[key]
             exec.signal.throwIfAborted()

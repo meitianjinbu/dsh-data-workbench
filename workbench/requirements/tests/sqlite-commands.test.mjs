@@ -270,3 +270,24 @@ test('issue transition uses revision and whitelist and fails closed on formal re
  assert.equal(store.loadDemandState(bp,'d1').issues[0].status,'VERIFYING')
  }finally{store.close()}
 })
+
+test('issue collaboration waits durably and valid answer resumes investigation without resolving',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'req-wait-'))
+ let store
+ try{
+ const path=join(dir,'requirements.db')
+ store=createSqliteDemandStore(path);store.submit(business,rich);store.advance(bp,advance)
+ const intent=store.saveIntentDraft(bp,{demandId:'d1',expectedRevision:2,commandId:'i1',idempotencyKey:'i1',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Dashboard'}]}})
+ store.reportIssueDraft(bp,{demandId:'d1',expectedRevision:3,commandId:'q1',idempotencyKey:'q1',issueId:'scope',question:'Which scope?',intentRevision:1,intentHash:intent.contentHash})
+ const q=store.requestIssueCollaboration(bp,{demandId:'d1',expectedRevision:4,commandId:'r1',idempotencyKey:'r1',issueId:'scope',requestId:'review1',targetRole:'BUSINESS',reason:'Business choice'})
+ assert.equal(store.loadDemandState(bp,'d1').issues[0].status,'WAITING_DECISION')
+ store.close();store=createSqliteDemandStore(path)
+ assert.equal(store.loadDemandState(bp,'d1').issues[0].status,'WAITING_DECISION')
+ const r={requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Sales',commandId:'a1',idempotencyKey:'a1'}
+ const answer=store.answerCollaboration(business,r)
+ assert.equal(answer.authorized,false)
+ assert.equal(store.loadDemandState(bp,'d1').issues[0].status,'INVESTIGATING')
+ assert.deepEqual(store.answerCollaboration(business,r),answer)
+ assert.equal(store.loadDemandState(bp,'d1').demand.revision,6)
+ }finally{store?.close();rmSync(dir,{recursive:true,force:true})}
+})

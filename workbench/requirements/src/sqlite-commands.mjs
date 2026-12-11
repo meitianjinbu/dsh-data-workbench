@@ -342,14 +342,16 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           const issue=JSON.parse(row.document)
           const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
           if(issue.intentRevision!==latest)fail('STALE_INTENT')
-          if(!['OPEN','INVESTIGATING'].includes(issue.status))fail('ISSUE_NOT_OPEN')
           const existing=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=?').all(d.tenantId,d.demandId).map(x=>JSON.parse(x.document))
           if(existing.some(q=>q.status==='OPEN'&&q.issueIds.includes(issue.id)))fail('COLLABORATION_ALREADY_OPEN')
-          const subject={issueId:issue.id,intentRevision:issue.intentRevision,intentHash:issue.intentHash,question:issue.question,reason:r.reason}
-          const q={...bindQuestion(d,{id:r.requestId,question:issue.question,targetRole:r.targetRole,issueIds:[issue.id]},{revision:d.revision,contentHash:hash(subject)}),intentRevision:issue.intentRevision,reason:r.reason,authorized:false}
+          if(!['OPEN','INVESTIGATING'].includes(issue.status))fail('ISSUE_NOT_OPEN')
+          const waiting={...issue,status:'WAITING_DECISION',revision:issue.revision+(issue.status==='OPEN'?2:1)}
+          const subject={issueId:issue.id,issueRevision:waiting.revision,intentRevision:issue.intentRevision,intentHash:issue.intentHash,question:issue.question,reason:r.reason}
+          const q={...bindQuestion(d,{id:r.requestId,question:issue.question,targetRole:r.targetRole,issueIds:[issue.id]},{revision:d.revision,contentHash:hash(subject)}),intentRevision:issue.intentRevision,issueRevision:waiting.revision,reason:r.reason,authorized:false}
           db.prepare('INSERT INTO review_snapshot VALUES(?,?,?,?)').run(d.tenantId,d.demandId,r.requestId,JSON.stringify(subject))
           db.prepare('INSERT INTO review_request VALUES(?,?,?,?)').run(d.tenantId,q.id,d.demandId,JSON.stringify(q))
-          event(d,'collaboration.requested',r,{requestIds:[q.id],subjectHash:q.subjectHash})
+          db.prepare('UPDATE issue_draft SET document=? WHERE tenant_id=? AND demand_id=? AND issue_id=?').run(JSON.stringify(waiting),d.tenantId,d.demandId,issue.id)
+          event(d,'collaboration.requested',r,{requestIds:[q.id],subjectHash:q.subjectHash,issueId:issue.id,from:issue.status,to:waiting.status,issueRevision:waiting.revision})
           return q
         })
       })},
@@ -378,8 +380,16 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             if(q.intentRevision!==latest||!['ANALYZING','READY_FOR_REVIEW'].includes(d.status))fail('STALE_CONFIRMATION')
           }
           const answer=answerQuestion(q,p,r)
+          if(q.issueRevision!==undefined){
+            const row=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? AND issue_id=?').get(d.tenantId,d.demandId,q.issueIds[0])
+            if(!row)fail('STALE_CONFIRMATION')
+            const issue=JSON.parse(row.document)
+            if(issue.status!=='WAITING_DECISION'||issue.revision!==q.issueRevision)fail('STALE_CONFIRMATION')
+            const next={...issue,status:'INVESTIGATING',revision:issue.revision+1}
+            db.prepare('UPDATE issue_draft SET document=? WHERE tenant_id=? AND demand_id=? AND issue_id=?').run(JSON.stringify(next),d.tenantId,d.demandId,issue.id)
+          }
           db.prepare('UPDATE review_request SET document=? WHERE tenant_id=? AND request_id=?').run(JSON.stringify(answer),p.tenantId,q.id)
-          event(d,'collaboration.responded',r,{requestId:q.id,subjectHash:q.subjectHash})
+          event(d,'collaboration.responded',r,{requestId:q.id,subjectHash:q.subjectHash,...(q.issueRevision!==undefined?{issueId:q.issueIds[0],from:'WAITING_DECISION',to:'INVESTIGATING',issueRevision:q.issueRevision+1}:{})})
           return answer
         })
       })},
