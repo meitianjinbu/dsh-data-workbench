@@ -20,6 +20,7 @@ on:
       - 'apps/cli/tests/workbench-analysis.spec.ts'
       - 'apps/cli/tests/profiles/workbench-requirements.e2e.ts'
       - 'apps/cli/tests/profiles/fixtures/workbench-requirements-driver.ts'
+      - 'apps/cli/tests/profiles/fixtures/workbench-mock-llm.ts'
       - '.github/workflows/workbench-requirements-p0.yml'
 
 permissions:

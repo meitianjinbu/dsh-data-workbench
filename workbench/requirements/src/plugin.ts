@@ -70,7 +70,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     await ctx.plugin(createRequirementAnalysisPlugin({
       connector,
       ...(role==='DATA_BP'&&config.syntheticContext===true
-        ? {profileData:(await import('./fixture-data-profile.mjs')).profileFixtureContracts}
+        ? {profileData:(await import('./fixture-data-profile.mjs')).profileFixtureSource}
         : {}),
       resolvePrincipal: () => principal,
       ...(() => {

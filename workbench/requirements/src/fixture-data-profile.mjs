@@ -14,3 +14,17 @@ export function profileFixtureContracts({principal,sourceId,sourceRevision,signa
  const latest=[...groups.values()].map(rows=>rows.reduce((a,b)=>a.revision>b.revision?a:b))
  return {sourceId,sourceRevision,rowCount:contracts.length,distinctContracts:groups.size,multiRevisionContracts:[...groups].filter(([,rows])=>rows.length>1).map(([id])=>id),latestActiveContracts:latest.filter(r=>r.status==='ACTIVE').length,latestCancelledContracts:latest.filter(r=>r.status==='CANCELLED').length,assurance:'SYNTHETIC_PROFILE_NOT_INDEPENDENT_VERIFICATION',authorized:false}
 }
+
+/** Synthetic identity mapping profile; ambiguity is not resolved by selecting an arbitrary match. */
+export function profileFixtureIdentity({principal,sourceId,sourceRevision,signal}){
+ signal?.throwIfAborted()
+ if(principal?.tenantId!=='local-fixture'||principal.actorId!=='local-bp'||!principal.roles?.includes('DATA_BP')||!principal.projectIds?.includes('local-project'))throw Error('FORBIDDEN')
+ if(sourceId!=='contract-lineage'||sourceRevision!==1)throw Error('SOURCE_NOT_FOUND_OR_STALE')
+ const accounts=['A01','A02','A03']
+ const mapping=[['A01','B01'],['A02','B02'],['A02','B03'],['A02','B03']]
+ const matches=accounts.map(account=>({account,entities:[...new Set(mapping.filter(([a])=>a===account).map(([,b])=>b))].sort()}))
+ return {sourceId,sourceRevision,accountCount:accounts.length,uniqueMatchCount:matches.filter(x=>x.entities.length===1).length,unmappedAccounts:matches.filter(x=>x.entities.length===0).map(x=>x.account),ambiguousAccounts:matches.filter(x=>x.entities.length>1),duplicateMappingRows:mapping.length-new Set(mapping.map(x=>JSON.stringify(x))).size,assurance:'SYNTHETIC_PROFILE_NOT_INDEPENDENT_VERIFICATION',authorized:false}
+}
+export function profileFixtureSource(input){
+ return input.sourceId==='contract-lineage'?profileFixtureIdentity(input):profileFixtureContracts(input)
+}
