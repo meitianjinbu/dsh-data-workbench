@@ -113,7 +113,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     store.close()
     // Reconstruct the previous schema from the unchanged v1 tables.
     inspector = new DatabaseSync(path)
-    inspector.exec('DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
+    inspector.exec('DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
     inspector.close(); inspector = undefined
     store = createSqliteDemandStore(path)
     assert.deepEqual(store.submit(business,input),first)
@@ -121,7 +121,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     assert.equal(store.getInitialIntake(business,'d1'),null)
     store.close()
     inspector = new DatabaseSync(path)
-    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,9)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,10)
   } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -143,7 +143,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  const first=store.submit(business,rich)
  store.close()
  inspector=new DatabaseSync(path)
- inspector.exec('DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
+ inspector.exec('DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
  inspector.close();inspector=undefined
  store=createSqliteDemandStore(path)
  assert.deepEqual(store.submit(business,rich),first)
@@ -151,7 +151,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  assert.equal(store.events(business,'d1').length,1)
  store.close()
  inspector=new DatabaseSync(path)
- assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,9)
+ assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,10)
  assert.equal(inspector.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('review_request','review_snapshot')").get().n,2)
  }finally{inspector?.close();store?.close();rmSync(dir,{recursive:true,force:true})}
 })
@@ -377,6 +377,19 @@ test('resolution preflight is scoped, read-only and never promotes generic PASS 
  assert.equal(recorded.actorId,bp.actorId)
  assert.deepEqual(store.recordIssueReview(bp,current),recorded)
  assert.deepEqual(store.getIssueReview(bp,'d1','decision1'),recorded)
+ const input={demandId:'d1',issueId:'scope',expectedRevision:8,commandId:'o1',idempotencyKey:'o1',obligations:[{id:'o1',sourceId:'contracts',sourceRevision:1,method:'sample'}]}
+ rejects('FORBIDDEN',()=>store.saveIssueObligations(business,input))
+ const saved=store.saveIssueObligations(bp,input)
+ assert.equal(saved.revision,1)
+ assert.deepEqual(store.saveIssueObligations(bp,input),saved)
+ const updated=store.prepareIssueDecision(bp,'d1','scope')
+ assert.equal(updated.subject.obligationCheck.allMatched,true)
+ assert.equal(updated.subject.obligationSet.authorized,false)
+ assert.notEqual(updated.subjectHash,subjectAfter.subjectHash)
+ const changed=store.saveIssueObligations(bp,{...input,expectedRevision:9,commandId:'o2',idempotencyKey:'o2',obligations:[{...input.obligations[0],method:'profile'}]})
+ assert.equal(changed.revision,2)
+ assert.equal(store.prepareIssueDecision(bp,'d1','scope').subject.obligationCheck.allMatched,false)
+ assert.equal(store.getIssueReview(bp,'d1','decision1').subject.obligationSet,null)
  assert.equal(store.inspectIssueResolution(bp,'d1','scope').canResolve,false)
  }finally{store.close()}
 })
