@@ -318,3 +318,22 @@ it('recovers a collaboration answer after the original BP process has exited',as
   expect(JSON.parse(line!.slice('WORKBENCH_RESTART_RECOVERY '.length))).toMatchObject({sessionId,first:{discovered:1,acknowledged:1,failedDemandIds:[]},replay:{discovered:0,acknowledged:0,failedDemandIds:[]},after:{revision:2,authorized:false,components:[{id:'bi',specification:{scope:'Sales'}}]}})
  }finally{await rm(dir,{recursive:true,force:true})}
 },400000)
+
+it('persists a model-issued business question based on retrieved conflicting semantics',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-investigation-'))
+ try{
+  for(const phase of ['submit','bp-investigate']){
+   const patch=join(dir,phase+'.patch.yml')
+   await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db'),role:phase==='submit'?'BUSINESS':'DATA_BP',syntheticContext:true}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
+   const {stdout}=await runLoaderSmoke({label:'workbench-'+phase,binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_INVESTIGATION:'1'}})
+   if(phase==='submit')continue
+   const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_INVESTIGATION '))
+   expect(line).toBeDefined()
+   const {calls,state}=JSON.parse(line!.slice('WORKBENCH_INVESTIGATION '.length))
+   expect(calls).toEqual(['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','issue_report','collaboration_request'])
+   expect(state).toMatchObject({demand:{revision:5},issues:[{status:'WAITING_DECISION'}],collaboration:[{status:'OPEN'}]})
+   expect(state.collaboration[0].question).toContain('CRM account')
+   expect(state.collaboration[0].question).toContain('billing entity')
+  }
+ }finally{await rm(dir,{recursive:true,force:true})}
+},240000)

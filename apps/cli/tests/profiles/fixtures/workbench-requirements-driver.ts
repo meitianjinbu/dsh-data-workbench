@@ -34,7 +34,19 @@ try {
       mode:string
     }}).workbenchLocal
     if(!local||local.mode!=='LOCAL_FIXTURE')throw new Error('Trusted local fixture service not mounted')
-    if(phase==='bp-verify-answer'){
+    if(phase==='bp-investigate'){
+      const demandId='local-demand'
+      await local.claim({demandId,expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
+      const calls:string[]=[]
+      const turn=await runFixtureTurn(ctx,{task:'Investigate local-demand using the professional investigation skill. Stop at necessary human collaboration.',onEvent(_id,event){
+        if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
+      }})
+      await local.bindDemandSession({demandId,sessionId:turn.sessionId})
+      const result=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('verify-investigation'),name:'demand_load_state',arguments:JSON.stringify({demandId})}],signal:new AbortController().signal})).results[0]?.result
+      if(result?.isError||typeof result?.value!=='string')throw Error('Cannot verify investigation')
+      const state=JSON.parse(result.value)
+      process.stdout.write('WORKBENCH_INVESTIGATION '+JSON.stringify({calls,state})+'\n')
+    }else if(phase==='bp-verify-answer'){
       const before=await local.getAgreementDraft({demandId:'local-demand',revision:1})
       const after=await local.getAgreementDraft({demandId:'local-demand',revision:2})
       process.stdout.write('WORKBENCH_PERSISTED_AGREEMENTS '+JSON.stringify({before,after})+'\n')

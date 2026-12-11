@@ -15,6 +15,9 @@ const OFF = brandString<ReasoningEffortId>('off')
 /** Workbench-only deterministic transport fixture; not a model quality evaluation. */
 class WorkbenchMockAdapter extends LlmAdapter {
   private bpRevision = 0
+  private investigationStep = 0
+  private investigationIntent: any
+  private investigationQuestion = ''
   override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
     return {
       provider,
@@ -43,7 +46,35 @@ class WorkbenchMockAdapter extends LlmAdapter {
       let name:string|undefined
       let args:object={}
       const demandId='local-demand'
-      if(!value){name='demand_load_state';args={demandId}}
+      if(process.env.WORKBENCH_INVESTIGATION==='1' && this.investigationStep<6){
+        const step=this.investigationStep++
+        const command=(id:string,expectedRevision:number,fields:object)=>({demandId,requestJson:JSON.stringify({commandId:id,idempotencyKey:id,expectedRevision,...fields})})
+        if(step===0){name='demand_load_intake';args={demandId}}
+        if(step===1){
+          if(typeof value?.message!=='string'||!value.message.trim())throw Error('Missing original intake')
+          name='demand_load_state';args={demandId}
+        }
+        if(step===2){
+          this.bpRevision=value.demand.revision
+          name='intent_save_draft';args=command('investigation-intent',this.bpRevision,{intent:{goal:'Monthly renewal',consumptionRequirements:[{scenario:'BI review'}]}})
+        }
+        if(step===3){
+          this.investigationIntent=value
+          name='semantic_resolve';args={demandId,query:'renewal'}
+        }
+        if(step===4){
+          const candidates=value?.candidates
+          if(!Array.isArray(candidates)||candidates.length!==2||candidates.some(c=>c.assurance!=='RETRIEVED_NOT_VERIFIED'))throw Error('Expected conflicting provisional semantic candidates')
+          this.investigationQuestion='Which business goal applies: '+candidates.map(c=>c.summary).join(' or ')+'?'
+          name='issue_report';args=command('investigation-issue',this.bpRevision+1,{issueId:'scope',question:this.investigationQuestion,intentRevision:this.investigationIntent.revision,intentHash:this.investigationIntent.contentHash})
+        }
+        if(step===5){
+          if(value?.issueId!=='scope'&&value?.id!=='scope')throw Error('Issue not persisted')
+          name='collaboration_request';args=command('investigation-request',this.bpRevision+2,{issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Conflicting semantic candidates require business goal choice'})
+        }
+      }else if(process.env.WORKBENCH_INVESTIGATION==='1'&&value?.status==='OPEN'){
+        // Stop at the durable human wait boundary.
+      }else if(!value){name='demand_load_state';args={demandId}}
       else if(value.demand&&value.issues?.some((issue:{status:string})=>issue.status==='INVESTIGATING')){
         const answer=value.collaboration.find((q:{status:string})=>q.status==='ANSWERED')?.response?.answer
         if(typeof answer!=='string'||!answer)throw Error('Missing authoritative business answer')
@@ -68,7 +99,7 @@ class WorkbenchMockAdapter extends LlmAdapter {
         yield {type:'finish',reason:{kind:'tool-calls'}}
         return
       }
-      if(!value||value.authorized!==false||(!Array.isArray(value.packages)&&!value.demand))throw Error('Unexpected BP draft result')
+      if(!value||value.authorized!==false||(!Array.isArray(value.packages)&&!value.demand&&!(process.env.WORKBENCH_INVESTIGATION==='1'&&value.status==='OPEN')))throw Error('Unexpected BP draft result')
     }
     if (toolResult === undefined) {
       const reasoning = 'Inspecting the task before the tool call.'
