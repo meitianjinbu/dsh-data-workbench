@@ -250,6 +250,19 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       },
       // Host-only at-least-once delivery. A native receiver must deduplicate
       // eventId durably before acknowledging; this store cannot promise exactly once.
+      discoverPendingResumeDemands(p,limit=20){return transaction(()=>{
+        if(!p.roles.includes('DATA_BP')||!Array.isArray(p.projectIds)||!p.projectIds.every(x=>typeof x==='string'))fail('FORBIDDEN')
+        if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('INVALID_INPUT')
+        if(!p.projectIds.length)return []
+        const rows=db.prepare(`SELECT b.demand_id FROM demand_session b
+          JOIN outbox_event e ON e.tenant_id=b.tenant_id AND e.demand_id=b.demand_id
+          LEFT JOIN resume_receipt r ON r.event_id=e.event_id
+          WHERE b.tenant_id=? AND b.actor_id=? AND b.project_id IN (SELECT value FROM json_each(?))
+          AND r.event_id IS NULL AND json_extract(e.document,'$.type')='collaboration.responded'
+          AND json_extract(e.document,'$.payload.to')='INVESTIGATING'
+          GROUP BY b.demand_id ORDER BY MIN(e.aggregate_revision),b.demand_id LIMIT ?`).all(p.tenantId,p.actorId,JSON.stringify(p.projectIds),limit)
+        return rows.map(row=>{const d=domain.get(p,row.demand_id);if(d.bpId!==p.actorId)fail('FORBIDDEN');return row.demand_id})
+      })},
       pendingResumeEvents(p,id,limit=20){return transaction(()=>{
         const d=domain.get(p,id)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')

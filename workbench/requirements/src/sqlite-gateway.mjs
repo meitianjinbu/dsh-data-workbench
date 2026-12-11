@@ -51,6 +51,9 @@ export function createSqliteReviewGateway({ path, authenticate, verifier } = {})
       requestFields(request,['demandId'])
       return store.getDemandSession(await identity(context,'DATA_BP'),request.demandId)
     },
+    async discoverPendingResumeDemands(context,request={}){
+      return store.discoverPendingResumeDemands(await identity(context,'DATA_BP'),request.limit)
+    },
     async pendingResumeEvents(context,request) {
       requestFields(request,['demandId'])
       return store.pendingResumeEvents(await identity(context,'DATA_BP'),request.demandId,request.limit)
