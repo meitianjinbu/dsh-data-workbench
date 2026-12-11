@@ -64,7 +64,7 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
     },
     async getAgreementDraft(context,request) {
       requestFields(request,['demandId'])
-      if(!Number.isInteger(request.revision)||request.revision<1)throw new DemandCommandError('INVALID_INPUT')
+      if(!Number.isInteger(request.revision)||request.revision<1)fail('INVALID_INPUT')
       return store.getAgreementDraft(await identity(context,'DATA_BP'),request.demandId,request.revision)
     },
     async loadDemandState(context,request) {
