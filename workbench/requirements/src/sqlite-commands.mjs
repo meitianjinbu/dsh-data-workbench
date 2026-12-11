@@ -108,6 +108,14 @@ CREATE TABLE demand_session (
 ) STRICT;
 PRAGMA user_version=7;
 `;
+const migration8 = `
+CREATE TABLE resume_receipt (
+ event_id TEXT PRIMARY KEY NOT NULL, session_id TEXT NOT NULL,
+ FOREIGN KEY(event_id) REFERENCES outbox_event(event_id),
+ FOREIGN KEY(session_id) REFERENCES demand_session(session_id)
+) STRICT;
+PRAGMA user_version=8;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -146,13 +154,14 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
       if (version < 5) db.exec(migration5)
       if (version < 6) db.exec(migration6)
       if (version < 7) db.exec(migration7)
+      if (version < 8) db.exec(migration8)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -239,6 +248,35 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(row.actor_id!==p.actorId||row.project_id!==d.projectId)fail('FORBIDDEN')
         return {demandId:id,sessionId:row.session_id,projectId:row.project_id}
       },
+      // Host-only at-least-once delivery. A native receiver must deduplicate
+      // eventId durably before acknowledging; this store cannot promise exactly once.
+      pendingResumeEvents(p,id,limit=20){return transaction(()=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('INVALID_INPUT')
+        const binding=db.prepare('SELECT * FROM demand_session WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id)
+        if(!binding||binding.actor_id!==p.actorId||binding.project_id!==d.projectId)fail('SESSION_BINDING_REQUIRED')
+        return db.prepare(`SELECT e.document FROM outbox_event e LEFT JOIN resume_receipt r ON r.event_id=e.event_id
+          WHERE e.tenant_id=? AND e.demand_id=? AND r.event_id IS NULL
+          AND json_extract(e.document,'$.type')='collaboration.responded'
+          AND json_extract(e.document,'$.payload.to')='INVESTIGATING'
+          ORDER BY e.aggregate_revision LIMIT ?`).all(d.tenantId,id,limit).map(x=>{
+          const e=JSON.parse(x.document)
+          return {eventId:e.eventId,demandId:id,sessionId:binding.session_id,aggregateRevision:e.aggregateRevision}
+        })
+      })},
+      acknowledgeResume(p,id,eventId,sessionId){return transaction(()=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const binding=db.prepare('SELECT * FROM demand_session WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id)
+        if(!binding||binding.session_id!==sessionId||binding.actor_id!==p.actorId||binding.project_id!==d.projectId)fail('SESSION_BINDING_CONFLICT')
+        const row=db.prepare('SELECT document FROM outbox_event WHERE tenant_id=? AND demand_id=? AND event_id=?').get(d.tenantId,id,eventId)
+        if(!row)fail('NOT_FOUND')
+        const e=JSON.parse(row.document)
+        if(e.type!=='collaboration.responded'||e.payload.to!=='INVESTIGATING')fail('INVALID_RESUME_EVENT')
+        db.prepare('INSERT INTO resume_receipt VALUES(?,?) ON CONFLICT(event_id) DO NOTHING').run(eventId,sessionId)
+        return {eventId,sessionId,acknowledged:true}
+      })},
       loadDemandState(p,id){return transaction(()=>{
         const demand=domain.get(p,id)
         const professional=p.roles.includes('DATA_BP')&&demand.bpId===p.actorId

@@ -113,7 +113,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     store.close()
     // Reconstruct the previous schema from the unchanged v1 tables.
     inspector = new DatabaseSync(path)
-    inspector.exec('DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
+    inspector.exec('DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
     inspector.close(); inspector = undefined
     store = createSqliteDemandStore(path)
     assert.deepEqual(store.submit(business,input),first)
@@ -121,7 +121,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     assert.equal(store.getInitialIntake(business,'d1'),null)
     store.close()
     inspector = new DatabaseSync(path)
-    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,7)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,8)
   } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -143,7 +143,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  const first=store.submit(business,rich)
  store.close()
  inspector=new DatabaseSync(path)
- inspector.exec('DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
+ inspector.exec('DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
  inspector.close();inspector=undefined
  store=createSqliteDemandStore(path)
  assert.deepEqual(store.submit(business,rich),first)
@@ -151,7 +151,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  assert.equal(store.events(business,'d1').length,1)
  store.close()
  inspector=new DatabaseSync(path)
- assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,7)
+ assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,8)
  assert.equal(inspector.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('review_request','review_snapshot')").get().n,2)
  }finally{inspector?.close();store?.close();rmSync(dir,{recursive:true,force:true})}
 })
@@ -305,5 +305,30 @@ test('host session binding survives restart and rejects replacement and revoked 
  store.close();store=createSqliteDemandStore(path)
  assert.deepEqual(store.getDemandSession(bp,'d1'),binding)
  rejects('FORBIDDEN',()=>store.getDemandSession({...bp,projectIds:[]},'d1'))
+ }finally{store?.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('resume events remain pending across restart until host acknowledgement',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'req-resume-'))
+ let store
+ try{
+ const path=join(dir,'requirements.db')
+ store=createSqliteDemandStore(path);store.submit(business,rich);store.advance(bp,advance)
+ store.bindDemandSession(bp,'d1','native-1')
+ const intent=store.saveIntentDraft(bp,{demandId:'d1',expectedRevision:2,commandId:'i1',idempotencyKey:'i1',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Dashboard'}]}})
+ store.reportIssueDraft(bp,{demandId:'d1',expectedRevision:3,commandId:'q1',idempotencyKey:'q1',issueId:'scope',question:'Which scope?',intentRevision:1,intentHash:intent.contentHash})
+ const q=store.requestIssueCollaboration(bp,{demandId:'d1',expectedRevision:4,commandId:'r1',idempotencyKey:'r1',issueId:'scope',requestId:'review1',targetRole:'BUSINESS',reason:'Business choice'})
+ assert.deepEqual(store.pendingResumeEvents(bp,'d1'),[])
+ store.answerCollaboration(business,{requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Sales',commandId:'a1',idempotencyKey:'a1'})
+ const pending=store.pendingResumeEvents(bp,'d1')
+ assert.equal(pending.length,1)
+ assert.equal(pending[0].sessionId,'native-1')
+ store.close();store=createSqliteDemandStore(path)
+ assert.deepEqual(store.pendingResumeEvents(bp,'d1'),pending)
+ rejects('FORBIDDEN',()=>store.pendingResumeEvents({...bp,projectIds:[]},'d1'))
+ rejects('SESSION_BINDING_CONFLICT',()=>store.acknowledgeResume(bp,'d1',pending[0].eventId,'wrong'))
+ const ack=store.acknowledgeResume(bp,'d1',pending[0].eventId,'native-1')
+ assert.deepEqual(store.acknowledgeResume(bp,'d1',pending[0].eventId,'native-1'),ack)
+ assert.deepEqual(store.pendingResumeEvents(bp,'d1'),[])
  }finally{store?.close();rmSync(dir,{recursive:true,force:true})}
 })
