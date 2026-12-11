@@ -116,6 +116,18 @@ CREATE TABLE resume_receipt (
 ) STRICT;
 PRAGMA user_version=8;
 `;
+const migration9 = `
+CREATE TABLE issue_review_decision (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,issue_id TEXT NOT NULL,decision_id TEXT NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,demand_id,decision_id),
+ FOREIGN KEY(tenant_id,demand_id,issue_id) REFERENCES issue_draft(tenant_id,demand_id,issue_id)
+) STRICT;
+CREATE TRIGGER issue_review_no_update BEFORE UPDATE ON issue_review_decision BEGIN SELECT RAISE(ABORT,'immutable review decision'); END;
+CREATE TRIGGER issue_review_no_delete BEFORE DELETE ON issue_review_decision BEGIN SELECT RAISE(ABORT,'immutable review decision'); END;
+CREATE TRIGGER issue_review_no_replace BEFORE INSERT ON issue_review_decision WHEN EXISTS(SELECT 1 FROM issue_review_decision WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND decision_id=NEW.decision_id) BEGIN SELECT RAISE(ABORT,'immutable review decision'); END;
+PRAGMA user_version=9;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -154,7 +166,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
@@ -162,6 +174,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if (version < 6) db.exec(migration6)
       if (version < 7) db.exec(migration7)
       if (version < 8) db.exec(migration8)
+      if (version < 9) db.exec(migration9)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -222,6 +235,20 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       const next={...d,revision:d.revision+1}
       storage.saveDemand(next)
       storage.appendEvent({eventId:randomUUID(),tenantId:d.tenantId,demandId:d.demandId,aggregateRevision:next.revision,type,occurredAt:new Date().toISOString(),causationId:r.commandId,payload})
+    }
+    const decisionSubject=(p,id,issueId)=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const row=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? AND issue_id=?').get(d.tenantId,id,issueId)
+        if(!row)fail('NOT_FOUND')
+        const issue=JSON.parse(row.document)
+        const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id).n
+        if(issue.intentRevision!==latest)fail('STALE_INTENT')
+        if(d.status!=='ANALYZING'||issue.status!=='VERIFYING')fail('INVALID_TRANSITION')
+        const evidence=db.prepare('SELECT document FROM issue_evidence WHERE tenant_id=? AND demand_id=? AND issue_id=? ORDER BY evidence_id').all(d.tenantId,id,issueId).map(x=>JSON.parse(x.document))
+        const requests=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=? ORDER BY request_id').all(d.tenantId,id).map(x=>JSON.parse(x.document)).filter(q=>q.issueIds.includes(issueId))
+        const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,issue,evidence,requests}
+        return {subject,subjectHash:hash(subject),authorized:false}
     }
     return {
       ...domain,
@@ -365,19 +392,26 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         blockers.push('TYPED_OBLIGATION_DECISION_REQUIRED')
         return {demandId:id,issueId,aggregateRevision:d.revision,issueRevision:issue.revision,intentRevision:latest,blockers,canResolve:false,authorized:false}
       })},
-      prepareIssueDecision(p,id,issueId){return transaction(()=>{
+      prepareIssueDecision(p,id,issueId){return transaction(()=>decisionSubject(p,id,issueId))},
+      recordIssueReview(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'issue-review',d.demandId,()=>{
+          if(!text(r.decisionId)||!text(r.issueId)||!text(r.reason)||!['ACCEPT','REJECT'].includes(r.choice))fail('INVALID_INPUT')
+          const current=decisionSubject(p,r.demandId,r.issueId)
+          if(current.subjectHash!==r.subjectHash||d.revision!==r.expectedRevision)fail('STALE_CONFIRMATION')
+          const doc={decisionId:r.decisionId,subject:current.subject,subjectHash:current.subjectHash,choice:r.choice,reason:r.reason,actorId:p.actorId,recordedAt:new Date().toISOString(),authorized:false}
+          db.prepare('INSERT INTO issue_review_decision VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.issueId,r.decisionId,JSON.stringify(doc))
+          event(d,'issue.review_recorded',r,{issueId:r.issueId,decisionId:r.decisionId,choice:r.choice,subjectHash:r.subjectHash})
+          return doc
+        })
+      })},
+      getIssueReview(p,id,decisionId){return transaction(()=>{
         const d=domain.get(p,id)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
-        const row=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? AND issue_id=?').get(d.tenantId,id,issueId)
+        const row=db.prepare('SELECT document FROM issue_review_decision WHERE tenant_id=? AND demand_id=? AND decision_id=?').get(d.tenantId,id,decisionId)
         if(!row)fail('NOT_FOUND')
-        const issue=JSON.parse(row.document)
-        const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id).n
-        if(issue.intentRevision!==latest)fail('STALE_INTENT')
-        if(d.status!=='ANALYZING'||issue.status!=='VERIFYING')fail('INVALID_TRANSITION')
-        const evidence=db.prepare('SELECT document FROM issue_evidence WHERE tenant_id=? AND demand_id=? AND issue_id=? ORDER BY evidence_id').all(d.tenantId,id,issueId).map(x=>JSON.parse(x.document))
-        const requests=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=? ORDER BY request_id').all(d.tenantId,id).map(x=>JSON.parse(x.document)).filter(q=>q.issueIds.includes(issueId))
-        const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,issue,evidence,requests}
-        return {subject,subjectHash:hash(subject),authorized:false}
+        return JSON.parse(row.document)
       })},
       advanceIssue(p,r){return transaction(()=>{
         const d=domain.get(p,r.demandId)

@@ -113,7 +113,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     store.close()
     // Reconstruct the previous schema from the unchanged v1 tables.
     inspector = new DatabaseSync(path)
-    inspector.exec('DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
+    inspector.exec('DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
     inspector.close(); inspector = undefined
     store = createSqliteDemandStore(path)
     assert.deepEqual(store.submit(business,input),first)
@@ -121,7 +121,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     assert.equal(store.getInitialIntake(business,'d1'),null)
     store.close()
     inspector = new DatabaseSync(path)
-    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,8)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,9)
   } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -143,7 +143,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  const first=store.submit(business,rich)
  store.close()
  inspector=new DatabaseSync(path)
- inspector.exec('DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
+ inspector.exec('DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
  inspector.close();inspector=undefined
  store=createSqliteDemandStore(path)
  assert.deepEqual(store.submit(business,rich),first)
@@ -151,7 +151,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  assert.equal(store.events(business,'d1').length,1)
  store.close()
  inspector=new DatabaseSync(path)
- assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,8)
+ assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,9)
  assert.equal(inspector.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('review_request','review_snapshot')").get().n,2)
  }finally{inspector?.close();store?.close();rmSync(dir,{recursive:true,force:true})}
 })
@@ -368,5 +368,15 @@ test('resolution preflight is scoped, read-only and never promotes generic PASS 
  assert.equal(after.canResolve,false)
  assert.equal(after.authorized,false)
  assert.equal(store.loadDemandState(bp,'d1').demand.revision,7)
+ const review={demandId:'d1',issueId:'scope',decisionId:'decision1',commandId:'decision1',idempotencyKey:'decision1',expectedRevision:7,subjectHash:subjectBefore.subjectHash,choice:'ACCEPT',reason:'Reviewed',authorized:true}
+ rejects('STALE_CONFIRMATION',()=>store.recordIssueReview(bp,review))
+ const current={...review,subjectHash:subjectAfter.subjectHash}
+ rejects('FORBIDDEN',()=>store.recordIssueReview(business,current))
+ const recorded=store.recordIssueReview(bp,current)
+ assert.equal(recorded.authorized,false)
+ assert.equal(recorded.actorId,bp.actorId)
+ assert.deepEqual(store.recordIssueReview(bp,current),recorded)
+ assert.deepEqual(store.getIssueReview(bp,'d1','decision1'),recorded)
+ assert.equal(store.inspectIssueResolution(bp,'d1','scope').canResolve,false)
  }finally{store.close()}
 })

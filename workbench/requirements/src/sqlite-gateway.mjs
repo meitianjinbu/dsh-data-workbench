@@ -84,6 +84,15 @@ export function createSqliteReviewGateway({ path, authenticate, verifier } = {})
       requestFields(request,['demandId','issueId','commandId','idempotencyKey'])
       return store.reportIssueDraft(await identity(context,'DATA_BP'),structuredClone(request))
     },
+    // Host-only review API; never register as a model tool.
+    async recordIssueReview(context,request){
+      requestFields(request,['demandId','issueId','decisionId','commandId','idempotencyKey','subjectHash','reason','choice'])
+      return store.recordIssueReview(await identity(context,'DATA_BP'),structuredClone(request))
+    },
+    async getIssueReview(context,request){
+      requestFields(request,['demandId','decisionId'])
+      return store.getIssueReview(await identity(context,'DATA_BP'),request.demandId,request.decisionId)
+    },
     async prepareIssueDecision(context,request){
       requestFields(request,['demandId','issueId'])
       return store.prepareIssueDecision(await identity(context,'DATA_BP'),request.demandId,request.issueId)
