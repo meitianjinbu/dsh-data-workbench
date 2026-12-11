@@ -68,14 +68,21 @@ try {
           const q=await invoke('collaboration_request',{demandId,requestJson:JSON.stringify({commandId:'request',idempotencyKey:'request',expectedRevision:state.demand.revision+1,issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Business scope choice'})})
           // A separate BUSINESS profile process performs the answer.
           await writeFile(process.env.WORKBENCH_COLLAB_READY!,JSON.stringify({requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash}),{mode:0o600})
+          let denied=false
+          try{await local.getCollaboration({requestId:q.id})}
+          catch(error){if((error as {code?:string}).code==='FORBIDDEN')denied=true;else throw error}
+          if(!denied)throw Error('BP unexpectedly accessed recipient-only endpoint')
+          const readAnswer=async()=>{
+            const current=await invoke('demand_load_state',{demandId})
+            return current.collaboration.find((item:{id:string})=>item.id===q.id)
+          }
           const deadline=Date.now()+60000
           while(Date.now()<deadline){
-            const current=await local.getCollaboration({requestId:q.id}) as {status:string}
-            if(current.status==='ANSWERED')break
+            if((await readAnswer())?.status==='ANSWERED')break
             await new Promise(resolve=>setTimeout(resolve,100))
           }
-          const answered=await local.getCollaboration({requestId:q.id}) as {status:string}
-          if(answered.status!=='ANSWERED')throw Error('Business answer timeout')
+          const answered=await readAnswer()
+          if(answered?.status!=='ANSWERED')throw Error('Business answer timeout')
           const first=await local.recoverLiveSessions()
           const replay=await local.recoverLiveSessions()
           const agent=ctx.agents.list().find(a=>a.session.id===turn.sessionId)
