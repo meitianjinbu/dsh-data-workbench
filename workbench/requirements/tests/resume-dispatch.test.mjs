@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createResumeDispatcher,createResumeRecovery,createResumeWakeController} from '../src/resume-dispatch.mjs'
+import {createResumeDispatcher,createResumeRecovery,createResumeWakeController,createCollaborationResumeHost} from '../src/resume-dispatch.mjs'
 test('failed or unconfirmed delivery is never acknowledged; retry retains event identity',async()=>{
  const event={eventId:'e1',sessionId:'s1',demandId:'d1',aggregateRevision:6}
  let pending=true,attempts=0
@@ -75,4 +75,21 @@ test('host close cancels active recovery and prevents queued wake',async()=>{
  await host.close()
  await rejected
  assert.equal(calls,1)
+})
+
+test('host commits answer before wake; failed wake does not undo answer',async()=>{
+ let committed=false,failDiscovery=true,answerCalls=0
+ const bp={},business={}
+ const gateway={
+ answerCollaboration:async(c)=>{assert.equal(c,business);answerCalls++;committed=true;return {authorized:false}},
+ discoverPendingResumeDemands:async(c)=>{assert.equal(c,bp);assert.equal(committed,true);if(failDiscovery)throw Error('offline');return ['d']},
+ pendingResumeEvents:async()=>[{eventId:'e',sessionId:'s',demandId:'d'}],
+ getDemandSession:async()=>({sessionId:'s'}),acknowledgeResume:async()=>{}
+ }
+ const host=createCollaborationResumeHost({gateway,bpContext:bp,deliver:async e=>({...e,durable:true})})
+ assert.deepEqual(await host.answer(business,{}),{answer:{authorized:false},recovery:null,recoveryPending:true})
+ failDiscovery=false
+ assert.equal((await host.start()).acknowledged,1)
+ assert.equal(answerCalls,1)
+ await host.close()
 })

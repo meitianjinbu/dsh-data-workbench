@@ -78,3 +78,19 @@ export function createResumeWakeController({recover,context,limit=20}){
  }
  return {wake,close}
 }
+
+/** Trusted host composition for one BP scope. Answer commits independently
+ * of delivery. Startup and post-commit wake share the same controller.
+ */
+export function createCollaborationResumeHost({gateway,deliver,bpContext,limit=20}){
+ const controller=createResumeWakeController({recover:createResumeRecovery({gateway,deliver}),context:bpContext,limit})
+ return {
+  start:controller.wake,
+  close:controller.close,
+  async answer(context,request){
+   const answer=await gateway.answerCollaboration(context,request)
+   try{return {answer,recovery:await controller.wake()}}
+   catch{return {answer,recovery:null,recoveryPending:true}}
+  }
+ }
+}
