@@ -77,29 +77,37 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     const {createNativeResumeReceiver} = await import('./native-resume-receiver.mjs')
     // Local fixture only: never adopt an arbitrary persisted session.
     const ownedSessions = new Set<string>()
-    const receiver = createNativeResumeReceiver({
-        agents:ctx.agents,sessions:ctx.sessions,
+    let recovery: (()=>Promise<unknown>) | undefined
+    let isLive: ((sessionId:string)=>boolean) | undefined
+    if(role==='DATA_BP')ctx.inject(['agents','sessions'], native => {
+      const receiver = createNativeResumeReceiver({
+        agents:native.agents,sessions:native.sessions,
         resumeOptions:async()=>{throw Error('LIVE_SESSION_REQUIRED')},
         retainHandle:()=>{throw Error('LIVE_SESSION_REQUIRED')},
       })
-    const recover = createResumeRecovery({gateway,deliver:async (event, options) => {
-      if(!ownedSessions.has(event.sessionId))throw Error('SESSION_NOT_OWNED')
-      return receiver(event,options)
-    }})
+      const recover = createResumeRecovery({gateway,deliver:async (event, options) => {
+        if(!ownedSessions.has(event.sessionId))throw Error('SESSION_NOT_OWNED')
+        return receiver(event,options)
+      }})
+      isLive=sessionId=>native.agents.list().some(agent=>agent.session.id===sessionId)
+      recovery=()=>recover(hostCapability)
+      native.effect(()=>()=>{recovery=undefined;isLive=undefined;ownedSessions.clear()},'workbench.nativeRecovery.clear')
+    })
     ctx.provide('workbenchLocal', Object.freeze({
       mode: 'LOCAL_FIXTURE' as const,
       submit: (request: unknown) => gateway.submitDemand(hostCapability, request),
       bindDemandSession: async (request: unknown) => {
         if(role!=='DATA_BP')throw Error('FORBIDDEN')
         const {demandId,sessionId}=(request ?? {}) as {demandId?:string;sessionId?:string}
-        if(!sessionId||!ctx.agents.list().some(agent=>agent.session.id===sessionId))throw Error('LIVE_SESSION_REQUIRED')
+        if(!sessionId||!isLive?.(sessionId))throw Error('LIVE_SESSION_REQUIRED')
         const result=await gateway.bindDemandSession(hostCapability,{demandId,sessionId})
         ownedSessions.add(sessionId)
         return result
       },
       recoverLiveSessions: async () => {
         if(role!=='DATA_BP')throw Error('FORBIDDEN')
-        return recover(hostCapability)
+        if(!recovery)throw Error('NATIVE_RECOVERY_UNAVAILABLE')
+        return recovery()
       },
       getDemandSession: (request: unknown) => gateway.getDemandSession(hostCapability, request),
       getCollaboration: (request: unknown) => gateway.getCollaboration(hostCapability, request),
