@@ -251,3 +251,22 @@ test('state projection binds current intent and hides professional investigation
  rejects('FORBIDDEN',()=>store.loadDemandState({...bp,projectIds:[]},'d1'))
  }finally{store.close()}
 })
+
+test('issue transition uses revision and whitelist and fails closed on formal resolution',()=>{
+ const store=createSqliteDemandStore(':memory:')
+ try{
+ store.submit(business,rich);store.advance(bp,advance)
+ const intent=store.saveIntentDraft(bp,{demandId:'d1',expectedRevision:2,commandId:'i1',idempotencyKey:'i1',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Dashboard'}]}})
+ store.reportIssueDraft(bp,{demandId:'d1',expectedRevision:3,commandId:'q1',idempotencyKey:'q1',issueId:'scope',question:'Correct source?',intentRevision:1,intentHash:intent.contentHash})
+ const r={demandId:'d1',issueId:'scope',expectedRevision:4,expectedIssueRevision:1,commandId:'s1',idempotencyKey:'s1',next:'INVESTIGATING',reason:'Inspect source'}
+ rejects('FORBIDDEN',()=>store.advanceIssue(business,r))
+ rejects('INVALID_TRANSITION',()=>store.advanceIssue(bp,{...r,next:'RESOLVED'}))
+ const first=store.advanceIssue(bp,r)
+ assert.equal(first.status,'INVESTIGATING')
+ assert.deepEqual(store.advanceIssue(bp,r),first)
+ const second={...r,expectedRevision:5,expectedIssueRevision:2,commandId:'s2',idempotencyKey:'s2',next:'VERIFYING'}
+ assert.equal(store.advanceIssue(bp,second).status,'VERIFYING')
+ rejects('ISSUE_GATE_REQUIRED',()=>store.advanceIssue(bp,{...second,expectedRevision:6,expectedIssueRevision:3,commandId:'s3',idempotencyKey:'s3',next:'RESOLVED'}))
+ assert.equal(store.loadDemandState(bp,'d1').issues[0].status,'VERIFYING')
+ }finally{store.close()}
+})

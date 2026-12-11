@@ -1,3 +1,4 @@
+import { mayTransition } from './domain.mjs'
 /** Local relational storage for requirement commands. Not a production auth gateway. */
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, openSync, closeSync } from 'node:fs'
@@ -261,6 +262,30 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           return issue
         })
       })},
+      advanceIssue(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'issue-transition',d.demandId,()=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(d.status!=='ANALYZING')fail('INVALID_TRANSITION')
+          const row=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? AND issue_id=?').get(d.tenantId,d.demandId,r.issueId)
+          if(!row)fail('NOT_FOUND')
+          const issue=JSON.parse(row.document)
+          const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
+          if(issue.intentRevision!==latest)fail('STALE_INTENT')
+          if(issue.revision!==r.expectedIssueRevision)fail('REVISION_CONFLICT')
+          if(!mayTransition('Issue',issue.status,r.next)||!text(r.reason))fail('INVALID_TRANSITION')
+          // Formal resolution and exceptional dispositions require a future typed
+          // obligation/decision gate; a generic PASS is not sufficient.
+          if(['RESOLVED','DEFERRED','NOT_APPLICABLE','WAITING_DECISION'].includes(r.next))fail('ISSUE_GATE_REQUIRED')
+          const requests=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=?').all(d.tenantId,d.demandId).map(x=>JSON.parse(x.document))
+          if(requests.some(q=>q.status==='OPEN'&&q.issueIds.includes(issue.id)))fail('COLLABORATION_PENDING')
+          const next={...issue,status:r.next,revision:issue.revision+1,authorized:false}
+          db.prepare('UPDATE issue_draft SET document=? WHERE tenant_id=? AND demand_id=? AND issue_id=?').run(JSON.stringify(next),d.tenantId,d.demandId,issue.id)
+          event(d,'issue.transitioned',r,{issueId:issue.id,from:issue.status,to:next.status,issueRevision:next.revision,reason:r.reason,actorId:p.actorId})
+          return next
+        })
+      })},
       listIssueDrafts(p,id){
         const d=domain.get(p,id)
         const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id).n
@@ -317,7 +342,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           const issue=JSON.parse(row.document)
           const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
           if(issue.intentRevision!==latest)fail('STALE_INTENT')
-          if(issue.status!=='OPEN')fail('ISSUE_NOT_OPEN')
+          if(!['OPEN','INVESTIGATING'].includes(issue.status))fail('ISSUE_NOT_OPEN')
           const existing=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=?').all(d.tenantId,d.demandId).map(x=>JSON.parse(x.document))
           if(existing.some(q=>q.status==='OPEN'&&q.issueIds.includes(issue.id)))fail('COLLABORATION_ALREADY_OPEN')
           const subject={issueId:issue.id,intentRevision:issue.intentRevision,intentHash:issue.intentHash,question:issue.question,reason:r.reason}
