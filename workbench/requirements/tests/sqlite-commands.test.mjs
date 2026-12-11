@@ -390,6 +390,16 @@ test('resolution preflight is scoped, read-only and never promotes generic PASS 
  assert.equal(changed.revision,2)
  assert.equal(store.prepareIssueDecision(bp,'d1','scope').subject.obligationCheck.allMatched,false)
  assert.equal(store.getIssueReview(bp,'d1','decision1').subject.obligationSet,null)
+ assert.ok(store.inspectReviewedResolution(bp,'d1','scope','decision1').blockers.includes('STALE_CONFIRMATION'))
+ const finalSet=store.saveIssueObligations(bp,{...input,expectedRevision:10,commandId:'o3',idempotencyKey:'o3'})
+ assert.equal(finalSet.revision,3)
+ const subject=store.prepareIssueDecision(bp,'d1','scope')
+ store.recordIssueReview(bp,{...review,decisionId:'decision2',commandId:'decision2',idempotencyKey:'decision2',expectedRevision:11,subjectHash:subject.subjectHash})
+ assert.deepEqual(store.inspectReviewedResolution(bp,'d1','scope','decision2'),{decisionId:'decision2',issueId:'scope',blockers:[],reviewEligible:true,authorized:false,canResolve:false})
+ rejects('FORBIDDEN',()=>store.inspectReviewedResolution(business,'d1','scope','decision2'))
+ store.saveIssueObligations(bp,{...input,expectedRevision:12,commandId:'o4',idempotencyKey:'o4'})
+ assert.ok(store.inspectReviewedResolution(bp,'d1','scope','decision2').blockers.includes('STALE_CONFIRMATION'))
+
  assert.equal(store.inspectIssueResolution(bp,'d1','scope').canResolve,false)
  }finally{store.close()}
 })

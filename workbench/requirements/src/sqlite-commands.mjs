@@ -449,6 +449,24 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(!row)fail('NOT_FOUND')
         return JSON.parse(row.document)
       })},
+      // Host-side resolution eligibility only: human authorization and live source
+      // verification remain mandatory before a formal state transition.
+      inspectReviewedResolution(p,id,issueId,decisionId){return transaction(()=>{
+        const current=decisionSubject(p,id,issueId).subject
+        const row=db.prepare('SELECT document FROM issue_review_decision WHERE tenant_id=? AND demand_id=? AND issue_id=? AND decision_id=?').get(current.tenantId,id,issueId,decisionId)
+        if(!row)fail('NOT_FOUND')
+        const decision=JSON.parse(row.document)
+        const blockers=[]
+        if(decision.choice!=='ACCEPT')blockers.push('REVIEW_REJECTED')
+        const {aggregateRevision:reviewRevision,...reviewed}=decision.subject
+        const {aggregateRevision:currentRevision,...actual}=current
+        // Permit exactly the review recording event, not unrelated mutations.
+        if(currentRevision!==reviewRevision+1||hash(reviewed)!==hash(actual))blockers.push('STALE_CONFIRMATION')
+        if(!current.obligationCheck?.allMatched)blockers.push('OBLIGATIONS_UNSATISFIED')
+        if(current.requests.some(q=>q.status==='OPEN'))blockers.push('COLLABORATION_PENDING')
+        if(current.evidence.some(e=>e.intentRevision===current.issue.intentRevision&&e.outcome==='FAIL'))blockers.push('NEGATIVE_EVIDENCE_REVIEW_REQUIRED')
+        return {decisionId,issueId,blockers,reviewEligible:blockers.length===0,authorized:false,canResolve:false}
+      })},
       advanceIssue(p,r){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
