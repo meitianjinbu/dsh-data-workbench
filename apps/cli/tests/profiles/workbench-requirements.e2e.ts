@@ -284,6 +284,6 @@ it('delivers a business answer from a separate shipped profile to the live BP ag
   expect(a.value.stdout).toContain('WORKBENCH_BUSINESS_ANSWERED')
   const line=b.value.stdout.split('\n').find(v=>v.startsWith('WORKBENCH_SAME_STORE '))
   expect(line).toBeDefined()
-  expect(JSON.parse(line!.slice('WORKBENCH_SAME_STORE '.length))).toEqual({first:{discovered:1,acknowledged:1,failedDemandIds:[]},replay:{discovered:0,acknowledged:0,failedDemandIds:[]},count:1,status:'INVESTIGATING'})
+  expect(JSON.parse(line!.slice('WORKBENCH_SAME_STORE '.length))).toEqual({first:{discovered:1,acknowledged:1,failedDemandIds:[]},replay:{discovered:0,acknowledged:0,failedDemandIds:[]},count:1,status:'INVESTIGATING',revision:8})
  }finally{await rm(dir,{recursive:true,force:true})}
 },300000)

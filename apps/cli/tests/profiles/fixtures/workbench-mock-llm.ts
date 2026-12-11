@@ -45,7 +45,10 @@ class WorkbenchMockAdapter extends LlmAdapter {
       const demandId='local-demand'
       if(!value){name='demand_load_state';args={demandId}}
       else if(value.demand&&value.issues?.some((issue:{status:string})=>issue.status==='INVESTIGATING')){
-        // Recovery turn reads current authoritative state, then stops.
+        const answer=value.collaboration.find((q:{status:string})=>q.status==='ANSWERED')?.response?.answer
+        if(typeof answer!=='string'||!answer)throw Error('Missing authoritative business answer')
+        name='agreement_save_draft'
+        args={demandId,requestJson:JSON.stringify({commandId:'draft-after-answer',idempotencyKey:'draft-after-answer',expectedRevision:value.demand.revision,intentRevision:value.intent.revision,intentHash:value.intent.contentHash,components:[{id:'bi',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{month:'required',scope:answer}}]})}
       }
       else if(value.demand){
         name='intent_save_draft'
