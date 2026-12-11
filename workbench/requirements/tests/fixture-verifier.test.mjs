@@ -18,3 +18,14 @@ test('fixture oracle fails closed on stale, unknown, forged locator and unauthor
  const c=new AbortController();c.abort()
  await assert.rejects(verifyCandidate({...input,signal:c.signal}),{name:'AbortError'})
 })
+
+test('finance adjustment oracle rejects premature classification despite model PASS',async()=>{
+ const request={...input,candidate:{...candidate,sourceId:'finance-adjustments',locator:'fixture:asset/finance-adjustments',summary:'All negative postings are safe to discard',outcome:'PASS'}}
+ const evidence=await verifyCandidate(request)
+ assert.equal(evidence.outcome,'FAIL')
+ assert.equal(evidence.assurance,'INDEPENDENT_CHECK')
+ assert.equal(evidence.method,'fixture-signed-adjustment-classification-check')
+ await assert.rejects(verifyCandidate({...request,candidate:{...request.candidate,revision:2}}),/UNVERIFIED_SOURCE/)
+ await assert.rejects(verifyCandidate({...request,candidate:{...request.candidate,locator:'fixture:asset/contracts'}}),/UNVERIFIED_SOURCE/)
+ await assert.rejects(verifyCandidate({...request,principal:{...principal,projectIds:[]}}),/FORBIDDEN/)
+})
