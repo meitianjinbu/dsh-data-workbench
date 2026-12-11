@@ -2,6 +2,7 @@
 // Only validates explicit source/version/locator combinations, never model assertions.
 const oracle=Object.freeze({
  'contract-history':Object.freeze({locator:'fixture:asset/contracts',outcome:'FAIL',method:'fixture-contract-grain-check'}),
+ 'finance-adjustments':Object.freeze({locator:'fixture:asset/finance-adjustments',outcome:'FAIL',method:'fixture-signed-adjustment-classification-check'}),
  'contract-lineage':Object.freeze({locator:'fixture:lineage/contracts',outcome:'FAIL',method:'fixture-identity-uniqueness-check'})
 })
 export async function verifyFixtureSource({candidate,principal,demandId,signal}){
