@@ -22,11 +22,15 @@ export function createNativeResumeReceiver({agents,sessions,resumeOptions,retain
    // Stable source marker, not business answer content. Pending or admitted
    // messages count; canceled historical insertions alone do not.
    const marker='workbench-resume:'+eventId
-   const matches=m=>m?.source?.kind===marker
+   const matches=m=>m?.id===marker
    const admitted=()=>agent.session.snapshotEvents().some(e=>e.type==='user/message'&&matches(e.data))
    const pending=()=>[...agent.inbox.nextTurn,...agent.inbox.nextStep].some(matches)
+   // The driver may have claimed an inbox message but not yet admitted it.
+   // Serialize against whole-agent activity before checking or retrying.
+   await agent.whenIdle()
    signal?.throwIfAborted()
    if(!admitted()&&!pending())agent.followup({id:marker,role:'user',source:{kind:marker},content:[{type:'text',text:'A collaboration response is available. Read the latest authorized demand state before continuing.'}]})
+   await agent.whenIdle()
    if(await sessions.flush(agent.session)!==true)throw Error('SESSION_DURABILITY_UNAVAILABLE')
    if(!admitted()&&!pending())throw Error('RESUME_NOT_CONFIRMED')
    return {eventId,sessionId,durable:true}
