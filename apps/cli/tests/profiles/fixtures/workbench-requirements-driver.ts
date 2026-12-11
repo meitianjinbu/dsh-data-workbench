@@ -4,7 +4,7 @@ import {writeFile} from 'node:fs/promises'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import {createSqliteReviewGateway} from '../../../../../workbench/requirements/src/sqlite-gateway.mjs'
-import {createResumeDispatcher} from '../../../../../workbench/requirements/src/resume-dispatch.mjs'
+import {createResumeRecovery} from '../../../../../workbench/requirements/src/resume-dispatch.mjs'
 import {createNativeResumeReceiver} from '../../../../../workbench/requirements/src/native-resume-receiver.mjs'
 import { runFixtureTurn } from '@deepseek-ai/dsh-loader-smoke'
 import { bootProductionProfile } from '../../../../../packages/test-support/loader-smoke/tests/fixtures/production-profile.ts'
@@ -67,14 +67,14 @@ try {
           const intent=await gateway.saveIntentDraft(bp,{demandId,expectedRevision:2,commandId:'i',idempotencyKey:'i',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Dashboard'}]}})
           await gateway.reportIssueDraft(bp,{demandId,expectedRevision:3,commandId:'q',idempotencyKey:'q',issueId:'scope',question:'Which scope?',intentRevision:1,intentHash:intent.contentHash})
           const q=await gateway.requestIssueCollaboration(bp,{demandId,expectedRevision:4,commandId:'r',idempotencyKey:'r',issueId:'scope',requestId:'review',targetRole:'BUSINESS',reason:'Business choice'})
-          const dispatch=createResumeDispatcher({gateway,deliver:receiver})
-          const before=await dispatch(bp,demandId)
+          const recover=createResumeRecovery({gateway,deliver:receiver})
+          const before=await recover(bp)
           await gateway.answerCollaboration(business,{requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Sales',commandId:'a',idempotencyKey:'a'})
           const pending=await gateway.pendingResumeEvents(bp,{demandId})
           if(pending.length!==1)throw Error('Expected one recovery event')
           eventId=pending[0].eventId
-          const first=await dispatch(bp,demandId)
-          const replay=await dispatch(bp,demandId)
+          const first=await recover(bp)
+          const replay=await recover(bp)
           const state=await gateway.loadDemandState(bp,{demandId})
           process.stdout.write('WORKBENCH_COLLABORATION '+JSON.stringify({before,first,replay,status:state.issues[0]?.status})+'\n')
         }finally{gateway.close()}

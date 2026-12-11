@@ -26,3 +26,24 @@ export function createResumeDispatcher({gateway,deliver}){
   return {acknowledged}
  }
 }
+
+/** One bounded host recovery pass, suitable for startup or a trusted wake signal.
+ * Failed demands remain pending; one failure does not starve the rest of this batch.
+ * The caller owns lifecycle, authentication, retry policy and cancellation.
+ */
+export function createResumeRecovery({gateway,deliver}){
+ if(typeof gateway?.discoverPendingResumeDemands!=='function')throw Error('DISCOVERY_REQUIRED')
+ const dispatch=createResumeDispatcher({gateway,deliver})
+ return async function recover(context,{limit=20,signal}={}){
+  signal?.throwIfAborted()
+  const ids=await gateway.discoverPendingResumeDemands(context,{limit})
+  let acknowledged=0
+  const failedDemandIds=[]
+  for(const id of ids){
+   signal?.throwIfAborted()
+   try{acknowledged+=(await dispatch(context,id,signal)).acknowledged}
+   catch(error){signal?.throwIfAborted();failedDemandIds.push(id)}
+  }
+  return {discovered:ids.length,acknowledged,failedDemandIds}
+ }
+}
