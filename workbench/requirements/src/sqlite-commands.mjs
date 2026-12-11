@@ -100,6 +100,14 @@ CREATE TRIGGER evidence_no_delete BEFORE DELETE ON issue_evidence BEGIN SELECT R
 CREATE TRIGGER evidence_no_replace BEFORE INSERT ON issue_evidence WHEN EXISTS(SELECT 1 FROM issue_evidence WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND evidence_id=NEW.evidence_id) BEGIN SELECT RAISE(ABORT,'immutable evidence'); END;
 PRAGMA user_version=6;
 `;
+const migration7 = `
+CREATE TABLE demand_session (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,session_id TEXT NOT NULL,actor_id TEXT NOT NULL,
+ project_id TEXT NOT NULL, PRIMARY KEY(tenant_id,demand_id), UNIQUE(session_id),
+ FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id)
+) STRICT;
+PRAGMA user_version=7;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -138,12 +146,13 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
       if (version < 5) db.exec(migration5)
       if (version < 6) db.exec(migration6)
+      if (version < 7) db.exec(migration7)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -207,6 +216,29 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     }
     return {
       ...domain,
+      // Host-only binding: sessionId must originate from the native runtime,
+      // not from model arguments. One active BP session per demand.
+      bindDemandSession(p,id,sessionId){return transaction(()=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        if(!text(sessionId)||sessionId.length>256)fail('INVALID_INPUT')
+        const existing=db.prepare('SELECT * FROM demand_session WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id)
+        if(existing){
+          if(existing.session_id!==sessionId||existing.actor_id!==p.actorId||existing.project_id!==d.projectId)fail('SESSION_BINDING_CONFLICT')
+        }else{
+          if(db.prepare('SELECT 1 FROM demand_session WHERE session_id=?').get(sessionId))fail('SESSION_BINDING_CONFLICT')
+          db.prepare('INSERT INTO demand_session VALUES(?,?,?,?,?)').run(d.tenantId,id,sessionId,p.actorId,d.projectId)
+        }
+        return {demandId:id,sessionId,projectId:d.projectId}
+      })},
+      getDemandSession(p,id){
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const row=db.prepare('SELECT * FROM demand_session WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id)
+        if(!row)return null
+        if(row.actor_id!==p.actorId||row.project_id!==d.projectId)fail('FORBIDDEN')
+        return {demandId:id,sessionId:row.session_id,projectId:row.project_id}
+      },
       loadDemandState(p,id){return transaction(()=>{
         const demand=domain.get(p,id)
         const professional=p.roles.includes('DATA_BP')&&demand.bpId===p.actorId

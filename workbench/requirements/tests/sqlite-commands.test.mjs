@@ -113,7 +113,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     store.close()
     // Reconstruct the previous schema from the unchanged v1 tables.
     inspector = new DatabaseSync(path)
-    inspector.exec('DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
+    inspector.exec('DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
     inspector.close(); inspector = undefined
     store = createSqliteDemandStore(path)
     assert.deepEqual(store.submit(business,input),first)
@@ -143,7 +143,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  const first=store.submit(business,rich)
  store.close()
  inspector=new DatabaseSync(path)
- inspector.exec('DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
+ inspector.exec('DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
  inspector.close();inspector=undefined
  store=createSqliteDemandStore(path)
  assert.deepEqual(store.submit(business,rich),first)
@@ -289,5 +289,21 @@ test('issue collaboration waits durably and valid answer resumes investigation w
  assert.equal(store.loadDemandState(bp,'d1').issues[0].status,'INVESTIGATING')
  assert.deepEqual(store.answerCollaboration(business,r),answer)
  assert.equal(store.loadDemandState(bp,'d1').demand.revision,6)
+ }finally{store?.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('host session binding survives restart and rejects replacement and revoked scope',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'req-session-'))
+ let store
+ try{
+ const path=join(dir,'requirements.db')
+ store=createSqliteDemandStore(path);store.submit(business,rich);store.advance(bp,advance)
+ rejects('FORBIDDEN',()=>store.bindDemandSession(business,'d1','native-1'))
+ const binding=store.bindDemandSession(bp,'d1','native-1')
+ assert.deepEqual(store.bindDemandSession(bp,'d1','native-1'),binding)
+ rejects('SESSION_BINDING_CONFLICT',()=>store.bindDemandSession(bp,'d1','native-2'))
+ store.close();store=createSqliteDemandStore(path)
+ assert.deepEqual(store.getDemandSession(bp,'d1'),binding)
+ rejects('FORBIDDEN',()=>store.getDemandSession({...bp,projectIds:[]},'d1'))
  }finally{store?.close();rmSync(dir,{recursive:true,force:true})}
 })
