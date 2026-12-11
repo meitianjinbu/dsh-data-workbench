@@ -113,7 +113,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     store.close()
     // Reconstruct the previous schema from the unchanged v1 tables.
     inspector = new DatabaseSync(path)
-    inspector.exec('DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
+    inspector.exec('DROP TABLE agreement_baseline; DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
     inspector.close(); inspector = undefined
     store = createSqliteDemandStore(path)
     assert.deepEqual(store.submit(business,input),first)
@@ -121,7 +121,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     assert.equal(store.getInitialIntake(business,'d1'),null)
     store.close()
     inspector = new DatabaseSync(path)
-    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,11)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,12)
   } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -143,7 +143,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  const first=store.submit(business,rich)
  store.close()
  inspector=new DatabaseSync(path)
- inspector.exec('DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
+ inspector.exec('DROP TABLE agreement_baseline; DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
  inspector.close();inspector=undefined
  store=createSqliteDemandStore(path)
  assert.deepEqual(store.submit(business,rich),first)
@@ -151,7 +151,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  assert.equal(store.events(business,'d1').length,1)
  store.close()
  inspector=new DatabaseSync(path)
- assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,11)
+ assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,12)
  assert.equal(inspector.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('review_request','review_snapshot')").get().n,2)
  }finally{inspector?.close();store?.close();rmSync(dir,{recursive:true,force:true})}
 })
@@ -441,6 +441,18 @@ test('agreement draft binds current intent and derives only actual work',()=>{
  assert.equal(next.revision,2)
  rejects('STALE_CONFIRMATION',()=>store.prepareAgreementBaseline(bp,'d1',1))
  assert.notEqual(store.prepareAgreementBaseline(bp,'d1',2).subjectHash,preflight.subjectHash)
+ store.advance(bp,{...advance,expectedRevision:5,commandId:'review',idempotencyKey:'review',payload:{next:'READY_FOR_REVIEW'}})
+ const ready=store.prepareAgreementBaseline(bp,'d1',2)
+ const command={demandId:'d1',draftRevision:2,expectedRevision:6,subjectHash:ready.subjectHash,commandId:'baseline',idempotencyKey:'baseline'}
+ rejects('CAPABILITY_UNAVAILABLE',()=>store.baselineAgreement(bp,command))
+ rejects('FORBIDDEN',()=>store.baselineAgreement(bp,command,()=>({humanConfirmed:true})))
+ const authorize=({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,authorizationId:'fixture-baseline'})
+ const baseline=store.baselineAgreement(bp,command,authorize)
+ assert.equal(baseline.status,'BASELINED')
+ assert.equal(baseline.packages[0].authorized,false)
+ assert.deepEqual(store.baselineAgreement(bp,command,authorize),baseline)
+ assert.deepEqual(store.getAgreementBaseline(bp,'d1'),baseline)
+
 
  assert.equal(store.get(bp,'d1').status,'ANALYZING')
  }finally{store.close()}

@@ -6,7 +6,7 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const text = value => typeof value === 'string' && value.trim().length > 0
 const fail = code => { throw new ReviewGatewayError(code) }
 
-export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution } = {}) {
+export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline } = {}) {
   if (typeof authenticate !== 'function') fail('ADAPTER_REQUIRED')
   const store = createSqliteDemandStore(path)
   async function identity(context, role) {
@@ -70,6 +70,22 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       requestFields(request,['demandId'])
       const id = request.demandId
       return store.getInitialIntake(await identity(context),id)
+    },
+    async saveAgreementDraft(context,request){
+      requestFields(request,['demandId','commandId','idempotencyKey','intentHash'])
+      const command=structuredClone(request)
+      return store.saveAgreementDraft(await identity(context,'DATA_BP'),command)
+    },
+    async prepareAgreementBaseline(context,request){
+      requestFields(request,['demandId'])
+      const {demandId,draftRevision}=request
+      return store.prepareAgreementBaseline(await identity(context,'DATA_BP'),demandId,draftRevision)
+    },
+    async baselineAgreement(context,request){
+      requestFields(request,['demandId','commandId','idempotencyKey','subjectHash'])
+      const {demandId,commandId,idempotencyKey,subjectHash,draftRevision,expectedRevision}=request
+      if(![draftRevision,expectedRevision].every(n=>Number.isSafeInteger(n)&&n>0))fail('INVALID_INPUT')
+      return store.baselineAgreement(await identity(context,'DATA_BP'),{demandId,commandId,idempotencyKey,subjectHash,draftRevision,expectedRevision},authorizeBaseline)
     },
     async saveIntentDraft(context,request) {
       requestFields(request,['demandId','commandId','idempotencyKey'])

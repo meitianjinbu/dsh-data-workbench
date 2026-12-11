@@ -154,6 +154,18 @@ CREATE TRIGGER agreement_draft_no_delete BEFORE DELETE ON agreement_draft_revisi
 CREATE TRIGGER agreement_draft_no_replace BEFORE INSERT ON agreement_draft_revision WHEN EXISTS(SELECT 1 FROM agreement_draft_revision WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND revision=NEW.revision) BEGIN SELECT RAISE(ABORT,'immutable agreement draft'); END;
 PRAGMA user_version=11;
 `;
+const migration12 = `
+CREATE TABLE agreement_baseline (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,revision INTEGER NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),content_hash TEXT NOT NULL,
+ PRIMARY KEY(tenant_id,demand_id),
+ FOREIGN KEY(tenant_id,demand_id,revision) REFERENCES agreement_draft_revision(tenant_id,demand_id,revision)
+) STRICT;
+CREATE TRIGGER agreement_baseline_no_update BEFORE UPDATE ON agreement_baseline BEGIN SELECT RAISE(ABORT,'immutable baseline'); END;
+CREATE TRIGGER agreement_baseline_no_delete BEFORE DELETE ON agreement_baseline BEGIN SELECT RAISE(ABORT,'immutable baseline'); END;
+CREATE TRIGGER agreement_baseline_no_replace BEFORE INSERT ON agreement_baseline WHEN EXISTS(SELECT 1 FROM agreement_baseline WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id) BEGIN SELECT RAISE(ABORT,'immutable baseline'); END;
+PRAGMA user_version=12;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -192,7 +204,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
@@ -203,6 +215,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if (version < 9) db.exec(migration9)
       if (version < 10) db.exec(migration10)
       if (version < 11) db.exec(migration11)
+      if (version < 12) db.exec(migration12)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -300,6 +313,26 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(current.evidence.some(e=>e.intentRevision===current.issue.intentRevision&&e.outcome==='FAIL'))blockers.push('NEGATIVE_EVIDENCE_REVIEW_REQUIRED')
         return {decisionId,issueId,blockers,reviewEligible:blockers.length===0,authorized:false,canResolve:false}
     }
+    const baselineSubject=(p,id,revision)=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const row=db.prepare('SELECT document,content_hash,revision FROM agreement_draft_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,id)
+        if(!row)fail('NOT_FOUND')
+        if(row.revision!==revision)fail('STALE_CONFIRMATION')
+        const draft=JSON.parse(row.document)
+        const intent=db.prepare('SELECT revision,content_hash FROM intent_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,id)
+        const issues=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? ORDER BY issue_id').all(d.tenantId,id).map(x=>JSON.parse(x.document))
+        const requests=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=? ORDER BY request_id').all(d.tenantId,id).map(x=>JSON.parse(x.document))
+        const blockers=[]
+        if(d.status!=='READY_FOR_REVIEW')blockers.push('INVALID_TRANSITION')
+        if(!intent||intent.revision!==draft.intentRevision||intent.content_hash!==draft.intentHash)blockers.push('STALE_INTENT')
+        if(issues.some(i=>i.intentRevision!==draft.intentRevision||i.status!=='RESOLVED'||i.authorized!==true||!i.resolution))blockers.push('UNRESOLVED_ISSUES')
+        if(requests.some(q=>q.status==='OPEN'))blockers.push('COLLABORATION_PENDING')
+        // Structural draft checks are not proof of professional sufficiency.
+        blockers.push('FORMAL_SPECIFICATION_VALIDATION_REQUIRED','HUMAN_AUTHORIZATION_REQUIRED')
+        const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,draft,contentHash:row.content_hash,issues,requests}
+        return {subject,subjectHash:hash(subject),blockers,authorized:false}
+    }
     return {
       ...domain,
       // Host-only binding: sessionId must originate from the native runtime,
@@ -382,26 +415,33 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         }):[]
         return {demand,intent,issues,collaboration,authorized:false}
       })},
-      prepareAgreementBaseline(p,id,revision){return transaction(()=>{
+      prepareAgreementBaseline(p,id,revision){return transaction(()=>baselineSubject(p,id,revision))},
+      baselineAgreement(p,r,authorize){
+        return transaction(()=>{
+          const d=domain.get(p,r.demandId)
+          if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+          return receipt(p,r,'agreement-baseline',d.demandId,()=>{
+            if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+            const review=baselineSubject(p,r.demandId,r.draftRevision)
+            if(review.subjectHash!==r.subjectHash)fail('STALE_CONFIRMATION')
+            if(review.blockers.some(b=>!['FORMAL_SPECIFICATION_VALIDATION_REQUIRED','HUMAN_AUTHORIZATION_REQUIRED'].includes(b)))fail('AGREEMENT_GATE_REQUIRED')
+            if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
+            const proof=authorize(structuredClone({principal:p,...review}))
+            if(!proof||proof.subjectHash!==review.subjectHash||proof.actorId!==p.actorId||proof.humanConfirmed!==true||proof.specificationValidated!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId))fail('FORBIDDEN')
+            const doc={...review.subject.draft,status:'BASELINED',authorized:true,subjectHash:review.subjectHash,authorizationId:proof.authorizationId,packages:review.subject.draft.packages.map(x=>({...x,authorized:false}))}
+            const contentHash=hash(doc)
+            db.prepare('INSERT INTO agreement_baseline VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.draftRevision,JSON.stringify(doc),contentHash)
+            event({...d,status:'BASELINED'},'agreement.baselined',r,{revision:r.draftRevision,contentHash,authorizationId:proof.authorizationId})
+            return {...doc,contentHash}
+          })
+        })
+      },
+      getAgreementBaseline(p,id){
         const d=domain.get(p,id)
-        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
-        const row=db.prepare('SELECT document,content_hash,revision FROM agreement_draft_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,id)
+        const row=db.prepare('SELECT document,content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id)
         if(!row)fail('NOT_FOUND')
-        if(row.revision!==revision)fail('STALE_CONFIRMATION')
-        const draft=JSON.parse(row.document)
-        const intent=db.prepare('SELECT revision,content_hash FROM intent_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,id)
-        const issues=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? ORDER BY issue_id').all(d.tenantId,id).map(x=>JSON.parse(x.document))
-        const requests=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=? ORDER BY request_id').all(d.tenantId,id).map(x=>JSON.parse(x.document))
-        const blockers=[]
-        if(d.status!=='READY_FOR_REVIEW')blockers.push('INVALID_TRANSITION')
-        if(!intent||intent.revision!==draft.intentRevision||intent.content_hash!==draft.intentHash)blockers.push('STALE_INTENT')
-        if(issues.some(i=>i.intentRevision!==draft.intentRevision||i.status!=='RESOLVED'||i.authorized!==true||!i.resolution))blockers.push('UNRESOLVED_ISSUES')
-        if(requests.some(q=>q.status==='OPEN'))blockers.push('COLLABORATION_PENDING')
-        // Structural draft checks are not proof of professional sufficiency.
-        blockers.push('FORMAL_SPECIFICATION_VALIDATION_REQUIRED','HUMAN_AUTHORIZATION_REQUIRED')
-        const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,draft,contentHash:row.content_hash,issues,requests}
-        return {subject,subjectHash:hash(subject),blockers,authorized:false}
-      })},
+        return {...JSON.parse(row.document),contentHash:row.content_hash}
+      },
       saveAgreementDraft(p,r){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
