@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createResumeDispatcher,createResumeRecovery} from '../src/resume-dispatch.mjs'
+import {createResumeDispatcher,createResumeRecovery,createResumeWakeController} from '../src/resume-dispatch.mjs'
 test('failed or unconfirmed delivery is never acknowledged; retry retains event identity',async()=>{
  const event={eventId:'e1',sessionId:'s1',demandId:'d1',aggregateRevision:6}
  let pending=true,attempts=0
@@ -38,4 +38,41 @@ test('bounded recovery discovers work without demand id and isolates failed deli
  assert.deepEqual(await recover({}),{discovered:0,acknowledged:0,failedDemandIds:[]})
  const controller=new AbortController();controller.abort()
  await assert.rejects(recover({},{signal:controller.signal}),{name:'AbortError'})
+})
+
+test('host wake coalesces concurrent signals and retains wake during active recovery',async()=>{
+ let release,entered
+ const started=new Promise(r=>entered=r)
+ const gate=new Promise(r=>release=r)
+ let calls=0
+ const context={}
+ const host=createResumeWakeController({context,recover:async(c,{signal})=>{
+  assert.equal(c,context);signal.throwIfAborted()
+  if(++calls===1){entered();await gate}
+  return {calls}
+ }})
+ const first=host.wake()
+ await started
+ assert.equal(host.wake(),first)
+ assert.equal(host.wake(),first)
+ release()
+ assert.deepEqual(await first,{calls:2})
+ await host.close()
+ await assert.rejects(host.wake(),{name:'AbortError'})
+})
+test('host close cancels active recovery and prevents queued wake',async()=>{
+ let entered
+ const started=new Promise(r=>entered=r)
+ let calls=0
+ const host=createResumeWakeController({context:{},recover:async(_c,{signal})=>{
+  calls++;entered()
+  await new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
+ }})
+ const pending=host.wake()
+ const rejected=assert.rejects(pending,{name:'AbortError'})
+ await started
+ host.wake()
+ await host.close()
+ await rejected
+ assert.equal(calls,1)
 })

@@ -47,3 +47,34 @@ export function createResumeRecovery({gateway,deliver}){
   return {discovered:ids.length,acknowledged,failedDemandIds}
  }
 }
+
+/** Per authenticated host scope. Coalesce wake signals without losing a wake
+ * received during an active pass. No timer or independent execution engine.
+ * Host must call wake on startup and after committed business events.
+ */
+export function createResumeWakeController({recover,context,limit=20}){
+ if(typeof recover!=='function')throw Error('RECOVERY_REQUIRED')
+ const controller=new AbortController()
+ let active,requested=false
+ function wake(){
+  if(controller.signal.aborted)return Promise.reject(controller.signal.reason)
+  requested=true
+  if(!active){
+   active=Promise.resolve().then(async()=>{
+    let result
+    while(requested&&!controller.signal.aborted){
+     requested=false
+     result=await recover(context,{limit,signal:controller.signal})
+    }
+    return result
+   }).finally(()=>{active=undefined})
+  }
+  return active
+ }
+ async function close(){
+  requested=false
+  controller.abort()
+  try{await active}catch(error){if(error!==controller.signal.reason)throw error}
+ }
+ return {wake,close}
+}
