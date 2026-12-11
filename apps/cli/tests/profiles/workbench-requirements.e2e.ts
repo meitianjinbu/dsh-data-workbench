@@ -285,5 +285,14 @@ it('delivers a business answer from a separate shipped profile to the live BP ag
   const line=b.value.stdout.split('\n').find(v=>v.startsWith('WORKBENCH_SAME_STORE '))
   expect(line).toBeDefined()
   expect(JSON.parse(line!.slice('WORKBENCH_SAME_STORE '.length))).toEqual({first:{discovered:1,acknowledged:1,failedDemandIds:[]},replay:{discovered:0,acknowledged:0,failedDemandIds:[]},count:1,status:'INVESTIGATING',revision:8})
+  const persisted=await run('bp-verify-answer','DATA_BP')
+  const record=persisted.stdout.split('\n').find(v=>v.startsWith('WORKBENCH_PERSISTED_AGREEMENTS '))
+  expect(record).toBeDefined()
+  const {before,after}=JSON.parse(record!.slice('WORKBENCH_PERSISTED_AGREEMENTS '.length))
+  expect(before).toMatchObject({revision:1,status:'DRAFT',authorized:false,components:[{id:'bi',specification:{month:'required'}}]})
+  expect(before.components[0].specification).not.toHaveProperty('scope')
+  expect(after).toMatchObject({revision:2,status:'DRAFT',authorized:false,intentHash:before.intentHash,components:[{id:'bi',specification:{month:'required',scope:'Sales'}}],packages:[{componentId:'bi',specification:{month:'required',scope:'Sales'},authorized:false}]})
+  expect(after.contentHash).not.toBe(before.contentHash)
+
  }finally{await rm(dir,{recursive:true,force:true})}
 },300000)

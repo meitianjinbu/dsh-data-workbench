@@ -15,6 +15,7 @@ interface LocalConfig {
 interface LocalFixtureService {
   readonly mode: 'LOCAL_FIXTURE'
   submit(request: unknown): Promise<unknown>
+  getAgreementDraft(request: unknown): Promise<unknown>
   claim(request: unknown): Promise<unknown>
   bindDemandSession(request: unknown): Promise<unknown>
   recoverLiveSessions(): Promise<unknown>
@@ -115,6 +116,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
         if(!recovery)throw Error('NATIVE_RECOVERY_UNAVAILABLE')
         return recovery()
       },
+      getAgreementDraft: (request: unknown) => gateway.getAgreementDraft(hostCapability, request),
       getDemandSession: (request: unknown) => gateway.getDemandSession(hostCapability, request),
       getCollaboration: (request: unknown) => gateway.getCollaboration(hostCapability, request),
       answerCollaboration: (request: unknown) => gateway.answerCollaboration(hostCapability, request),

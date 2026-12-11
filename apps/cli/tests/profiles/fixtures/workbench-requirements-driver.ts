@@ -25,6 +25,7 @@ try {
     if(!tools.includes('requirement_context_analyze'))throw new Error('Local persisted analysis tool not mounted')
     const local=(ctx as unknown as {workbenchLocal?:{
       submit(request:unknown):Promise<unknown>
+      getAgreementDraft(request:unknown):Promise<unknown>
       claim(request:unknown):Promise<unknown>
       bindDemandSession(request:unknown):Promise<unknown>
       recoverLiveSessions():Promise<unknown>
@@ -33,7 +34,11 @@ try {
       mode:string
     }}).workbenchLocal
     if(!local||local.mode!=='LOCAL_FIXTURE')throw new Error('Trusted local fixture service not mounted')
-    if(phase==='bp-drafts'||phase==='bp-reopen'||phase==='bp-agent'||phase==='bp-collab'){
+    if(phase==='bp-verify-answer'){
+      const before=await local.getAgreementDraft({demandId:'local-demand',revision:1})
+      const after=await local.getAgreementDraft({demandId:'local-demand',revision:2})
+      process.stdout.write('WORKBENCH_PERSISTED_AGREEMENTS '+JSON.stringify({before,after})+'\n')
+    }else if(phase==='bp-drafts'||phase==='bp-reopen'||phase==='bp-agent'||phase==='bp-collab'){
       const demandId='local-demand'
       const invoke=async(name:string,args:object)=>{
         const result=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('bp-'+name),name,arguments:JSON.stringify(args)}],signal:new AbortController().signal})).results[0]?.result
