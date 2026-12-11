@@ -1,0 +1,268 @@
+/** Real shipped headless-profile Loader probe for the Workbench diagnostics plugin. */
+import type {} from '@deepseek-ai/dsh-tools'
+import {writeFile,readFile} from 'node:fs/promises'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import {createSqliteReviewGateway} from '../../../../../workbench/requirements/src/sqlite-gateway.mjs'
+import {createCollaborationResumeHost} from '../../../../../workbench/requirements/src/resume-dispatch.mjs'
+import {createNativeResumeReceiver} from '../../../../../workbench/requirements/src/native-resume-receiver.mjs'
+import { runFixtureTurn } from '@deepseek-ai/dsh-loader-smoke'
+import { bootProductionProfile } from '../../../../../packages/test-support/loader-smoke/tests/fixtures/production-profile.ts'
+
+const [basePatch, subjectPatch, phase] = process.argv.slice(2)
+if (basePatch === undefined || subjectPatch === undefined) {
+  throw new Error('Expected <base-patch> <subject-patch>')
+}
+const ctx = await bootProductionProfile({
+  binName: 'workbench-requirements-profile-probe',
+  profile: 'headless',
+  overlayPaths: [basePatch, subjectPatch],
+})
+try {
+  if(phase){
+    // Fail on the missing registered capability, rather than a missing module.
+    const tools=ctx.tools.getAll().map(t=>t.name)
+    if(!tools.includes('requirement_context_analyze'))throw new Error('Local persisted analysis tool not mounted')
+    const local=(ctx as unknown as {workbenchLocal?:{
+      submit(request:unknown):Promise<unknown>
+      getAgreementDraft(request:unknown):Promise<unknown>
+      claim(request:unknown):Promise<unknown>
+      bindDemandSession(request:unknown):Promise<unknown>
+      recoverLiveSessions():Promise<unknown>
+      getCollaboration(request:unknown):Promise<unknown>
+      answerCollaboration(request:unknown):Promise<unknown>
+      mode:string
+    }}).workbenchLocal
+    if(!local||local.mode!=='LOCAL_FIXTURE')throw new Error('Trusted local fixture service not mounted')
+    if(phase==='bp-investigate'){
+      const demandId='local-demand'
+      await local.claim({demandId,expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
+      const preflight=async(name:string,args:object)=>{
+        const result=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('preflight-'+name),name,arguments:JSON.stringify(args)}],signal:new AbortController().signal})).results[0]?.result
+        if(result?.isError||typeof result?.value!=='string')throw Error('Investigation preflight '+name+': '+JSON.stringify(result))
+        return JSON.parse(result.value)
+      }
+      const intake=await preflight('demand_load_intake',{demandId})
+      if(intake.message!=='按月分析续约率，供 BI 使用')throw Error('Unexpected intake: '+JSON.stringify(intake))
+      const profile=await preflight('data_profile',{demandId,sourceId:'contract-history',sourceRevision:1})
+      if(profile.profile?.rowCount!==4||profile.profile?.latestActiveContracts!==2||profile.authorized!==false)throw Error('Unexpected profile: '+JSON.stringify(profile))
+      const calls:string[]=[]
+      const events:unknown[]=[]
+      const turn=await runFixtureTurn(ctx,{task:'Investigate local-demand using the professional investigation skill. Stop at necessary human collaboration.',onEvent(_id,event){
+        if(event.type!=='assistant/message')events.push(event)
+        if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
+      }})
+      if(calls.at(-1)!=='collaboration_request'||!turn.output)throw Error('Investigation did not complete: '+JSON.stringify({calls,output:turn.output,events:events.slice(-12)}))
+      await local.bindDemandSession({demandId,sessionId:turn.sessionId})
+      const result=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('verify-investigation'),name:'demand_load_state',arguments:JSON.stringify({demandId})}],signal:new AbortController().signal})).results[0]?.result
+      if(result?.isError||typeof result?.value!=='string')throw Error('Cannot verify investigation')
+      const state=JSON.parse(result.value)
+      process.stdout.write('WORKBENCH_INVESTIGATION '+JSON.stringify({calls,state})+'\n')
+    }else if(phase==='bp-verify-answer'){
+      const before=await local.getAgreementDraft({demandId:'local-demand',revision:1})
+      const after=await local.getAgreementDraft({demandId:'local-demand',revision:2})
+      process.stdout.write('WORKBENCH_PERSISTED_AGREEMENTS '+JSON.stringify({before,after})+'\n')
+    }else if(phase==='bp-drafts'||phase==='bp-reopen'||phase==='bp-agent'||phase==='bp-collab'||phase==='bp-wait'){
+      const demandId='local-demand'
+      const invoke=async(name:string,args:object)=>{
+        const result=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('bp-'+name),name,arguments:JSON.stringify(args)}],signal:new AbortController().signal})).results[0]?.result
+        if(result?.isError||typeof result?.value!=='string')throw Error('BP tool failed: '+name)
+        return JSON.parse(result.value)
+      }
+      if(!tools.includes('intent_save_draft')||!tools.includes('agreement_save_draft')||tools.includes('verification_execute'))throw Error('Unexpected BP capabilities')
+      if(phase==='bp-drafts'){
+        await local.claim({demandId,expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
+        const intent=await invoke('intent_save_draft',{demandId,requestJson:JSON.stringify({commandId:'intent',idempotencyKey:'intent',expectedRevision:2,intent:{goal:'Monthly renewal',consumptionRequirements:[{scenario:'BI review'}]}})})
+        const draft=await invoke('agreement_save_draft',{demandId,requestJson:JSON.stringify({commandId:'draft',idempotencyKey:'draft',expectedRevision:3,intentRevision:intent.revision,intentHash:intent.contentHash,components:[{id:'bi',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{month:'required'}}]})})
+        if(draft.authorized!==false)throw Error('Draft unexpectedly authorized')
+      }
+      if(phase==='bp-agent'||phase==='bp-collab'||phase==='bp-wait'){
+        await local.claim({demandId,expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
+        const calls:string[]=[]
+        const turn=await runFixtureTurn(ctx,{task:'Prepare a provisional delivery agreement for local-demand.',onEvent(_id,event){
+          if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
+        }})
+        let rejected=false
+        try{await local.bindDemandSession({demandId,sessionId:'nonexistent-session'})}
+        catch(error){if(String(error).includes('LIVE_SESSION_REQUIRED'))rejected=true;else throw error}
+        if(!rejected)throw Error('Nonexistent session binding accepted')
+        await local.bindDemandSession({demandId,sessionId:turn.sessionId})
+        const recovery=await local.recoverLiveSessions()
+        if(JSON.stringify(recovery)!==JSON.stringify({discovered:0,acknowledged:0,failedDemandIds:[]}))throw Error('Unexpected pending events')
+        if(JSON.stringify(calls)!==JSON.stringify(['demand_load_state','intent_save_draft','agreement_save_draft']))throw Error('Unexpected BP agent tool sequence')
+        process.stdout.write('WORKBENCH_BP_AGENT '+JSON.stringify({calls,output:JSON.parse(turn.output)})+'\n')
+        if(phase==='bp-collab'||phase==='bp-wait'){
+          const state=await invoke('demand_load_state',{demandId})
+          await invoke('issue_report',{demandId,requestJson:JSON.stringify({commandId:'issue',idempotencyKey:'issue',expectedRevision:state.demand.revision,issueId:'scope',question:'Which scope?',intentRevision:state.intent.revision,intentHash:state.intent.contentHash})})
+          const q=await invoke('collaboration_request',{demandId,requestJson:JSON.stringify({commandId:'request',idempotencyKey:'request',expectedRevision:state.demand.revision+1,issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Business scope choice'})})
+          // A separate BUSINESS profile process performs the answer.
+          await writeFile(process.env.WORKBENCH_COLLAB_READY!,JSON.stringify({requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash}),{mode:0o600})
+          if(phase==='bp-wait'){
+            const agent=ctx.agents.list().find(a=>a.session.id===turn.sessionId)
+            if(!agent||await ctx.sessions.flush(agent.session)!==true)throw Error('Session not durable')
+            const waiting=await invoke('demand_load_state',{demandId})
+            if(waiting.issues[0]?.status!=='WAITING_DECISION'||waiting.collaboration[0]?.status!=='OPEN')throw Error('Waiting state not persisted')
+            process.stdout.write('WORKBENCH_WAITING '+JSON.stringify({sessionId:turn.sessionId})+'\n')
+          }else{
+          let denied=false
+          try{await local.getCollaboration({requestId:q.id})}
+          catch(error){if((error as {code?:string}).code==='FORBIDDEN')denied=true;else throw error}
+          if(!denied)throw Error('BP unexpectedly accessed recipient-only endpoint')
+          const readAnswer=async()=>{
+            const current=await invoke('demand_load_state',{demandId})
+            return current.collaboration.find((item:{id:string})=>item.id===q.id)
+          }
+          const deadline=Date.now()+60000
+          while(Date.now()<deadline){
+            if((await readAnswer())?.status==='ANSWERED')break
+            await new Promise(resolve=>setTimeout(resolve,100))
+          }
+          const answered=await readAnswer()
+          if(answered?.status!=='ANSWERED')throw Error('Business answer timeout')
+          const first=await local.recoverLiveSessions()
+          const replay=await local.recoverLiveSessions()
+          const agent=ctx.agents.list().find(a=>a.session.id===turn.sessionId)
+          if(!agent)throw Error('Missing BP agent')
+          const inserted=agent.session.snapshotEvents().filter(e=>e.type==='agent/inbox/spliced').flatMap(e=>e.data.inserted).filter(m=>m.id.startsWith('workbench-resume:'))
+          const history=await agent.session.readEvents()
+          const saved=history.filter(e=>e.type==='assistant/message').flatMap(e=>e.data.message.content).filter(b=>b.type==='tool-call'&&b.name==='agreement_save_draft').map(b=>JSON.parse(JSON.parse(b.arguments).requestJson))
+          if(!saved.some(r=>r.commandId==='draft-after-answer'&&r.components[0].specification.scope==='Sales'))throw Error('Agent did not apply business answer')
+          const latest=await invoke('demand_load_state',{demandId})
+          process.stdout.write('WORKBENCH_SAME_STORE '+JSON.stringify({first,replay,count:inserted.length,status:latest.issues[0]?.status,revision:latest.demand.revision})+'\n')
+          }
+        }
+
+      }
+      const state=await invoke('demand_load_state',{demandId})
+      process.stdout.write('WORKBENCH_BP_PROBE '+JSON.stringify({phase,state})+'\n')
+    }else if(phase==='bp-resume-answer'){
+      const demandId='local-demand'
+      const binding=await local.getDemandSession({demandId}) as {sessionId:string}
+      if(!binding?.sessionId)throw Error('Missing persisted demand binding')
+      // Loader settlement precedes asynchronous native session publication.
+      // Subscribe first, then recheck, and never inject a synthetic user turn.
+      const agent=await new Promise<ReturnType<typeof ctx.agents.list>[number]>((resolve,reject)=>{
+        const timer=setTimeout(()=>{dispose();reject(Error('Bound native session publication timeout'))},15000)
+        const check=()=>{
+          const candidate=ctx.agents.list().find(a=>a.session.id===binding.sessionId)
+          if(candidate){clearTimeout(timer);dispose();resolve(candidate)}
+        }
+        const dispose=ctx.on('agent/created',check)
+        check()
+      })
+      await agent.whenIdle()
+      await local.bindDemandSession({demandId,sessionId:binding.sessionId})
+      const first=await local.recoverLiveSessions()
+      const replay=await local.recoverLiveSessions()
+      const after=await local.getAgreementDraft({demandId,revision:2})
+      process.stdout.write('WORKBENCH_RESTART_RECOVERY '+JSON.stringify({sessionId:agent.session.id,first,replay,after})+'\n')
+    }else if(phase==='business-answer'){
+      if(tools.includes('intent_save_draft'))throw Error('Business professional tool exposed')
+      const request=JSON.parse(await readFile(process.env.WORKBENCH_COLLAB_READY!,'utf8'))
+      const question=await local.getCollaboration({requestId:request.requestId}) as {status:string}
+      if(question.status!=='OPEN')throw Error('Expected open collaboration')
+      await local.answerCollaboration({...request,answer:'Sales',commandId:'answer',idempotencyKey:'answer'})
+      process.stdout.write('WORKBENCH_BUSINESS_ANSWERED\n')
+    }else if(phase==='agent'||phase==='agent-resume'||phase==='native-receiver'){
+      if(phase==='agent'||phase==='native-receiver')await local.submit({demandId:'agent-demand',title:'续约率', projectId:'local-project',commandId:'agent-command',idempotencyKey:'agent-key',intake:{message:'分析财务与销售续约率差异',sourceRefs:[],attachments:[]}})
+      let inbox=false
+      let completed=false
+      const calls:Array<{name:string;demandId?:string}>=[]
+      const turn=await runFixtureTurn(ctx,{task:phase==='agent-resume'?'Reanalyze persisted demand agent-demand. Use the requirement analysis tool and report its result.':'Analyze persisted demand agent-demand. Use the requirement analysis tool and report its result.',onEvent(_id,event){
+        if(event.type==='agent/inbox/spliced')inbox=true
+        if(event.type==='assistant/message'){
+          for(const block of event.data.message.content){
+            if(block.type==='tool-call'){
+              let demandId:string|undefined
+              try{demandId=JSON.parse(block.arguments).demandId}catch{}
+              calls.push({name:block.name,demandId})
+            }
+          }
+        }
+        // Match the durable terminal event, not a final-text success marker.
+        if(event.type==='turn/end'){
+          completed=event.data.reason.kind==='completed'
+        }
+      }})
+      if(!calls.some(call=>call.name==='requirement_context_analyze'))throw new Error('Agent did not call requirement_context_analyze')
+      const output=JSON.parse(turn.output)
+      const agent=ctx.agents.list().find(a=>a.session.id===turn.sessionId)
+      if(!agent)throw new Error('Completed Agent session missing')
+      if(phase==='native-receiver'){
+        const receiver=createNativeResumeReceiver({agents:ctx.agents,sessions:ctx.sessions,resumeOptions:async()=>{throw Error('live agent expected')},retainHandle:()=>{throw Error('unexpected resume')}})
+        const business={tenantId:'fixture',actorId:'business',roles:['BUSINESS'],projectIds:['p']}
+        const bp={...business,actorId:'bp',roles:['DATA_BP']}
+        const gateway=createSqliteReviewGateway({path:'collaboration-fixture.db',authenticate:actor=>actor===business||actor===bp?actor:null})
+        let eventId:string
+        try{
+          const demandId='agent-demand'
+          await gateway.submitDemand(business,{demandId,projectId:'p',title:'Renewal',commandId:'s',idempotencyKey:'s',intake:{message:'Monthly renewal',sourceRefs:[],attachments:[]}})
+          await gateway.advanceDemand(bp,{demandId,expectedRevision:1,next:'ANALYZING',commandId:'c',idempotencyKey:'c'})
+          await gateway.bindDemandSession(bp,{demandId,sessionId:turn.sessionId})
+          const intent=await gateway.saveIntentDraft(bp,{demandId,expectedRevision:2,commandId:'i',idempotencyKey:'i',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Dashboard'}]}})
+          await gateway.reportIssueDraft(bp,{demandId,expectedRevision:3,commandId:'q',idempotencyKey:'q',issueId:'scope',question:'Which scope?',intentRevision:1,intentHash:intent.contentHash})
+          const q=await gateway.requestIssueCollaboration(bp,{demandId,expectedRevision:4,commandId:'r',idempotencyKey:'r',issueId:'scope',requestId:'review',targetRole:'BUSINESS',reason:'Business choice'})
+          const host=createCollaborationResumeHost({gateway,deliver:receiver,bpContext:bp})
+          const before=await host.start()
+          const answered=await host.answer(business,{requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Sales',commandId:'a',idempotencyKey:'a'})
+          const first=answered.recovery
+          const replay=await host.start()
+          await host.close()
+          const inserted=agent.session.snapshotEvents().filter(e=>e.type==='agent/inbox/spliced').flatMap(e=>e.data.inserted).filter(m=>m.id.startsWith('workbench-resume:'))
+          if(inserted.length!==1)throw Error('Expected one recovery event')
+          eventId=inserted[0].id.slice('workbench-resume:'.length)
+          const state=await gateway.loadDemandState(bp,{demandId})
+          process.stdout.write('WORKBENCH_COLLABORATION '+JSON.stringify({before,first,replay,status:state.issues[0]?.status})+'\n')
+        }finally{gateway.close()}
+        const count=agent.session.snapshotEvents().filter(e=>e.type==='agent/inbox/spliced'&&e.data.inserted.some(m=>m.id==='workbench-resume:'+eventId)).length
+        if(count!==1)throw Error('Native resume delivery was not deduplicated')
+        process.stdout.write('WORKBENCH_NATIVE_RECEIVER '+JSON.stringify({count})+'\n')
+      }
+      const history=await agent.session.readEvents()
+      await writeFile('workbench-history-'+phase+'.json',JSON.stringify(history),{mode:0o600})
+      process.stdout.write('WORKBENCH_AGENT_PROBE '+JSON.stringify({sessionId:turn.sessionId,inbox,calls,completed,usage:turn.usage,output})+'\n')
+    }else{
+    if(phase==='submit')await local.submit({demandId:'local-demand',title:'续约率', projectId:'local-project',commandId:'local-command',idempotencyKey:'local-key',intake:{message:'按月分析续约率，供 BI 使用',sourceRefs:[],attachments:[]}})
+    const response=await ctx.tools.execute({
+     calls:[{type:'tool-call',id:brandString<ToolCallId>('local-'+phase),name:'requirement_context_analyze',arguments:JSON.stringify({demandId:'local-demand'})}],
+     signal:new AbortController().signal
+    })
+    const result=response.results[0]?.result
+    if(result?.isError||typeof result?.value!=='string')throw new Error('Local analysis failed')
+    const output=JSON.parse(result.value)
+    process.stdout.write('WORKBENCH_LOCAL_PROBE '+JSON.stringify({phase,fixture:true,authorized:output.authorized,message:output.intake.message,demandId:output.demandId,evidence:output.evidence,readiness:output.readiness})+'\n')
+    }
+  }else{
+  const entry = [...ctx.loader.entries()].find(candidate => candidate.options.id === 'workbench-requirement-diagnostics')
+  if (entry?.fiber === undefined) throw new Error('Workbench Loader entry is missing')
+  await entry.fiber.await()
+  if (!ctx.tools.getAll().some(tool => tool.name === 'requirement_plan_diagnostics')) {
+    throw new Error('Workbench tool was not registered on the shipped profile')
+  }
+  const response = await ctx.tools.execute({
+    calls: [{
+      type: 'tool-call',
+      id: brandString<ToolCallId>('workbench-profile-smoke'),
+      name: 'requirement_plan_diagnostics',
+      arguments: JSON.stringify({
+        planJson: JSON.stringify({ components: [], consumptionIds: [], gapIds: [], obligationIds: [] }),
+      }),
+    }],
+    signal: new AbortController().signal,
+  })
+  const result = response.results[0]?.result
+  if (result?.isError || typeof result?.value !== 'string') {
+    throw new Error('Workbench diagnostic tool dispatch failed')
+  }
+  const output = JSON.parse(result.value) as { kind: string; errors: string[]; canCommit: boolean }
+  if (output.kind !== 'NON_AUTHORITATIVE_DIAGNOSTIC'
+    || !output.errors.includes('EMPTY_PLAN') || output.canCommit !== false) {
+    throw new Error('Workbench diagnostic returned an unsafe or incorrect result')
+  }
+  process.stdout.write('WORKBENCH_PROFILE_PROBE ' + JSON.stringify({
+    loaderActive: true, toolRegistered: true, output, canCommit: false,
+  }) + '\n')
+  }
+} finally {
+  await ctx.fiber.dispose()
+}

@@ -1,0 +1,139 @@
+name: Workbench requirement P0 diagnostics
+
+on:
+  pull_request:
+    paths:
+      - 'workbench/requirements/**'
+      - 'apps/cli/tests/workbench-requirements.spec.ts'
+      - 'apps/cli/tests/workbench-analysis.spec.ts'
+      - 'apps/cli/tests/profiles/workbench-requirements.e2e.ts'
+      - 'apps/cli/tests/profiles/fixtures/workbench-requirements-driver.ts'
+      - 'apps/cli/tests/profiles/fixtures/workbench-mock-llm.ts'
+      - '.github/workflows/workbench-requirements-p0.yml'
+  push:
+    branches:
+      - 'feat/requirement-spec-v11-p0'
+      - 'feat/requirement-v11-*'
+    paths:
+      - 'workbench/requirements/**'
+      - 'apps/cli/tests/workbench-requirements.spec.ts'
+      - 'apps/cli/tests/workbench-analysis.spec.ts'
+      - 'apps/cli/tests/profiles/workbench-requirements.e2e.ts'
+      - 'apps/cli/tests/profiles/fixtures/workbench-requirements-driver.ts'
+      - 'apps/cli/tests/profiles/fixtures/workbench-mock-llm.ts'
+      - '.github/workflows/workbench-requirements-p0.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: workbench-p0-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  delivery-controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '^24.22.3'
+          package-manager-cache: false
+      - name: Verify delivery state and specification inventory
+        run: node workbench/requirements/governance/check.mjs
+      - name: Verify referenced historical CI runs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node workbench/requirements/governance/verify-runs.mjs
+      - name: Verify governance negative controls
+        run: node --test workbench/requirements/governance/*.test.mjs
+
+  domain-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '^24.22.3'
+          package-manager-cache: false
+      - name: Test requirement diagnostic rules (no model or secrets)
+        run: node --test workbench/requirements/tests/*.test.mjs
+
+  native-tool:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '^24.22.3'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v5.0.0
+      - name: Install pinned workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Exercise actual Cordis tool registry and disposal
+        run: pnpm exec vitest run apps/cli/tests/workbench-requirements.spec.ts apps/cli/tests/workbench-analysis.spec.ts
+
+  shipped-profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '^24.22.3'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v5.0.0
+      - name: Install pinned workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build native DSH host addon for source Agent execution
+        run: pnpm run build:native-system
+      - name: Generate native DSH Typert artifacts before source profile boot
+        run: pnpm exec tsx scripts/generate-typert.ts
+      - name: Boot shipped DSH headless profile with the Workbench overlay
+        run: pnpm exec vitest run --config vitest.e2e.config.ts apps/cli/tests/profiles/workbench-requirements.e2e.ts
+
+  postgres-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: workbench_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d workbench_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: test-only-password
+      PGDATABASE: workbench_test
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL CLI
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+      - name: Assert tenant-qualified FK, immutable revisions and transactional outbox
+        run: psql -v ON_ERROR_STOP=1 -f workbench/requirements/db/001_initial.sql -f workbench/requirements/db/002_command_api.sql -f workbench/requirements/db/tests/persistence.sql -f workbench/requirements/db/tests/command_api.sql -f workbench/requirements/db/003_collaboration_api.sql -f workbench/requirements/db/tests/collaboration_api.sql
+      - name: Verify cross-process concurrent retries and stale revision conflicts
+        run: bash workbench/requirements/db/tests/concurrency.sh

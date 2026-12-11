@@ -1,0 +1,771 @@
+{
+  "source": {
+    "archiveSha256": "e35b64e033a561529d573e5af5212ed5a2af3e06aab29b6a0cf85a6dda6aa24b",
+    "schema": "domain.schema.json",
+    "transitions": "transitions.json",
+    "implementation": "implementation.md"
+  },
+  "status": "DRAFT_NOT_ACCEPTED",
+  "definitions": [
+    {
+      "pointer": "#/$defs/VersionedRef",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G04",
+        "DB06"
+      ]
+    },
+    {
+      "pointer": "#/$defs/AttributedValue",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G04",
+        "T02"
+      ]
+    },
+    {
+      "pointer": "#/$defs/Demand",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "T01",
+        "G03",
+        "G05"
+      ]
+    },
+    {
+      "pointer": "#/$defs/SourceMaterial",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "DB03",
+        "T02"
+      ]
+    },
+    {
+      "pointer": "#/$defs/BusinessIntent",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "T01",
+        "G04"
+      ]
+    },
+    {
+      "pointer": "#/$defs/SourceBinding",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "T03",
+        "G07"
+      ]
+    },
+    {
+      "pointer": "#/$defs/SemanticSpecification",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "T05",
+        "T07",
+        "G07"
+      ]
+    },
+    {
+      "pointer": "#/$defs/CapabilityAssessment",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G06",
+        "G07"
+      ]
+    },
+    {
+      "pointer": "#/$defs/Claim",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G07",
+        "T07"
+      ]
+    },
+    {
+      "pointer": "#/$defs/Evidence",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G07",
+        "T02"
+      ]
+    },
+    {
+      "pointer": "#/$defs/CapabilityGap",
+      "owner": "R2",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G06",
+        "G07"
+      ]
+    },
+    {
+      "pointer": "#/$defs/Issue",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G08",
+        "T15"
+      ]
+    },
+    {
+      "pointer": "#/$defs/Decision",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "T11",
+        "G08"
+      ]
+    },
+    {
+      "pointer": "#/$defs/CollaborationRequest",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "T08",
+        "T15",
+        "G08"
+      ]
+    },
+    {
+      "pointer": "#/$defs/Obligation",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G09",
+        "T10"
+      ]
+    },
+    {
+      "pointer": "#/$defs/SolutionProposal",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G09",
+        "T18"
+      ]
+    },
+    {
+      "pointer": "#/$defs/VerificationObligation",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "T09",
+        "G09"
+      ]
+    },
+    {
+      "pointer": "#/$defs/Agreement",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "DB08",
+        "T10",
+        "G09"
+      ]
+    },
+    {
+      "pointer": "#/$defs/DevelopmentInputPackage",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "T13",
+        "T16",
+        "T17",
+        "T18",
+        "T22"
+      ]
+    },
+    {
+      "pointer": "#/$defs/ConsumptionRequirement",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "T09",
+        "G09",
+        "T26"
+      ]
+    },
+    {
+      "pointer": "#/$defs/DATASETSpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G09",
+        "T18"
+      ]
+    },
+    {
+      "pointer": "#/$defs/METRICSpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "T23",
+        "G09"
+      ]
+    },
+    {
+      "pointer": "#/$defs/APISpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "T19"
+      ]
+    },
+    {
+      "pointer": "#/$defs/PUSH_SERVICESpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "T20"
+      ]
+    },
+    {
+      "pointer": "#/$defs/BI_DASHBOARDSpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "T16",
+        "T24"
+      ]
+    },
+    {
+      "pointer": "#/$defs/APPLICATION_FEATURESpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "T17"
+      ]
+    },
+    {
+      "pointer": "#/$defs/DATA_EXPORTSpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "T21"
+      ]
+    },
+    {
+      "pointer": "#/$defs/AGENT_CAPABILITYSpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G09",
+        "G12"
+      ]
+    },
+    {
+      "pointer": "#/$defs/DeliverySpecification",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G09",
+        "T23"
+      ]
+    },
+    {
+      "pointer": "#/$defs/DeliveryComponent",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G09",
+        "T18",
+        "T22"
+      ]
+    },
+    {
+      "pointer": "#/$defs/VerificationResult",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G10",
+        "T24",
+        "T25"
+      ]
+    }
+  ],
+  "transitions": [
+    {
+      "kind": "Demand",
+      "from": "DRAFT",
+      "to": "ANALYZING",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G03",
+        "DB06",
+        "G05"
+      ]
+    },
+    {
+      "kind": "Demand",
+      "from": "DRAFT",
+      "to": "CANCELLED",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G03",
+        "DB06",
+        "G05"
+      ]
+    },
+    {
+      "kind": "Demand",
+      "from": "ANALYZING",
+      "to": "READY_FOR_REVIEW",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G03",
+        "G07",
+        "G08"
+      ]
+    },
+    {
+      "kind": "Demand",
+      "from": "ANALYZING",
+      "to": "CANCELLED",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G03",
+        "DB06",
+        "G05"
+      ]
+    },
+    {
+      "kind": "Demand",
+      "from": "READY_FOR_REVIEW",
+      "to": "ANALYZING",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G03",
+        "DB06",
+        "G05"
+      ]
+    },
+    {
+      "kind": "Demand",
+      "from": "READY_FOR_REVIEW",
+      "to": "BASELINED",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G09",
+        "T10",
+        "DB08"
+      ]
+    },
+    {
+      "kind": "Demand",
+      "from": "READY_FOR_REVIEW",
+      "to": "CANCELLED",
+      "owner": "R1",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G03",
+        "DB06",
+        "G05"
+      ]
+    },
+    {
+      "kind": "Demand",
+      "from": "BASELINED",
+      "to": "HANDED_OFF",
+      "owner": "R4",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G09",
+        "T10",
+        "DB08"
+      ]
+    },
+    {
+      "kind": "Demand",
+      "from": "BASELINED",
+      "to": "FULFILLED",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G10",
+        "T24",
+        "T14"
+      ]
+    },
+    {
+      "kind": "Demand",
+      "from": "HANDED_OFF",
+      "to": "FULFILLED",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G10",
+        "T24",
+        "T14"
+      ]
+    },
+    {
+      "kind": "Demand",
+      "from": "FULFILLED",
+      "to": "CLOSED",
+      "owner": "R5",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G10",
+        "T24",
+        "T14"
+      ]
+    },
+    {
+      "kind": "Issue",
+      "from": "OPEN",
+      "to": "INVESTIGATING",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G08",
+        "T15"
+      ]
+    },
+    {
+      "kind": "Issue",
+      "from": "OPEN",
+      "to": "DEFERRED",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G08",
+        "T15"
+      ]
+    },
+    {
+      "kind": "Issue",
+      "from": "OPEN",
+      "to": "NOT_APPLICABLE",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G08",
+        "T15"
+      ]
+    },
+    {
+      "kind": "Issue",
+      "from": "INVESTIGATING",
+      "to": "WAITING_DECISION",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G08",
+        "T15"
+      ]
+    },
+    {
+      "kind": "Issue",
+      "from": "INVESTIGATING",
+      "to": "VERIFYING",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G08",
+        "T15"
+      ]
+    },
+    {
+      "kind": "Issue",
+      "from": "INVESTIGATING",
+      "to": "DEFERRED",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G08",
+        "T15"
+      ]
+    },
+    {
+      "kind": "Issue",
+      "from": "WAITING_DECISION",
+      "to": "INVESTIGATING",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G08",
+        "T15"
+      ]
+    },
+    {
+      "kind": "Issue",
+      "from": "WAITING_DECISION",
+      "to": "VERIFYING",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G08",
+        "T15"
+      ]
+    },
+    {
+      "kind": "Issue",
+      "from": "VERIFYING",
+      "to": "RESOLVED",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G08",
+        "T15",
+        "G07"
+      ]
+    },
+    {
+      "kind": "Issue",
+      "from": "VERIFYING",
+      "to": "INVESTIGATING",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G08",
+        "T15",
+        "G07"
+      ]
+    },
+    {
+      "kind": "Issue",
+      "from": "RESOLVED",
+      "to": "OPEN",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G08",
+        "T15"
+      ]
+    },
+    {
+      "kind": "Issue",
+      "from": "DEFERRED",
+      "to": "INVESTIGATING",
+      "owner": "R3",
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "requirements": [
+        "G08",
+        "T15"
+      ]
+    }
+  ],
+  "mappingStatus": "PROPOSED_NOT_REVIEWED",
+  "clauses": [
+    {
+      "id": "C01",
+      "heading": "持久化与事务",
+      "paragraph": 1,
+      "requirements": [
+        "G03",
+        "DB02",
+        "DB07",
+        "DB08",
+        "DB14"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C02",
+      "heading": "持久化与事务",
+      "paragraph": 2,
+      "requirements": [
+        "DB04",
+        "DB05",
+        "DB06",
+        "DB13",
+        "G05",
+        "G07"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C03",
+      "heading": "接口与权限",
+      "paragraph": 1,
+      "requirements": [
+        "T01",
+        "T08",
+        "T11",
+        "G05",
+        "G08"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C04",
+      "heading": "接口与权限",
+      "paragraph": 2,
+      "requirements": [
+        "G07",
+        "G09",
+        "G08"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C05",
+      "heading": "DSH 适配任务",
+      "paragraph": 1,
+      "requirements": [
+        "G02",
+        "G03",
+        "G08",
+        "DB12"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C06",
+      "heading": "事件",
+      "paragraph": 1,
+      "requirements": [
+        "DB14",
+        "T12",
+        "T25",
+        "T15"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C07",
+      "heading": "开发顺序",
+      "paragraph": 1,
+      "requirements": [
+        "G02",
+        "G04",
+        "G06",
+        "G09"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C08",
+      "heading": "验收用例（除参考测试外均待执行）",
+      "paragraph": 1,
+      "requirements": [
+        "G11",
+        "G12"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": [],
+      "scope": "P5 real AI evaluation excluded; proxy metrics only"
+    },
+    {
+      "id": "C09",
+      "heading": "V1.1 增量（优先于前文冲突规则）",
+      "paragraph": 1,
+      "requirements": [
+        "G09",
+        "T10",
+        "T13",
+        "T18",
+        "T22"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C10",
+      "heading": "V1.1 增量（优先于前文冲突规则）",
+      "paragraph": 2,
+      "requirements": [
+        "G04",
+        "G09",
+        "T19",
+        "T20",
+        "T21",
+        "DB11"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    },
+    {
+      "id": "C11",
+      "heading": "V1.1 增量（优先于前文冲突规则）",
+      "paragraph": 3,
+      "requirements": [
+        "G10",
+        "T14",
+        "T24",
+        "T25",
+        "T26",
+        "T27"
+      ],
+      "status": "UNACCEPTED",
+      "evidence": []
+    }
+  ]
+}

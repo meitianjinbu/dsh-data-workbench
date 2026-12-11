@@ -1,0 +1,966 @@
+import {compareConsumption} from './consumption-verification.mjs'
+import {deriveDraftPackages} from './delivery-derivation.mjs'
+import {checkEvidenceObligations} from './obligation-check.mjs'
+import { mayTransition } from './domain.mjs'
+/** Local relational storage for requirement commands. Not a production auth gateway. */
+import { DatabaseSync } from 'node:sqlite'
+import { mkdirSync, openSync, closeSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { createDemandStore, DemandCommandError } from './commands.mjs'
+import { bindQuestion, answerQuestion } from './collaboration-policy.mjs'
+import { verifyCandidate } from './evidence-verification.mjs'
+import { createHash, randomUUID } from 'node:crypto'
+
+const schema = `
+CREATE TABLE demand (
+  tenant_id TEXT NOT NULL, demand_id TEXT NOT NULL,
+  revision INTEGER NOT NULL CHECK(revision > 0),
+  document TEXT NOT NULL CHECK(json_valid(document)),
+  PRIMARY KEY(tenant_id, demand_id),
+  CHECK(json_extract(document, '$.tenantId') IS tenant_id),
+  CHECK(json_extract(document, '$.demandId') IS demand_id),
+  CHECK(json_extract(document, '$.revision') IS revision)
+) STRICT;
+CREATE TABLE outbox_event (
+  event_id TEXT PRIMARY KEY NOT NULL, tenant_id TEXT NOT NULL, demand_id TEXT NOT NULL,
+  aggregate_revision INTEGER NOT NULL CHECK(aggregate_revision > 0),
+  document TEXT NOT NULL CHECK(json_valid(document)),
+  UNIQUE(tenant_id, demand_id, aggregate_revision),
+  FOREIGN KEY(tenant_id, demand_id) REFERENCES demand(tenant_id, demand_id)
+) STRICT;
+CREATE TABLE command_receipt (
+  tenant_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, demand_id TEXT NOT NULL,
+  actor_id TEXT NOT NULL, fingerprint TEXT NOT NULL, response TEXT NOT NULL CHECK(json_valid(response)),
+  PRIMARY KEY(tenant_id, idempotency_key),
+  FOREIGN KEY(tenant_id, demand_id) REFERENCES demand(tenant_id, demand_id)
+) STRICT;
+PRAGMA user_version = 1;
+`
+
+const migration2 = `
+CREATE TABLE initial_intake (
+  tenant_id TEXT NOT NULL, demand_id TEXT NOT NULL,
+  content TEXT NOT NULL CHECK(json_valid(content)),
+  PRIMARY KEY(tenant_id,demand_id),
+  FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id),
+  CHECK(json_type(content) IS 'object'),
+  CHECK(json_type(content,'$.message') IS 'text' AND length(trim(json_extract(content,'$.message'))) > 0),
+  CHECK(json_type(content,'$.sourceRefs') IS 'array'),
+  CHECK(json_type(content,'$.attachments') IS 'array')
+) STRICT;
+CREATE TRIGGER initial_intake_no_update BEFORE UPDATE ON initial_intake
+BEGIN SELECT RAISE(ABORT,'immutable initial intake'); END;
+CREATE TRIGGER initial_intake_no_delete BEFORE DELETE ON initial_intake
+BEGIN SELECT RAISE(ABORT,'immutable initial intake'); END;
+CREATE TRIGGER initial_intake_no_replace BEFORE INSERT ON initial_intake
+WHEN EXISTS (SELECT 1 FROM initial_intake WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id)
+BEGIN SELECT RAISE(ABORT,'immutable initial intake'); END;
+PRAGMA user_version = 2;
+`;
+
+const migration3 = `
+CREATE TABLE review_snapshot (
+ tenant_id TEXT NOT NULL, demand_id TEXT NOT NULL, analysis_id TEXT NOT NULL, content TEXT NOT NULL CHECK(json_valid(content)),
+ PRIMARY KEY(tenant_id,demand_id,analysis_id), FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id)
+) STRICT;
+CREATE TABLE review_request (
+ tenant_id TEXT NOT NULL, request_id TEXT NOT NULL, demand_id TEXT NOT NULL, document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,request_id), FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id)
+) STRICT;
+CREATE TRIGGER review_snapshot_no_update BEFORE UPDATE ON review_snapshot BEGIN SELECT RAISE(ABORT,'immutable review'); END;
+CREATE TRIGGER review_snapshot_no_delete BEFORE DELETE ON review_snapshot BEGIN SELECT RAISE(ABORT,'immutable review'); END;
+PRAGMA user_version=3;
+`;
+const migration4 = `
+CREATE TABLE intent_revision (
+ tenant_id TEXT NOT NULL, demand_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
+ content TEXT NOT NULL CHECK(json_valid(content)), content_hash TEXT NOT NULL,
+ PRIMARY KEY(tenant_id,demand_id,revision), FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id)
+) STRICT;
+CREATE TRIGGER intent_no_update BEFORE UPDATE ON intent_revision BEGIN SELECT RAISE(ABORT,'immutable intent'); END;
+CREATE TRIGGER intent_no_delete BEFORE DELETE ON intent_revision BEGIN SELECT RAISE(ABORT,'immutable intent'); END;
+CREATE TRIGGER intent_no_replace BEFORE INSERT ON intent_revision WHEN EXISTS(SELECT 1 FROM intent_revision WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND revision=NEW.revision) BEGIN SELECT RAISE(ABORT,'immutable intent'); END;
+PRAGMA user_version=4;
+`;
+const migration5 = `
+CREATE TABLE issue_draft (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,issue_id TEXT NOT NULL,intent_revision INTEGER NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,demand_id,issue_id),
+ FOREIGN KEY(tenant_id,demand_id,intent_revision) REFERENCES intent_revision(tenant_id,demand_id,revision)
+) STRICT;
+PRAGMA user_version=5;
+`;
+const migration6 = `
+CREATE TABLE issue_evidence (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,issue_id TEXT NOT NULL,evidence_id TEXT NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,demand_id,evidence_id),
+ FOREIGN KEY(tenant_id,demand_id,issue_id) REFERENCES issue_draft(tenant_id,demand_id,issue_id)
+) STRICT;
+CREATE TRIGGER evidence_no_update BEFORE UPDATE ON issue_evidence BEGIN SELECT RAISE(ABORT,'immutable evidence'); END;
+CREATE TRIGGER evidence_no_delete BEFORE DELETE ON issue_evidence BEGIN SELECT RAISE(ABORT,'immutable evidence'); END;
+CREATE TRIGGER evidence_no_replace BEFORE INSERT ON issue_evidence WHEN EXISTS(SELECT 1 FROM issue_evidence WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND evidence_id=NEW.evidence_id) BEGIN SELECT RAISE(ABORT,'immutable evidence'); END;
+PRAGMA user_version=6;
+`;
+const migration7 = `
+CREATE TABLE demand_session (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,session_id TEXT NOT NULL,actor_id TEXT NOT NULL,
+ project_id TEXT NOT NULL, PRIMARY KEY(tenant_id,demand_id), UNIQUE(session_id),
+ FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id)
+) STRICT;
+PRAGMA user_version=7;
+`;
+const migration8 = `
+CREATE TABLE resume_receipt (
+ event_id TEXT PRIMARY KEY NOT NULL, session_id TEXT NOT NULL,
+ FOREIGN KEY(event_id) REFERENCES outbox_event(event_id),
+ FOREIGN KEY(session_id) REFERENCES demand_session(session_id)
+) STRICT;
+PRAGMA user_version=8;
+`;
+const migration9 = `
+CREATE TABLE issue_review_decision (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,issue_id TEXT NOT NULL,decision_id TEXT NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,demand_id,decision_id),
+ FOREIGN KEY(tenant_id,demand_id,issue_id) REFERENCES issue_draft(tenant_id,demand_id,issue_id)
+) STRICT;
+CREATE TRIGGER issue_review_no_update BEFORE UPDATE ON issue_review_decision BEGIN SELECT RAISE(ABORT,'immutable review decision'); END;
+CREATE TRIGGER issue_review_no_delete BEFORE DELETE ON issue_review_decision BEGIN SELECT RAISE(ABORT,'immutable review decision'); END;
+CREATE TRIGGER issue_review_no_replace BEFORE INSERT ON issue_review_decision WHEN EXISTS(SELECT 1 FROM issue_review_decision WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND decision_id=NEW.decision_id) BEGIN SELECT RAISE(ABORT,'immutable review decision'); END;
+PRAGMA user_version=9;
+`;
+const migration10 = `
+CREATE TABLE issue_obligation_set (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,issue_id TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,demand_id,issue_id,revision),
+ FOREIGN KEY(tenant_id,demand_id,issue_id) REFERENCES issue_draft(tenant_id,demand_id,issue_id)
+) STRICT;
+CREATE TRIGGER obligation_no_update BEFORE UPDATE ON issue_obligation_set BEGIN SELECT RAISE(ABORT,'immutable obligations'); END;
+CREATE TRIGGER obligation_no_delete BEFORE DELETE ON issue_obligation_set BEGIN SELECT RAISE(ABORT,'immutable obligations'); END;
+CREATE TRIGGER obligation_no_replace BEFORE INSERT ON issue_obligation_set WHEN EXISTS(SELECT 1 FROM issue_obligation_set WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND issue_id=NEW.issue_id AND revision=NEW.revision) BEGIN SELECT RAISE(ABORT,'immutable obligations'); END;
+PRAGMA user_version=10;
+`;
+const migration11 = `
+CREATE TABLE agreement_draft_revision (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),
+ document TEXT NOT NULL CHECK(json_valid(document)),content_hash TEXT NOT NULL,
+ PRIMARY KEY(tenant_id,demand_id,revision),
+ FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id)
+) STRICT;
+CREATE TRIGGER agreement_draft_no_update BEFORE UPDATE ON agreement_draft_revision BEGIN SELECT RAISE(ABORT,'immutable agreement draft'); END;
+CREATE TRIGGER agreement_draft_no_delete BEFORE DELETE ON agreement_draft_revision BEGIN SELECT RAISE(ABORT,'immutable agreement draft'); END;
+CREATE TRIGGER agreement_draft_no_replace BEFORE INSERT ON agreement_draft_revision WHEN EXISTS(SELECT 1 FROM agreement_draft_revision WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND revision=NEW.revision) BEGIN SELECT RAISE(ABORT,'immutable agreement draft'); END;
+PRAGMA user_version=11;
+`;
+const migration12 = `
+CREATE TABLE agreement_baseline (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,revision INTEGER NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),content_hash TEXT NOT NULL,
+ PRIMARY KEY(tenant_id,demand_id),
+ FOREIGN KEY(tenant_id,demand_id,revision) REFERENCES agreement_draft_revision(tenant_id,demand_id,revision)
+) STRICT;
+CREATE TRIGGER agreement_baseline_no_update BEFORE UPDATE ON agreement_baseline BEGIN SELECT RAISE(ABORT,'immutable baseline'); END;
+CREATE TRIGGER agreement_baseline_no_delete BEFORE DELETE ON agreement_baseline BEGIN SELECT RAISE(ABORT,'immutable baseline'); END;
+CREATE TRIGGER agreement_baseline_no_replace BEFORE INSERT ON agreement_baseline WHEN EXISTS(SELECT 1 FROM agreement_baseline WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id) BEGIN SELECT RAISE(ABORT,'immutable baseline'); END;
+PRAGMA user_version=12;
+`;
+const migration13 = `
+CREATE TABLE component_handoff (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,component_id TEXT NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,demand_id,component_id),
+ FOREIGN KEY(tenant_id,demand_id) REFERENCES agreement_baseline(tenant_id,demand_id)
+) STRICT;
+CREATE TRIGGER component_handoff_no_update BEFORE UPDATE ON component_handoff BEGIN SELECT RAISE(ABORT,'immutable handoff'); END;
+CREATE TRIGGER component_handoff_no_delete BEFORE DELETE ON component_handoff BEGIN SELECT RAISE(ABORT,'immutable handoff'); END;
+CREATE TRIGGER component_handoff_no_replace BEFORE INSERT ON component_handoff WHEN EXISTS(SELECT 1 FROM component_handoff WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND component_id=NEW.component_id) BEGIN SELECT RAISE(ABORT,'immutable handoff'); END;
+PRAGMA user_version=13;
+`;
+const migration14 = `
+CREATE TABLE consumption_verification (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,demand_id,revision),
+ FOREIGN KEY(tenant_id,demand_id) REFERENCES agreement_baseline(tenant_id,demand_id)
+) STRICT;
+CREATE TRIGGER consumption_verification_no_update BEFORE UPDATE ON consumption_verification BEGIN SELECT RAISE(ABORT,'immutable verification'); END;
+CREATE TRIGGER consumption_verification_no_delete BEFORE DELETE ON consumption_verification BEGIN SELECT RAISE(ABORT,'immutable verification'); END;
+CREATE TRIGGER consumption_verification_no_replace BEFORE INSERT ON consumption_verification WHEN EXISTS(SELECT 1 FROM consumption_verification WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND revision=NEW.revision) BEGIN SELECT RAISE(ABORT,'immutable verification'); END;
+PRAGMA user_version=14;
+`;
+const migration15 = `
+CREATE TABLE component_invalidation (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,verification_revision INTEGER NOT NULL,component_id TEXT NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,demand_id,verification_revision,component_id),
+ FOREIGN KEY(tenant_id,demand_id,verification_revision) REFERENCES consumption_verification(tenant_id,demand_id,revision),
+ FOREIGN KEY(tenant_id,demand_id,component_id) REFERENCES component_handoff(tenant_id,demand_id,component_id)
+) STRICT;
+CREATE TRIGGER component_invalidation_no_update BEFORE UPDATE ON component_invalidation BEGIN SELECT RAISE(ABORT,'immutable invalidation'); END;
+CREATE TRIGGER component_invalidation_no_delete BEFORE DELETE ON component_invalidation BEGIN SELECT RAISE(ABORT,'immutable invalidation'); END;
+CREATE TRIGGER component_invalidation_no_replace BEFORE INSERT ON component_invalidation WHEN EXISTS(SELECT 1 FROM component_invalidation WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND verification_revision=NEW.verification_revision AND component_id=NEW.component_id) BEGIN SELECT RAISE(ABORT,'immutable invalidation'); END;
+PRAGMA user_version=15;
+`;
+const migration16 = `
+CREATE TABLE component_rehandoff (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,component_id TEXT NOT NULL,verification_revision INTEGER NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,demand_id,component_id,verification_revision),
+ FOREIGN KEY(tenant_id,demand_id,verification_revision,component_id) REFERENCES component_invalidation(tenant_id,demand_id,verification_revision,component_id)
+) STRICT;
+CREATE TRIGGER component_rehandoff_no_update BEFORE UPDATE ON component_rehandoff BEGIN SELECT RAISE(ABORT,'immutable repair'); END;
+CREATE TRIGGER component_rehandoff_no_delete BEFORE DELETE ON component_rehandoff BEGIN SELECT RAISE(ABORT,'immutable repair'); END;
+CREATE TRIGGER component_rehandoff_no_replace BEFORE INSERT ON component_rehandoff WHEN EXISTS(SELECT 1 FROM component_rehandoff WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND component_id=NEW.component_id AND verification_revision=NEW.verification_revision) BEGIN SELECT RAISE(ABORT,'immutable repair'); END;
+PRAGMA user_version=16;
+`;
+const migration17 = `
+CREATE TABLE demand_fulfillment (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,verification_revision INTEGER NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,demand_id),
+ FOREIGN KEY(tenant_id,demand_id,verification_revision) REFERENCES consumption_verification(tenant_id,demand_id,revision)
+) STRICT;
+CREATE TRIGGER demand_fulfillment_no_update BEFORE UPDATE ON demand_fulfillment BEGIN SELECT RAISE(ABORT,'immutable fulfillment'); END;
+CREATE TRIGGER demand_fulfillment_no_delete BEFORE DELETE ON demand_fulfillment BEGIN SELECT RAISE(ABORT,'immutable fulfillment'); END;
+CREATE TRIGGER demand_fulfillment_no_replace BEFORE INSERT ON demand_fulfillment WHEN EXISTS(SELECT 1 FROM demand_fulfillment WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id) BEGIN SELECT RAISE(ABORT,'immutable fulfillment'); END;
+PRAGMA user_version=17;
+`;
+/** File path supplied by trusted host configuration, never by a model. */
+export function createSqliteDemandStore(path = './data/requirements.db') {
+  if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
+  if (path !== ':memory:') {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    try { closeSync(openSync(path, 'wx', 0o600)) }
+    catch (error) { if (error.code !== 'EEXIST') throw error }
+  }
+  const db = new DatabaseSync(path)
+  let closed = false
+  let poisoned = false
+  const ensure = () => {
+    if (closed || poisoned) throw new Error('SQLite demand store unavailable')
+  }
+  function transaction(fn) {
+    ensure()
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = fn()
+      db.exec('COMMIT')
+      return result
+    } catch (error) {
+      if (db.isTransaction) {
+        try { db.exec('ROLLBACK') }
+        catch (rollbackError) {
+          poisoned = true
+          throw new AggregateError([error, rollbackError], 'SQLite transaction state unknown')
+        }
+      }
+      throw error
+    }
+  }
+  try {
+    db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;')
+    db.exec('PRAGMA journal_mode = WAL;')
+    transaction(() => {
+      const version = db.prepare('PRAGMA user_version').get().user_version
+      if (version === 0) db.exec(schema)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17) throw new Error('Unsupported requirement database schema: ' + version)
+      if (version < 2) db.exec(migration2)
+      if (version < 3) db.exec(migration3)
+      if (version < 4) db.exec(migration4)
+      if (version < 5) db.exec(migration5)
+      if (version < 6) db.exec(migration6)
+      if (version < 7) db.exec(migration7)
+      if (version < 8) db.exec(migration8)
+      if (version < 9) db.exec(migration9)
+      if (version < 10) db.exec(migration10)
+      if (version < 11) db.exec(migration11)
+      if (version < 12) db.exec(migration12)
+      if (version < 13) db.exec(migration13)
+      if (version < 14) db.exec(migration14)
+      if (version < 15) db.exec(migration15)
+      if (version < 16) db.exec(migration16)
+      if (version < 17) db.exec(migration17)
+    })
+    const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
+    const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
+    const updateDemand = db.prepare('UPDATE demand SET revision=?, document=? WHERE tenant_id=? AND demand_id=? AND revision=?')
+    const getReceipt = db.prepare('SELECT actor_id, fingerprint, response FROM command_receipt WHERE tenant_id=? AND idempotency_key=?')
+    const saveReceipt = db.prepare('INSERT INTO command_receipt(tenant_id,idempotency_key,demand_id,actor_id,fingerprint,response) VALUES(?,?,?,?,?,?)')
+    const appendEvent = db.prepare('INSERT INTO outbox_event(event_id,tenant_id,demand_id,aggregate_revision,document) VALUES(?,?,?,?,?)')
+    const getEvents = db.prepare('SELECT document FROM outbox_event WHERE tenant_id=? AND demand_id=? ORDER BY aggregate_revision')
+    const saveIntake = db.prepare('INSERT INTO initial_intake(tenant_id,demand_id,content) VALUES(?,?,?)')
+    const getIntake = db.prepare('SELECT content FROM initial_intake WHERE tenant_id=? AND demand_id=?')
+    const count = db.prepare('SELECT count(*) AS n FROM outbox_event')
+    const storage = {
+      transaction,
+      getDemand(tenant, id) { ensure(); const row = getDemand.get(tenant,id); return row ? JSON.parse(row.document) : undefined },
+      saveDemand(demand) {
+        const {tenantId, demandId, revision} = demand
+        const doc = JSON.stringify(demand)
+        if (revision === 1) insertDemand.run(tenantId,demandId,revision,doc)
+        else if (updateDemand.run(revision,doc,tenantId,demandId,revision-1).changes !== 1) throw new Error('SQLite revision conflict')
+      },
+      getReceipt(tenant,key) {
+        const row = getReceipt.get(tenant,key)
+        return row ? { actorId: row.actor_id, fingerprint: row.fingerprint, response: JSON.parse(row.response) } : undefined
+      },
+      saveReceipt(tenant,key,receipt) {
+        saveReceipt.run(tenant,key,receipt.response.demand.demandId,receipt.actorId,receipt.fingerprint,JSON.stringify(receipt.response))
+      },
+      appendEvent(event) {
+        appendEvent.run(event.eventId,event.tenantId,event.demandId,event.aggregateRevision,JSON.stringify(event))
+      },
+      saveInitialIntake(tenant,id,intake) { saveIntake.run(tenant,id,JSON.stringify(intake)) },
+      getInitialIntake(tenant,id) { ensure(); const row = getIntake.get(tenant,id); return row ? JSON.parse(row.content) : null },
+      getEvents(tenant,id) { ensure(); return getEvents.all(tenant,id).map(row => JSON.parse(row.document)) },
+      eventCount() { ensure(); return count.get().n },
+    }
+    const domain=createDemandStore(storage)
+    const fail=code=>{throw new DemandCommandError(code)}
+    const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
+    const text=x=>typeof x==='string'&&x.trim().length>0
+    const receipt=(p,r,kind,demandId,execute)=>{
+      if(!text(r.commandId)||!text(r.idempotencyKey))fail('INVALID_INPUT')
+      const fingerprint=hash([kind,p.actorId,r])
+      const old=storage.getReceipt(p.tenantId,r.idempotencyKey)
+      if(old){if(old.actorId!==p.actorId)fail('FORBIDDEN');if(old.fingerprint!==fingerprint)fail('IDEMPOTENCY_CONFLICT');return old.response}
+      const response=execute()
+      saveReceipt.run(p.tenantId,r.idempotencyKey,demandId,p.actorId,fingerprint,JSON.stringify(response))
+      return response
+    }
+    const readRequest=(p,id)=>{
+      const row=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND request_id=?').get(p.tenantId,id)
+      if(!row)fail('NOT_FOUND')
+      const q=JSON.parse(row.document)
+      domain.get(p,q.demandId)
+      if(q.targetActorId!==p.actorId||!p.roles.includes(q.targetRole))fail('FORBIDDEN')
+      return q
+    }
+    const componentState=(d)=>{
+      const initial=db.prepare('SELECT document FROM component_handoff WHERE tenant_id=? AND demand_id=? ORDER BY component_id').all(d.tenantId,d.demandId).map(x=>JSON.parse(x.document))
+      return initial.map(h=>{
+        const id=h.component.id
+        const invalid=db.prepare('SELECT verification_revision,document FROM component_invalidation WHERE tenant_id=? AND demand_id=? AND component_id=? ORDER BY verification_revision DESC LIMIT 1').get(d.tenantId,d.demandId,id)
+        const repair=invalid&&db.prepare('SELECT document FROM component_rehandoff WHERE tenant_id=? AND demand_id=? AND component_id=? AND verification_revision=?').get(d.tenantId,d.demandId,id,invalid.verification_revision)
+        return {componentId:id,handoff:h,invalidation:invalid?JSON.parse(invalid.document):null,repair:repair?JSON.parse(repair.document):null,status:invalid&&!repair?'INVALIDATED':'HANDED_OFF'}
+      })
+    }
+    const event=(d,type,r,payload)=>{
+      const next={...d,revision:d.revision+1}
+      storage.saveDemand(next)
+      storage.appendEvent({eventId:randomUUID(),tenantId:d.tenantId,demandId:d.demandId,aggregateRevision:next.revision,type,occurredAt:new Date().toISOString(),causationId:r.commandId,payload})
+    }
+    const latestObligations=(tenant,id,issueId)=>{
+      const row=db.prepare('SELECT document FROM issue_obligation_set WHERE tenant_id=? AND demand_id=? AND issue_id=? ORDER BY revision DESC LIMIT 1').get(tenant,id,issueId)
+      return row?JSON.parse(row.document):null
+    }
+    const decisionSubject=(p,id,issueId)=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const row=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? AND issue_id=?').get(d.tenantId,id,issueId)
+        if(!row)fail('NOT_FOUND')
+        const issue=JSON.parse(row.document)
+        const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id).n
+        if(issue.intentRevision!==latest)fail('STALE_INTENT')
+        if(d.status!=='ANALYZING'||issue.status!=='VERIFYING')fail('INVALID_TRANSITION')
+        const evidence=db.prepare('SELECT document FROM issue_evidence WHERE tenant_id=? AND demand_id=? AND issue_id=? ORDER BY evidence_id').all(d.tenantId,id,issueId).map(x=>JSON.parse(x.document))
+        const requests=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=? ORDER BY request_id').all(d.tenantId,id).map(x=>JSON.parse(x.document)).filter(q=>q.issueIds.includes(issueId))
+        const obligationSet=latestObligations(d.tenantId,id,issueId)
+        const obligationCheck=obligationSet?checkEvidenceObligations({obligations:obligationSet.obligations,evidence,intentRevision:latest}):null
+        const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,issue,evidence,requests,obligationSet,obligationCheck}
+        return {subject,subjectHash:hash(subject),authorized:false}
+    }
+    const reviewedResolution=(p,id,issueId,decisionId)=>{
+        const current=decisionSubject(p,id,issueId).subject
+        const row=db.prepare('SELECT document FROM issue_review_decision WHERE tenant_id=? AND demand_id=? AND issue_id=? AND decision_id=?').get(current.tenantId,id,issueId,decisionId)
+        if(!row)fail('NOT_FOUND')
+        const decision=JSON.parse(row.document)
+        const blockers=[]
+        if(decision.choice!=='ACCEPT')blockers.push('REVIEW_REJECTED')
+        const {aggregateRevision:reviewRevision,...reviewed}=decision.subject
+        const {aggregateRevision:currentRevision,...actual}=current
+        // Permit exactly the review recording event, not unrelated mutations.
+        if(currentRevision!==reviewRevision+1||hash(reviewed)!==hash(actual))blockers.push('STALE_CONFIRMATION')
+        if(!current.obligationCheck?.allMatched)blockers.push('OBLIGATIONS_UNSATISFIED')
+        if(current.requests.some(q=>q.status==='OPEN'))blockers.push('COLLABORATION_PENDING')
+        if(current.evidence.some(e=>e.intentRevision===current.issue.intentRevision&&e.outcome==='FAIL'))blockers.push('NEGATIVE_EVIDENCE_REVIEW_REQUIRED')
+        return {decisionId,issueId,blockers,reviewEligible:blockers.length===0,authorized:false,canResolve:false}
+    }
+    const baselineSubject=(p,id,revision)=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const row=db.prepare('SELECT document,content_hash,revision FROM agreement_draft_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,id)
+        if(!row)fail('NOT_FOUND')
+        if(row.revision!==revision)fail('STALE_CONFIRMATION')
+        const draft=JSON.parse(row.document)
+        const intent=db.prepare('SELECT revision,content_hash FROM intent_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,id)
+        const issues=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? ORDER BY issue_id').all(d.tenantId,id).map(x=>JSON.parse(x.document))
+        const requests=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=? ORDER BY request_id').all(d.tenantId,id).map(x=>JSON.parse(x.document))
+        const blockers=[]
+        if(d.status!=='READY_FOR_REVIEW')blockers.push('INVALID_TRANSITION')
+        if(!intent||intent.revision!==draft.intentRevision||intent.content_hash!==draft.intentHash)blockers.push('STALE_INTENT')
+        if(issues.some(i=>i.intentRevision!==draft.intentRevision||i.status!=='RESOLVED'||i.authorized!==true||!i.resolution))blockers.push('UNRESOLVED_ISSUES')
+        if(requests.some(q=>q.status==='OPEN'))blockers.push('COLLABORATION_PENDING')
+        // Structural draft checks are not proof of professional sufficiency.
+        blockers.push('FORMAL_SPECIFICATION_VALIDATION_REQUIRED','HUMAN_AUTHORIZATION_REQUIRED')
+        const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,draft,contentHash:row.content_hash,issues,requests}
+        return {subject,subjectHash:hash(subject),blockers,authorized:false}
+    }
+    return {
+      ...domain,
+      // Host-only binding: sessionId must originate from the native runtime,
+      // not from model arguments. One active BP session per demand.
+      bindDemandSession(p,id,sessionId){return transaction(()=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        if(!text(sessionId)||sessionId.length>256)fail('INVALID_INPUT')
+        const existing=db.prepare('SELECT * FROM demand_session WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id)
+        if(existing){
+          if(existing.session_id!==sessionId||existing.actor_id!==p.actorId||existing.project_id!==d.projectId)fail('SESSION_BINDING_CONFLICT')
+        }else{
+          if(db.prepare('SELECT 1 FROM demand_session WHERE session_id=?').get(sessionId))fail('SESSION_BINDING_CONFLICT')
+          db.prepare('INSERT INTO demand_session VALUES(?,?,?,?,?)').run(d.tenantId,id,sessionId,p.actorId,d.projectId)
+        }
+        return {demandId:id,sessionId,projectId:d.projectId}
+      })},
+      getDemandSession(p,id){
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const row=db.prepare('SELECT * FROM demand_session WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id)
+        if(!row)return null
+        if(row.actor_id!==p.actorId||row.project_id!==d.projectId)fail('FORBIDDEN')
+        return {demandId:id,sessionId:row.session_id,projectId:row.project_id}
+      },
+      // Host-only at-least-once delivery. A native receiver must deduplicate
+      // eventId durably before acknowledging; this store cannot promise exactly once.
+      discoverPendingResumeDemands(p,limit=20){return transaction(()=>{
+        if(!p.roles.includes('DATA_BP')||!Array.isArray(p.projectIds)||!p.projectIds.every(x=>typeof x==='string'))fail('FORBIDDEN')
+        if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('INVALID_INPUT')
+        if(!p.projectIds.length)return []
+        const rows=db.prepare(`SELECT b.demand_id FROM demand_session b
+          JOIN outbox_event e ON e.tenant_id=b.tenant_id AND e.demand_id=b.demand_id
+          LEFT JOIN resume_receipt r ON r.event_id=e.event_id
+          WHERE b.tenant_id=? AND b.actor_id=? AND b.project_id IN (SELECT value FROM json_each(?))
+          AND r.event_id IS NULL AND json_extract(e.document,'$.type')='collaboration.responded'
+          AND json_extract(e.document,'$.payload.to')='INVESTIGATING'
+          GROUP BY b.demand_id ORDER BY MIN(e.aggregate_revision),b.demand_id LIMIT ?`).all(p.tenantId,p.actorId,JSON.stringify(p.projectIds),limit)
+        return rows.map(row=>{const d=domain.get(p,row.demand_id);if(d.bpId!==p.actorId)fail('FORBIDDEN');return row.demand_id})
+      })},
+      pendingResumeEvents(p,id,limit=20){return transaction(()=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('INVALID_INPUT')
+        const binding=db.prepare('SELECT * FROM demand_session WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id)
+        if(!binding||binding.actor_id!==p.actorId||binding.project_id!==d.projectId)fail('SESSION_BINDING_REQUIRED')
+        return db.prepare(`SELECT e.document FROM outbox_event e LEFT JOIN resume_receipt r ON r.event_id=e.event_id
+          WHERE e.tenant_id=? AND e.demand_id=? AND r.event_id IS NULL
+          AND json_extract(e.document,'$.type')='collaboration.responded'
+          AND json_extract(e.document,'$.payload.to')='INVESTIGATING'
+          ORDER BY e.aggregate_revision LIMIT ?`).all(d.tenantId,id,limit).map(x=>{
+          const e=JSON.parse(x.document)
+          return {eventId:e.eventId,demandId:id,sessionId:binding.session_id,aggregateRevision:e.aggregateRevision}
+        })
+      })},
+      acknowledgeResume(p,id,eventId,sessionId){return transaction(()=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const binding=db.prepare('SELECT * FROM demand_session WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id)
+        if(!binding||binding.session_id!==sessionId||binding.actor_id!==p.actorId||binding.project_id!==d.projectId)fail('SESSION_BINDING_CONFLICT')
+        const row=db.prepare('SELECT document FROM outbox_event WHERE tenant_id=? AND demand_id=? AND event_id=?').get(d.tenantId,id,eventId)
+        if(!row)fail('NOT_FOUND')
+        const e=JSON.parse(row.document)
+        if(e.type!=='collaboration.responded'||e.payload.to!=='INVESTIGATING')fail('INVALID_RESUME_EVENT')
+        db.prepare('INSERT INTO resume_receipt VALUES(?,?) ON CONFLICT(event_id) DO NOTHING').run(eventId,sessionId)
+        return {eventId,sessionId,acknowledged:true}
+      })},
+      loadDemandState(p,id){return transaction(()=>{
+        const demand=domain.get(p,id)
+        const professional=p.roles.includes('DATA_BP')&&demand.bpId===p.actorId
+        const row=db.prepare('SELECT revision,content_hash,content FROM intent_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(demand.tenantId,id)
+        const intent=row?{revision:row.revision,contentHash:row.content_hash,...JSON.parse(row.content)}:null
+        const requests=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=? ORDER BY request_id').all(demand.tenantId,id).map(x=>JSON.parse(x.document))
+        const collaboration=requests.filter(q=>professional||(q.targetActorId===p.actorId&&p.roles.includes(q.targetRole))).map(q=>({id:q.id,issueIds:q.issueIds,status:q.status,question:q.question,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,stale:q.intentRevision!==undefined&&q.intentRevision!==intent?.revision,...(q.response?{response:q.response}:{})}))
+        // Evidence locators and professional investigation details are not exposed to business users.
+        const issues=professional?db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? ORDER BY issue_id').all(demand.tenantId,id).map(x=>{
+          const issue=JSON.parse(x.document)
+          const evidence=db.prepare('SELECT document FROM issue_evidence WHERE tenant_id=? AND demand_id=? AND issue_id=? ORDER BY evidence_id').all(demand.tenantId,id,issue.id).map(e=>{const v=JSON.parse(e.document);return {evidenceId:v.evidenceId,sourceId:v.sourceId,revision:v.revision,outcome:v.outcome,contentHash:v.contentHash}})
+          return {...issue,stale:issue.intentRevision!==intent?.revision,evidence}
+        }):[]
+        return {demand,intent,issues,collaboration,authorized:false}
+      })},
+      prepareAgreementBaseline(p,id,revision){return transaction(()=>baselineSubject(p,id,revision))},
+      baselineAgreement(p,r,authorize){
+        return transaction(()=>{
+          const d=domain.get(p,r.demandId)
+          if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+          return receipt(p,r,'agreement-baseline',d.demandId,()=>{
+            if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+            const review=baselineSubject(p,r.demandId,r.draftRevision)
+            if(review.subjectHash!==r.subjectHash)fail('STALE_CONFIRMATION')
+            if(review.blockers.some(b=>!['FORMAL_SPECIFICATION_VALIDATION_REQUIRED','HUMAN_AUTHORIZATION_REQUIRED'].includes(b)))fail('AGREEMENT_GATE_REQUIRED')
+            if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
+            const proof=authorize(structuredClone({principal:p,...review}))
+            if(!proof||proof.subjectHash!==review.subjectHash||proof.actorId!==p.actorId||proof.humanConfirmed!==true||proof.specificationValidated!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId))fail('FORBIDDEN')
+            const doc={...review.subject.draft,status:'BASELINED',authorized:true,subjectHash:review.subjectHash,authorizationId:proof.authorizationId,packages:review.subject.draft.packages.map(x=>({...x,authorized:false}))}
+            const contentHash=hash(doc)
+            db.prepare('INSERT INTO agreement_baseline VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.draftRevision,JSON.stringify(doc),contentHash)
+            event({...d,status:'BASELINED'},'agreement.baselined',r,{revision:r.draftRevision,contentHash,authorizationId:proof.authorizationId})
+            return {...doc,contentHash}
+          })
+        })
+      },
+      fulfillDemand(p,r,authorize){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'demand-fulfillment',d.demandId,()=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(d.status!=='HANDED_OFF')fail('INVALID_TRANSITION')
+          const row=db.prepare('SELECT revision,document FROM consumption_verification WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,d.demandId)
+          if(!row||row.revision!==r.verificationRevision)fail('STALE_CONFIRMATION')
+          const verification=JSON.parse(row.document)
+          if(verification.agreementHash!==r.agreementHash)fail('STALE_CONFIRMATION')
+          if(verification.componentStatus!=='PASS'||verification.consumptionStatus!=='PASS')fail('VERIFICATION_FAILED')
+          const currentComponents=componentState(d)
+          if(currentComponents.some(x=>x.status==='INVALIDATED'))fail('COMPONENT_REPAIR_REQUIRED')
+          if(verification.componentStateHash!==hash(currentComponents))fail('STALE_CONFIRMATION')
+          const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:r.agreementHash,verification,currentComponents}
+          const subjectHash=hash(subject)
+          if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
+          const proof=authorize(structuredClone({principal:p,subject,subjectHash}))
+          if(!proof||proof.subjectHash!==subjectHash||proof.actorId!==p.actorId||proof.humanConfirmed!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId))fail('FORBIDDEN')
+          const doc={demandId:d.demandId,agreementHash:r.agreementHash,verificationRevision:row.revision,subjectHash,authorizationId:proof.authorizationId,status:'FULFILLED'}
+          db.prepare('INSERT INTO demand_fulfillment VALUES(?,?,?,?)').run(d.tenantId,d.demandId,row.revision,JSON.stringify(doc))
+          event({...d,status:'FULFILLED'},'requirement.fulfilled',r,doc)
+          return doc
+        })
+      })},
+      getFulfillment(p,id){
+        const d=domain.get(p,id)
+        const row=db.prepare('SELECT document FROM demand_fulfillment WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id)
+        if(!row)fail('NOT_FOUND')
+        return JSON.parse(row.document)
+      },
+      getComponentState(p,id){return transaction(()=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return componentState(d)
+      })},
+      rehandoffComponent(p,r,authorize){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'component-rehandoff',d.demandId,()=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(d.status!=='HANDED_OFF')fail('INVALID_TRANSITION')
+          const state=componentState(d).find(x=>x.componentId===r.componentId)
+          if(!state||state.status!=='INVALIDATED')fail('INVALID_TRANSITION')
+          if(state.invalidation.verificationRevision!==r.verificationRevision||state.handoff.agreementHash!==r.agreementHash)fail('STALE_CONFIRMATION')
+          const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:r.agreementHash,state}
+          const subjectHash=hash(subject)
+          if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
+          const proof=authorize(structuredClone({principal:p,subject,subjectHash}))
+          if(!proof||proof.subjectHash!==subjectHash||proof.actorId!==p.actorId||proof.dependenciesReady!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId)||!text(proof.implementationRef))fail('FORBIDDEN')
+          const doc={componentId:r.componentId,verificationRevision:r.verificationRevision,agreementHash:r.agreementHash,subjectHash,authorizationId:proof.authorizationId,implementationRef:proof.implementationRef,status:'HANDED_OFF'}
+          db.prepare('INSERT INTO component_rehandoff VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.componentId,r.verificationRevision,JSON.stringify(doc))
+          event(d,'component.rehanded_off',r,{componentId:r.componentId,verificationRevision:r.verificationRevision,implementationRef:proof.implementationRef})
+          return doc
+        })
+      })},
+      invalidateComponents(p,r,assess){
+        return transaction(()=>{
+          const d=domain.get(p,r.demandId)
+          if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+          return receipt(p,r,'component-invalidation',d.demandId,()=>{
+            if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+            if(d.status!=='HANDED_OFF')fail('INVALID_TRANSITION')
+            const row=db.prepare('SELECT revision,document FROM consumption_verification WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,d.demandId)
+            if(!row||row.revision!==r.verificationRevision)fail('STALE_CONFIRMATION')
+            const verification=JSON.parse(row.document)
+            if(verification.consumptionStatus!=='FAIL'&&verification.componentStatus==='PASS')fail('INVALID_TRANSITION')
+            const baseline=db.prepare('SELECT document,content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId)
+            if(!baseline||baseline.content_hash!==r.agreementHash||verification.agreementHash!==r.agreementHash)fail('STALE_CONFIRMATION')
+            const handoffs=db.prepare('SELECT document FROM component_handoff WHERE tenant_id=? AND demand_id=? ORDER BY component_id').all(d.tenantId,d.demandId).map(x=>JSON.parse(x.document))
+            const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:r.agreementHash,verification,handoffs}
+            const subjectHash=hash(subject)
+            if(typeof assess!=='function')fail('CAPABILITY_UNAVAILABLE')
+            const proof=assess(structuredClone({principal:p,subject,subjectHash}))
+            if(!proof||proof.subjectHash!==subjectHash||proof.actorId!==p.actorId||!text(proof.evidenceRef)||!Array.isArray(proof.impacts)||!proof.impacts.length)fail('FORBIDDEN')
+            const ids=new Set()
+            for(const impact of proof.impacts){
+              if(!impact||!handoffs.some(h=>h.component.id===impact.componentId)||ids.has(impact.componentId)||!text(impact.reason))fail('INVALID_IMPACT')
+              ids.add(impact.componentId)
+            }
+            if(verification.componentResults.some(x=>x.status==='FAIL'&&!ids.has(x.componentId)))fail('INVALID_IMPACT')
+            const records=proof.impacts.map(x=>({componentId:x.componentId,reason:x.reason,verificationRevision:row.revision,agreementHash:r.agreementHash,subjectHash,evidenceRef:proof.evidenceRef,status:'INVALIDATED'}))
+            for(const doc of records)db.prepare('INSERT INTO component_invalidation VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,row.revision,doc.componentId,JSON.stringify(doc))
+            event(d,'component.invalidated',r,{verificationRevision:row.revision,componentIds:[...ids],agreementHash:r.agreementHash})
+            return records
+          })
+        })
+      },
+      listComponentInvalidations(p,id){
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return db.prepare('SELECT document FROM component_invalidation WHERE tenant_id=? AND demand_id=? ORDER BY verification_revision,component_id').all(d.tenantId,id).map(x=>JSON.parse(x.document))
+      },
+      recordConsumptionVerification(p,r,verify){
+        return transaction(()=>{
+          const d=domain.get(p,r.demandId)
+          if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+          return receipt(p,r,'consumption-verification',d.demandId,()=>{
+            if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+            if(d.status!=='HANDED_OFF')fail('INVALID_TRANSITION')
+            const row=db.prepare('SELECT document,content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId)
+            if(!row||row.content_hash!==r.agreementHash)fail('STALE_CONFIRMATION')
+            const baseline=JSON.parse(row.document)
+            const handoffs=db.prepare('SELECT document FROM component_handoff WHERE tenant_id=? AND demand_id=? ORDER BY component_id').all(d.tenantId,d.demandId).map(x=>JSON.parse(x.document))
+            const currentComponents=componentState(d)
+            if(currentComponents.some(x=>x.status==='INVALIDATED'))fail('COMPONENT_REPAIR_REQUIRED')
+            const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:row.content_hash,baseline,handoffs,currentComponents}
+            const subjectHash=hash(subject)
+            if(typeof verify!=='function')fail('CAPABILITY_UNAVAILABLE')
+            const proof=verify(structuredClone({principal:p,subject,subjectHash}))
+            if(!proof||proof.subjectHash!==subjectHash||proof.independent!==true||proof.sourcesCurrent!==true||!text(proof.evidenceRef))fail('FORBIDDEN')
+            const results=proof.componentResults
+            if(!Array.isArray(results)||results.length!==baseline.components.length||new Set(results.map(x=>x?.componentId)).size!==results.length||!baseline.components.every(c=>results.some(x=>x?.componentId===c.id&&['PASS','FAIL'].includes(x.status))))fail('INVALID_VERIFICATION_INPUT')
+            let comparison
+            try{comparison=compareConsumption({expected:proof.expected,actual:proof.actual,keys:proof.keys,componentResults:results})}catch{fail('INVALID_VERIFICATION_INPUT')}
+            const revision=db.prepare('SELECT coalesce(max(revision),0)+1 AS n FROM consumption_verification WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
+            const doc={revision,agreementHash:row.content_hash,subjectHash,componentStateHash:hash(currentComponents),evidenceRef:proof.evidenceRef,inputHash:hash([proof.expected,proof.actual,proof.keys,results]),componentResults:results,...comparison,authorized:false}
+            db.prepare('INSERT INTO consumption_verification VALUES(?,?,?,?)').run(d.tenantId,d.demandId,revision,JSON.stringify(doc))
+            event(d,comparison.consumptionStatus==='FAIL'?'counterexample.reported':'consumption.verified',r,{revision,agreementHash:row.content_hash,consumptionStatus:comparison.consumptionStatus,componentStatus:comparison.componentStatus})
+            return doc
+          })
+        })
+      },
+      listConsumptionVerifications(p,id){
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return db.prepare('SELECT document FROM consumption_verification WHERE tenant_id=? AND demand_id=? ORDER BY revision').all(d.tenantId,id).map(x=>JSON.parse(x.document))
+      },
+      handoffComponent(p,r,authorize){
+        return transaction(()=>{
+          const d=domain.get(p,r.demandId)
+          if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+          return receipt(p,r,'component-handoff',d.demandId,()=>{
+            if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+            if(!['BASELINED','HANDED_OFF'].includes(d.status))fail('INVALID_TRANSITION')
+            const row=db.prepare('SELECT document,content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId)
+            if(!row||row.content_hash!==r.agreementHash)fail('STALE_CONFIRMATION')
+            const baseline=JSON.parse(row.document)
+            const component=baseline.components.find(c=>c.id===r.componentId)
+            if(!component)fail('NOT_FOUND')
+            if(db.prepare('SELECT 1 FROM component_handoff WHERE tenant_id=? AND demand_id=? AND component_id=?').get(d.tenantId,d.demandId,r.componentId))fail('ALREADY_HANDED_OFF')
+            const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:row.content_hash,component,packages:baseline.packages.filter(x=>x.componentId===component.id)}
+            const subjectHash=hash(subject)
+            if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
+            const proof=authorize(structuredClone({principal:p,subject,subjectHash}))
+            if(!proof||proof.subjectHash!==subjectHash||proof.actorId!==p.actorId||proof.dependenciesReady!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId)||!text(proof.ownerRole))fail('FORBIDDEN')
+            const doc={...subject,subjectHash,authorizationId:proof.authorizationId,ownerRole:proof.ownerRole,packages:subject.packages.map(x=>({...x,authorized:true})),authorized:true,status:'HANDED_OFF'}
+            db.prepare('INSERT INTO component_handoff VALUES(?,?,?,?)').run(d.tenantId,d.demandId,component.id,JSON.stringify(doc))
+            const count=db.prepare('SELECT count(*) AS n FROM component_handoff WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
+            event({...d,status:count===baseline.components.length?'HANDED_OFF':d.status},'component.handed_off',r,{componentId:component.id,agreementHash:row.content_hash,authorizationId:proof.authorizationId})
+            return doc
+          })
+        })
+      },
+      listComponentHandoffs(p,id){
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return db.prepare('SELECT document FROM component_handoff WHERE tenant_id=? AND demand_id=? ORDER BY component_id').all(d.tenantId,id).map(x=>JSON.parse(x.document))
+      },
+      getAgreementBaseline(p,id){
+        const d=domain.get(p,id)
+        const row=db.prepare('SELECT document,content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id)
+        if(!row)fail('NOT_FOUND')
+        return {...JSON.parse(row.document),contentHash:row.content_hash}
+      },
+      saveAgreementDraft(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'agreement-draft',d.demandId,()=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(!['ANALYZING','READY_FOR_REVIEW'].includes(d.status))fail('INVALID_TRANSITION')
+          const intent=db.prepare('SELECT revision,content_hash,content FROM intent_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,d.demandId)
+          if(!intent||intent.revision!==r.intentRevision||intent.content_hash!==r.intentHash)fail('STALE_INTENT')
+          let packages
+          try{packages=deriveDraftPackages(r.components)}catch{fail('INVALID_COMPONENTS')}
+          const components=r.components.map(({id,type,action,workScope,specification})=>({id,type,action,workScope,specification:structuredClone(specification)}))
+          const revision=db.prepare('SELECT coalesce(max(revision),0)+1 AS n FROM agreement_draft_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
+          const doc={demandId:d.demandId,revision,intentRevision:intent.revision,intentHash:intent.content_hash,consumptionRequirements:JSON.parse(intent.content).consumptionRequirements,components,packages,authorId:p.actorId,status:'DRAFT',authorized:false}
+          const contentHash=hash(doc)
+          db.prepare('INSERT INTO agreement_draft_revision VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,revision,JSON.stringify(doc),contentHash)
+          event(d,'agreement.draft_updated',r,{revision,contentHash})
+          return {...doc,contentHash}
+        })
+      })},
+      getAgreementDraft(p,id,revision){
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const row=db.prepare('SELECT document,content_hash FROM agreement_draft_revision WHERE tenant_id=? AND demand_id=? AND revision=?').get(d.tenantId,id,revision)
+        if(!row)fail('NOT_FOUND')
+        return {...JSON.parse(row.document),contentHash:row.content_hash}
+      },
+      saveIntentDraft(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'intent-draft',d.demandId,()=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(d.status!=='ANALYZING')fail('INVALID_TRANSITION')
+          const i=r.intent
+          if(!i||!text(i.goal)||!Array.isArray(i.consumptionRequirements)||!i.consumptionRequirements.length||!i.consumptionRequirements.every(x=>x&&text(x.scenario)))fail('INVALID_INTENT_DRAFT')
+          const intake=domain.getInitialIntake(p,d.demandId)
+          if(!intake)fail('MISSING_INTAKE')
+          const revision=db.prepare('SELECT coalesce(max(revision),0)+1 AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
+          const content={goal:i.goal,consumptionRequirements:i.consumptionRequirements.map(x=>({scenario:x.scenario})),intakeHash:hash(intake),authorId:p.actorId,status:'DRAFT',authorized:false}
+          const contentHash=hash(content)
+          db.prepare('INSERT INTO intent_revision VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,revision,JSON.stringify(content),contentHash)
+          event(d,'intent.updated',r,{revision,contentHash})
+          return {demandId:d.demandId,revision,contentHash,...content}
+        })
+      })},
+      getIntentDraft(p,id,revision){
+        const d=domain.get(p,id)
+        const row=db.prepare('SELECT * FROM intent_revision WHERE tenant_id=? AND demand_id=? AND revision=?').get(d.tenantId,id,revision)
+        if(!row)fail('NOT_FOUND')
+        return {demandId:id,revision,contentHash:row.content_hash,...JSON.parse(row.content)}
+      },
+      reportIssueDraft(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'issue-draft',d.demandId,()=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(d.status!=='ANALYZING')fail('INVALID_TRANSITION')
+          if(!text(r.issueId)||!text(r.question)||!Number.isSafeInteger(r.intentRevision)||r.intentRevision<1||!text(r.intentHash))fail('INVALID_ISSUE_DRAFT')
+          const intent=db.prepare('SELECT revision,content_hash FROM intent_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,d.demandId)
+          if(!intent||intent.revision!==r.intentRevision||intent.content_hash!==r.intentHash)fail('STALE_INTENT')
+          if(db.prepare('SELECT 1 FROM issue_draft WHERE tenant_id=? AND demand_id=? AND issue_id=?').get(d.tenantId,d.demandId,r.issueId))fail('ISSUE_EXISTS')
+          const issue={id:r.issueId,demandId:d.demandId,intentRevision:r.intentRevision,intentHash:r.intentHash,question:r.question,status:'OPEN',revision:1,authorId:p.actorId,authorized:false}
+          db.prepare('INSERT INTO issue_draft VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.issueId,r.intentRevision,JSON.stringify(issue))
+          event(d,'issue.opened',r,{issueId:r.issueId,intentRevision:r.intentRevision})
+          return issue
+        })
+      })},
+      // Read-only preflight. This is not a formal resolution decision.
+      inspectIssueResolution(p,id,issueId){return transaction(()=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const row=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? AND issue_id=?').get(d.tenantId,id,issueId)
+        if(!row)fail('NOT_FOUND')
+        const issue=JSON.parse(row.document)
+        const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id).n
+        const evidence=db.prepare('SELECT document FROM issue_evidence WHERE tenant_id=? AND demand_id=? AND issue_id=?').all(d.tenantId,id,issueId).map(x=>JSON.parse(x.document))
+        const requests=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=?').all(d.tenantId,id).map(x=>JSON.parse(x.document)).filter(q=>q.issueIds.includes(issueId))
+        const blockers=[]
+        if(d.status!=='ANALYZING'||issue.status!=='VERIFYING')blockers.push('INVALID_TRANSITION')
+        if(issue.intentRevision!==latest)blockers.push('STALE_INTENT')
+        if(requests.some(q=>q.status==='OPEN'))blockers.push('COLLABORATION_PENDING')
+        if(!evidence.some(e=>e.intentRevision===latest&&e.outcome==='PASS'&&e.assurance==='INDEPENDENT_CHECK'))blockers.push('PASS_EVIDENCE_MISSING')
+        if(evidence.some(e=>e.intentRevision===latest&&e.outcome==='FAIL'))blockers.push('NEGATIVE_EVIDENCE_REVIEW_REQUIRED')
+        // Neither a generic PASS nor a collaboration answer proves all obligations.
+        blockers.push('TYPED_OBLIGATION_DECISION_REQUIRED')
+        return {demandId:id,issueId,aggregateRevision:d.revision,issueRevision:issue.revision,intentRevision:latest,blockers,canResolve:false,authorized:false}
+      })},
+      saveIssueObligations(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'issue-obligations',d.demandId,()=>{
+          const current=decisionSubject(p,r.demandId,r.issueId)
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          const intentRevision=current.subject.issue.intentRevision
+          try{checkEvidenceObligations({obligations:r.obligations,evidence:[],intentRevision})}catch{fail('INVALID_INPUT')}
+          const obligations=r.obligations.map(({id,sourceId,sourceRevision,method})=>({id,sourceId,sourceRevision,method}))
+          const revision=(current.subject.obligationSet?.revision??0)+1
+          const doc={revision,intentRevision,obligations,authorId:p.actorId,authorized:false}
+          db.prepare('INSERT INTO issue_obligation_set VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.issueId,revision,JSON.stringify(doc))
+          event(d,'issue.obligations_updated',r,{issueId:r.issueId,revision})
+          return doc
+        })
+      })},
+      prepareIssueDecision(p,id,issueId){return transaction(()=>decisionSubject(p,id,issueId))},
+      recordIssueReview(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'issue-review',d.demandId,()=>{
+          if(!text(r.decisionId)||!text(r.issueId)||!text(r.reason)||!['ACCEPT','REJECT'].includes(r.choice))fail('INVALID_INPUT')
+          const current=decisionSubject(p,r.demandId,r.issueId)
+          if(current.subjectHash!==r.subjectHash||d.revision!==r.expectedRevision)fail('STALE_CONFIRMATION')
+          const doc={decisionId:r.decisionId,subject:current.subject,subjectHash:current.subjectHash,choice:r.choice,reason:r.reason,actorId:p.actorId,recordedAt:new Date().toISOString(),authorized:false}
+          db.prepare('INSERT INTO issue_review_decision VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.issueId,r.decisionId,JSON.stringify(doc))
+          event(d,'issue.review_recorded',r,{issueId:r.issueId,decisionId:r.decisionId,choice:r.choice,subjectHash:r.subjectHash})
+          return doc
+        })
+      })},
+      getIssueReview(p,id,decisionId){return transaction(()=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const row=db.prepare('SELECT document FROM issue_review_decision WHERE tenant_id=? AND demand_id=? AND decision_id=?').get(d.tenantId,id,decisionId)
+        if(!row)fail('NOT_FOUND')
+        return JSON.parse(row.document)
+      })},
+      // Host-side resolution eligibility only: human authorization and live source
+      // verification remain mandatory before a formal state transition.
+      inspectReviewedResolution(p,id,issueId,decisionId){return transaction(()=>reviewedResolution(p,id,issueId,decisionId))},
+      // Host-only, synchronous trusted authorization/revalidation inside the transaction.
+      // External network verification must be performed before this call; the host
+      // must validate a current scoped attestation here. No model tool registration.
+      resolveReviewedIssue(p,r,authorize){
+        return transaction(()=>{
+          const d=domain.get(p,r.demandId)
+          if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+          return receipt(p,r,'issue-resolution',d.demandId,()=>{
+            if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+            const check=reviewedResolution(p,r.demandId,r.issueId,r.decisionId)
+            if(!check.reviewEligible)fail('ISSUE_GATE_REQUIRED')
+            const current=decisionSubject(p,r.demandId,r.issueId)
+            if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
+            const proof=authorize(structuredClone({principal:p,decisionId:r.decisionId,...current}))
+            if(!proof||proof.subjectHash!==current.subjectHash||proof.actorId!==p.actorId||proof.decisionId!==r.decisionId||proof.humanConfirmed!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId))fail('FORBIDDEN')
+            const issue=current.subject.issue
+            const next={...issue,status:'RESOLVED',revision:issue.revision+1,resolution:{decisionId:r.decisionId,subjectHash:current.subjectHash,authorizationId:proof.authorizationId},authorized:true}
+            db.prepare('UPDATE issue_draft SET document=? WHERE tenant_id=? AND demand_id=? AND issue_id=?').run(JSON.stringify(next),d.tenantId,d.demandId,issue.id)
+            event(d,'issue.transitioned',r,{issueId:issue.id,from:issue.status,to:next.status,issueRevision:next.revision,decisionId:r.decisionId,authorizationId:proof.authorizationId})
+            return next
+          })
+        })
+      },
+      advanceIssue(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'issue-transition',d.demandId,()=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(d.status!=='ANALYZING')fail('INVALID_TRANSITION')
+          const row=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? AND issue_id=?').get(d.tenantId,d.demandId,r.issueId)
+          if(!row)fail('NOT_FOUND')
+          const issue=JSON.parse(row.document)
+          const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
+          if(issue.intentRevision!==latest)fail('STALE_INTENT')
+          if(issue.revision!==r.expectedIssueRevision)fail('REVISION_CONFLICT')
+          if(!mayTransition('Issue',issue.status,r.next)||!text(r.reason))fail('INVALID_TRANSITION')
+          // Formal resolution and exceptional dispositions require a future typed
+          // obligation/decision gate; a generic PASS is not sufficient.
+          if(['RESOLVED','DEFERRED','NOT_APPLICABLE','WAITING_DECISION'].includes(r.next))fail('ISSUE_GATE_REQUIRED')
+          const requests=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=?').all(d.tenantId,d.demandId).map(x=>JSON.parse(x.document))
+          if(requests.some(q=>q.status==='OPEN'&&q.issueIds.includes(issue.id)))fail('COLLABORATION_PENDING')
+          const next={...issue,status:r.next,revision:issue.revision+1,authorized:false}
+          db.prepare('UPDATE issue_draft SET document=? WHERE tenant_id=? AND demand_id=? AND issue_id=?').run(JSON.stringify(next),d.tenantId,d.demandId,issue.id)
+          event(d,'issue.transitioned',r,{issueId:issue.id,from:issue.status,to:next.status,issueRevision:next.revision,reason:r.reason,actorId:p.actorId})
+          return next
+        })
+      })},
+      listIssueDrafts(p,id){
+        const d=domain.get(p,id)
+        const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id).n
+        return db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? ORDER BY issue_id').all(d.tenantId,id).map(row=>{const issue=JSON.parse(row.document);return {...issue,stale:issue.intentRevision!==latest}})
+      },
+      async verifyIssueEvidence(p,r,verifier,signal){
+        p=structuredClone(p);r=structuredClone(r)
+        const check=()=>{
+          const d=domain.get(p,r.demandId)
+          if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+          if(!text(r.evidenceId)||!text(r.issueId)||!text(r.commandId)||!text(r.idempotencyKey))fail('INVALID_INPUT')
+          return d
+        }
+        const currentIssue=d=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(d.status!=='ANALYZING')fail('INVALID_TRANSITION')
+          const row=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? AND issue_id=?').get(d.tenantId,d.demandId,r.issueId)
+          if(!row)fail('NOT_FOUND')
+          const issue=JSON.parse(row.document)
+          const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
+          if(issue.intentRevision!==latest)fail('STALE_INTENT')
+          return issue
+        }
+        const d=check()
+        const old=storage.getReceipt(p.tenantId,r.idempotencyKey)
+        if(old)return transaction(()=>receipt(p,r,'verify-issue',check().demandId,()=>{throw Error('RECEIPT_MISSING')}))
+        currentIssue(d)
+        const evidence=await verifyCandidate({candidate:r.candidate,principal:structuredClone(p),demandId:d.demandId,verifier,signal})
+        signal?.throwIfAborted()
+        return transaction(()=>{
+          const fresh=check()
+          return receipt(p,r,'verify-issue',fresh.demandId,()=>{
+            const issue=currentIssue(fresh)
+            const doc={...evidence,evidenceId:r.evidenceId,issueId:issue.id,intentRevision:issue.intentRevision,authorized:false}
+            db.prepare('INSERT INTO issue_evidence VALUES(?,?,?,?,?)').run(fresh.tenantId,fresh.demandId,issue.id,r.evidenceId,JSON.stringify(doc))
+            event(fresh,'evidence.recorded',r,{issueId:issue.id,evidenceId:r.evidenceId,outcome:doc.outcome})
+            return doc
+          })
+        })
+      },
+      listIssueEvidence(p,id,issueId){
+        const d=domain.get(p,id)
+        return db.prepare('SELECT document FROM issue_evidence WHERE tenant_id=? AND demand_id=? AND issue_id=? ORDER BY evidence_id').all(d.tenantId,id,issueId).map(row=>JSON.parse(row.document))
+      },
+      requestIssueCollaboration(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'issue-collaboration',d.demandId,()=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(d.status!=='ANALYZING')fail('INVALID_TRANSITION')
+          if(!text(r.issueId)||!text(r.requestId)||!text(r.reason))fail('INVALID_INPUT')
+          const row=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? AND issue_id=?').get(d.tenantId,d.demandId,r.issueId)
+          if(!row)fail('NOT_FOUND')
+          const issue=JSON.parse(row.document)
+          const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
+          if(issue.intentRevision!==latest)fail('STALE_INTENT')
+          const existing=db.prepare('SELECT document FROM review_request WHERE tenant_id=? AND demand_id=?').all(d.tenantId,d.demandId).map(x=>JSON.parse(x.document))
+          if(existing.some(q=>q.status==='OPEN'&&q.issueIds.includes(issue.id)))fail('COLLABORATION_ALREADY_OPEN')
+          if(!['OPEN','INVESTIGATING'].includes(issue.status))fail('ISSUE_NOT_OPEN')
+          const waiting={...issue,status:'WAITING_DECISION',revision:issue.revision+(issue.status==='OPEN'?2:1)}
+          const subject={issueId:issue.id,issueRevision:waiting.revision,intentRevision:issue.intentRevision,intentHash:issue.intentHash,question:issue.question,reason:r.reason}
+          const q={...bindQuestion(d,{id:r.requestId,question:issue.question,targetRole:r.targetRole,issueIds:[issue.id]},{revision:d.revision,contentHash:hash(subject)}),intentRevision:issue.intentRevision,issueRevision:waiting.revision,reason:r.reason,authorized:false}
+          db.prepare('INSERT INTO review_snapshot VALUES(?,?,?,?)').run(d.tenantId,d.demandId,r.requestId,JSON.stringify(subject))
+          db.prepare('INSERT INTO review_request VALUES(?,?,?,?)').run(d.tenantId,q.id,d.demandId,JSON.stringify(q))
+          db.prepare('UPDATE issue_draft SET document=? WHERE tenant_id=? AND demand_id=? AND issue_id=?').run(JSON.stringify(waiting),d.tenantId,d.demandId,issue.id)
+          event(d,'collaboration.requested',r,{requestIds:[q.id],subjectHash:q.subjectHash,issueId:issue.id,from:issue.status,to:waiting.status,issueRevision:waiting.revision})
+          return q
+        })
+      })},
+      openAnalysisReview(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'review',d.demandId,()=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(!['ANALYZING','READY_FOR_REVIEW'].includes(d.status))fail('INVALID_TRANSITION')
+          if(!text(r.analysisId)||!r.analysis||typeof r.analysis!=='object'||Array.isArray(r.analysis)||!Array.isArray(r.questions)||!r.questions.length)fail('INVALID_INPUT')
+          const subjectHash=hash(r.analysis)
+          const requests=r.questions.map(q=>bindQuestion(d,q,{revision:d.revision,contentHash:subjectHash}))
+          db.prepare('INSERT INTO review_snapshot VALUES(?,?,?,?)').run(d.tenantId,d.demandId,r.analysisId,JSON.stringify(r.analysis))
+          for(const q of requests)db.prepare('INSERT INTO review_request VALUES(?,?,?,?)').run(d.tenantId,q.id,d.demandId,JSON.stringify(q))
+          event(d,'collaboration.requested',r,{requestIds:requests.map(q=>q.id),subjectHash})
+          return {analysisId:r.analysisId,demandId:d.demandId,subjectRevision:d.revision,subjectHash,requestCount:requests.length,authorized:false,stage:'AWAITING_COLLABORATION'}
+        })
+      })},
+      getCollaboration(p,id){ensure();return readRequest(p,id)},
+      answerCollaboration(p,r){return transaction(()=>{
+        const q=readRequest(p,r.requestId)
+        const d=domain.get(p,q.demandId)
+        return receipt(p,r,'answer',d.demandId,()=>{
+          if(q.intentRevision!==undefined){
+            const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
+            if(q.intentRevision!==latest||!['ANALYZING','READY_FOR_REVIEW'].includes(d.status))fail('STALE_CONFIRMATION')
+          }
+          const answer=answerQuestion(q,p,r)
+          if(q.issueRevision!==undefined){
+            const row=db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? AND issue_id=?').get(d.tenantId,d.demandId,q.issueIds[0])
+            if(!row)fail('STALE_CONFIRMATION')
+            const issue=JSON.parse(row.document)
+            if(issue.status!=='WAITING_DECISION'||issue.revision!==q.issueRevision)fail('STALE_CONFIRMATION')
+            const next={...issue,status:'INVESTIGATING',revision:issue.revision+1}
+            db.prepare('UPDATE issue_draft SET document=? WHERE tenant_id=? AND demand_id=? AND issue_id=?').run(JSON.stringify(next),d.tenantId,d.demandId,issue.id)
+          }
+          db.prepare('UPDATE review_request SET document=? WHERE tenant_id=? AND request_id=?').run(JSON.stringify(answer),p.tenantId,q.id)
+          event(d,'collaboration.responded',r,{requestId:q.id,subjectHash:q.subjectHash,...(q.issueRevision!==undefined?{issueId:q.issueIds[0],from:'WAITING_DECISION',to:'INVESTIGATING',issueRevision:q.issueRevision+1}:{})})
+          return answer
+        })
+      })},
+      close() { if (!closed) { db.close(); closed = true } },
+    }
+  } catch (error) {
+    db.close()
+    throw error
+  }
+}

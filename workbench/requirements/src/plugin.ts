@@ -1,0 +1,181 @@
+/** Native Cordis diagnostics; explicitly opted-in headless fixture composition. */
+import type { Context } from '@deepseek-ai/cordis'
+import { isAbsolute } from 'node:path'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { inspectPlan } from './domain.mjs'
+
+export const name = 'data-workbench-requirement-diagnostics'
+export const inject = ['tools']
+
+interface LocalConfig {
+  mode?: 'LOCAL_FIXTURE'
+  databasePath?: string
+  role?: 'BUSINESS' | 'DATA_BP'
+  syntheticContext?: boolean
+}
+interface LocalFixtureService {
+  readonly mode: 'LOCAL_FIXTURE'
+  submit(request: unknown): Promise<unknown>
+  getAgreementDraft(request: unknown): Promise<unknown>
+  claim(request: unknown): Promise<unknown>
+  bindDemandSession(request: unknown): Promise<unknown>
+  recoverLiveSessions(): Promise<unknown>
+  getDemandSession(request: unknown): Promise<unknown>
+  getCollaboration(request: unknown): Promise<unknown>
+  answerCollaboration(request: unknown): Promise<unknown>
+  pendingResumeEvents(request: unknown): Promise<unknown>
+  discoverPendingResumeDemands(request: unknown): Promise<unknown>
+}
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    workbenchLocal: LocalFixtureService
+  }
+}
+
+/** Mount only diagnostics by default. Local fixture is a trusted single-user
+ * headless composition, never a production identity provider or public API. */
+export async function apply(ctx: Context, config: LocalConfig = {}): Promise<void> {
+  if (config.mode !== undefined) {
+    const profile = ctx.get('profileContext') as {name?: string} | undefined
+    if (config.mode !== 'LOCAL_FIXTURE' || profile?.name !== 'headless'
+      || (config.role !== undefined && !['BUSINESS','DATA_BP'].includes(config.role))
+      || typeof config.databasePath !== 'string' || !isAbsolute(config.databasePath)) {
+      throw new Error('INVALID_LOCAL_FIXTURE_COMPOSITION')
+    }
+    const { createSqliteReviewGateway } = await import('./sqlite-gateway.mjs')
+    const { createRequirementAnalysisPlugin } = await import('./analysis-tool.ts')
+    const { createNativeGatewayAdapter } = await import('./native-gateway-adapter.ts')
+    const role = config.role ?? 'BUSINESS'
+    const principal = Object.freeze({
+      tenantId: 'local-fixture', actorId: role === 'DATA_BP' ? 'local-bp' : 'local-business', roles: Object.freeze([role]), projectIds: Object.freeze(['local-project']),
+    })
+    // The gateway accepts only this private in-process host capability.
+    // No model argument or service request can supply a principal.
+    const hostCapability = Object.freeze({})
+    const gateway = createSqliteReviewGateway({
+      path: config.databasePath,
+      authenticate: (context: unknown) => context === hostCapability ? principal : null,
+      ...(role==='DATA_BP'&&config.syntheticContext===true?{verifier:(await import('./fixture-verifier.mjs')).verifyFixtureSource}:{}),
+    })
+    ctx.effect(() => () => gateway.close(), 'workbench.localFixture.close')
+    if(role==='DATA_BP') {
+      const {professionalSkill}=await import('./professional-skill.ts')
+      ctx.inject(['skills'], native => {
+        const registry=native.get('skills') as {register(skill:typeof professionalSkill):()=>void}
+        native.effect(()=>registry.register(professionalSkill),'workbench.professionalSkill')
+      })
+    }
+    const connector=config.syntheticContext===true
+      ? (await import('./fixture-context.mjs')).createFixtureContext()
+      : {async search({signal}:{signal?:AbortSignal}){signal?.throwIfAborted();return []}}
+    await ctx.plugin(createRequirementAnalysisPlugin({
+      connector,
+      ...(role==='DATA_BP'&&config.syntheticContext===true
+        ? {profileData:(await import('./fixture-data-profile.mjs')).profileFixtureSource,trialData:(await import('./fixture-data-profile.mjs')).trialFixtureContracts}
+        : {}),
+      resolvePrincipal: () => principal,
+      ...(() => {
+        const adapter = createNativeGatewayAdapter(gateway, actor =>
+          actor.tenantId === principal.tenantId && actor.actorId === principal.actorId
+          && actor.roles.length === 1 && actor.roles[0] === role ? hostCapability : null)
+        const {loadDemandState,loadInitialIntake,verifyIssue,...professional}=adapter
+        // Only the explicit synthetic composition has a fixture oracle.
+        return role === 'DATA_BP' ? {loadDemandState,loadInitialIntake,...professional,...(config.syntheticContext===true?{verifyIssue}:{})} : {loadDemandState,loadInitialIntake}
+      })(),
+    }))
+    const {createResumeRecovery,createResumeWakeController} = await import('./resume-dispatch.mjs')
+    const {createNativeResumeReceiver} = await import('./native-resume-receiver.mjs')
+    // Local fixture only: never adopt an arbitrary persisted session.
+    const ownedSessions = new Set<string>()
+    let recovery: (()=>Promise<unknown>) | undefined
+    let isLive: ((sessionId:string)=>boolean) | undefined
+    if(role==='DATA_BP')ctx.inject(['agents','sessions'], native => {
+      const receiver = createNativeResumeReceiver({
+        agents:native.agents,sessions:native.sessions,
+        resumeOptions:async()=>{throw Error('LIVE_SESSION_REQUIRED')},
+        retainHandle:()=>{throw Error('LIVE_SESSION_REQUIRED')},
+      })
+      const recover = createResumeRecovery({gateway,deliver:async (event, options) => {
+        if(!ownedSessions.has(event.sessionId))throw Error('SESSION_NOT_OWNED')
+        return receiver(event,options)
+      }})
+      isLive=sessionId=>native.agents.list().some(agent=>agent.session.id===sessionId)
+      const controller=createResumeWakeController({recover,context:hostCapability})
+      recovery=controller.wake
+      native.effect(()=>async()=>{
+        recovery=undefined
+        isLive=undefined
+        ownedSessions.clear()
+        await controller.close()
+      },'workbench.nativeRecovery.clear')
+    })
+    ctx.provide('workbenchLocal', Object.freeze({
+      mode: 'LOCAL_FIXTURE' as const,
+      submit: (request: unknown) => gateway.submitDemand(hostCapability, request),
+      bindDemandSession: async (request: unknown) => {
+        if(role!=='DATA_BP')throw Error('FORBIDDEN')
+        const {demandId,sessionId}=(request ?? {}) as {demandId?:string;sessionId?:string}
+        if(!sessionId||!isLive?.(sessionId))throw Error('LIVE_SESSION_REQUIRED')
+        const result=await gateway.bindDemandSession(hostCapability,{demandId,sessionId})
+        ownedSessions.add(sessionId)
+        return result
+      },
+      recoverLiveSessions: async () => {
+        if(role!=='DATA_BP')throw Error('FORBIDDEN')
+        if(!recovery)throw Error('NATIVE_RECOVERY_UNAVAILABLE')
+        return recovery()
+      },
+      getAgreementDraft: (request: unknown) => gateway.getAgreementDraft(hostCapability, request),
+      getDemandSession: (request: unknown) => gateway.getDemandSession(hostCapability, request),
+      getCollaboration: (request: unknown) => gateway.getCollaboration(hostCapability, request),
+      answerCollaboration: (request: unknown) => gateway.answerCollaboration(hostCapability, request),
+      pendingResumeEvents: (request: unknown) => gateway.pendingResumeEvents(hostCapability, request),
+      discoverPendingResumeDemands: (request: unknown) => gateway.discoverPendingResumeDemands(hostCapability, request),
+      claim: (request: unknown) => {
+        if (!request || typeof request !== 'object') throw Error('INVALID_INPUT')
+        const {demandId,expectedRevision,commandId,idempotencyKey} = request as Record<string,unknown>
+        return gateway.advanceDemand(hostCapability, {demandId,expectedRevision,commandId,idempotencyKey,next:'ANALYZING'})
+      },
+    }))
+  }
+
+  ctx.tools.register(defineTool({
+    name: 'requirement_plan_diagnostics',
+    description: 'Inspect a multi-form requirement delivery proposal. Local diagnostics only; NOT an authorization, Agreement baseline or acceptance decision.',
+    parameters: {
+      planJson: {
+        type: 'string',
+        required: true,
+        description: 'JSON with components, consumptionIds, gapIds and obligationIds; do not include secrets or raw enterprise data.'
+      }
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }]
+    },
+    isConcurrencySafe: () => true,
+    async execute({ planJson }) {
+      if (Buffer.byteLength(planJson, 'utf8') > 131072) {
+        return JSON.stringify({
+          kind: 'NON_AUTHORITATIVE_DIAGNOSTIC',
+          errors: ['INPUT_TOO_LARGE'],
+          workPackages: [],
+          planConsistent: false,
+          canCommit: false
+        })
+      }
+      try {
+        return JSON.stringify(inspectPlan(JSON.parse(planJson)))
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error
+        return JSON.stringify({
+          kind: 'NON_AUTHORITATIVE_DIAGNOSTIC',
+          errors: ['INVALID_JSON'],
+          workPackages: [],
+          planConsistent: false,
+          canCommit: false
+        })
+      }
+    }
+  }))
+}
