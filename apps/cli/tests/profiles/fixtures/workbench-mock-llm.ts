@@ -52,7 +52,7 @@ class WorkbenchMockAdapter extends LlmAdapter {
       let args:object={}
       const demandId='local-demand'
       if(process.env.WORKBENCH_INVESTIGATION==='1'){
-        const sequence=['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','verification_execute','issue_advance','issue_report:scope','collaboration_request']
+        const sequence=['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','verification_execute','issue_advance','data_trial','issue_report:scope','collaboration_request']
         const step=toolResult?sequence.findIndex(n=>'bp-'+n===toolResult.toolCallId)+1:0
         if(toolResult&&(step===0||toolResult.isError))throw Error('Unexpected investigation tool result: '+result)
         const prior=(name:string)=>{
@@ -99,16 +99,20 @@ class WorkbenchMockAdapter extends LlmAdapter {
         }
         if(step===9){
           if(value?.status!=='INVESTIGATING')throw Error('Technical issue must remain under investigation')
+          name='data_trial';args={demandId,sourceId:'contract-history',sourceRevision:1,rule:'LATEST_ACTIVE_CONTRACTS'}
+        }
+        if(step===10){
+          if(value?.trial?.count!==2||value.authorized!==false||value.trial.assurance!=='SYNTHETIC_TRIAL_NOT_INDEPENDENT_VERIFICATION')throw Error('Unexpected alternative trial result')
           const intent=prior('intent_save_draft')
           const candidates=prior('semantic_resolve').candidates
           const question='Which business goal applies: '+candidates.map((c:{summary:string})=>c.summary).join(' or ')+'?'
           name='issue_report';args=command('investigation-scope',prior('demand_load_state').demand.revision+4,{issueId:'scope',question,intentRevision:intent.revision,intentHash:intent.contentHash})
         }
-        if(step===10){
+        if(step===11){
           if(value?.id!=='scope'&&value?.issueId!=='scope')throw Error('Missing business issue')
           name='collaboration_request';args=command('investigation-request',prior('demand_load_state').demand.revision+5,{issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Conflicting semantic candidates require business goal choice'})
         }
-        if(step===11&&value?.status!=='OPEN')throw Error('Expected durable human wait: '+result)
+        if(step===12&&value?.status!=='OPEN')throw Error('Expected durable human wait: '+result)
       }else if(!value){name='demand_load_state';args={demandId}}
       else if(value.demand&&value.issues?.some((issue:{status:string})=>issue.status==='INVESTIGATING')){
         const answer=value.collaboration.find((q:{status:string})=>q.status==='ANSWERED')?.response?.answer
