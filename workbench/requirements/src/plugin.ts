@@ -11,6 +11,7 @@ interface LocalConfig {
   mode?: 'LOCAL_FIXTURE'
   databasePath?: string
   role?: 'BUSINESS' | 'DATA_BP'
+  syntheticContext?: boolean
 }
 interface LocalFixtureService {
   readonly mode: 'LOCAL_FIXTURE'
@@ -56,14 +57,18 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
       authenticate: (context: unknown) => context === hostCapability ? principal : null,
     })
     ctx.effect(() => () => gateway.close(), 'workbench.localFixture.close')
+    if(role==='DATA_BP') {
+      const {professionalSkill}=await import('./professional-skill.ts')
+      ctx.inject(['skills'], native => {
+        const registry=native.get('skills') as {register(skill:typeof professionalSkill):()=>void}
+        native.effect(()=>registry.register(professionalSkill),'workbench.professionalSkill')
+      })
+    }
+    const connector=config.syntheticContext===true
+      ? (await import('./fixture-context.mjs')).createFixtureContext()
+      : {async search({signal}:{signal?:AbortSignal}){signal?.throwIfAborted();return []}}
     await ctx.plugin(createRequirementAnalysisPlugin({
-      connector: {
-        async search({ signal }) {
-          signal?.throwIfAborted()
-          // No enterprise connector is configured. Never manufacture evidence.
-          return []
-        },
-      },
+      connector,
       resolvePrincipal: () => principal,
       ...(() => {
         const adapter = createNativeGatewayAdapter(gateway, actor =>
