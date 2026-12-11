@@ -16,6 +16,12 @@ interface LocalFixtureService {
   readonly mode: 'LOCAL_FIXTURE'
   submit(request: unknown): Promise<unknown>
   claim(request: unknown): Promise<unknown>
+  bindDemandSession(request: unknown): Promise<unknown>
+  getDemandSession(request: unknown): Promise<unknown>
+  getCollaboration(request: unknown): Promise<unknown>
+  answerCollaboration(request: unknown): Promise<unknown>
+  pendingResumeEvents(request: unknown): Promise<unknown>
+  discoverPendingResumeDemands(request: unknown): Promise<unknown>
 }
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -69,6 +75,12 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     ctx.provide('workbenchLocal', Object.freeze({
       mode: 'LOCAL_FIXTURE' as const,
       submit: (request: unknown) => gateway.submitDemand(hostCapability, request),
+      bindDemandSession: (request: unknown) => gateway.bindDemandSession(hostCapability, request),
+      getDemandSession: (request: unknown) => gateway.getDemandSession(hostCapability, request),
+      getCollaboration: (request: unknown) => gateway.getCollaboration(hostCapability, request),
+      answerCollaboration: (request: unknown) => gateway.answerCollaboration(hostCapability, request),
+      pendingResumeEvents: (request: unknown) => gateway.pendingResumeEvents(hostCapability, request),
+      discoverPendingResumeDemands: (request: unknown) => gateway.discoverPendingResumeDemands(hostCapability, request),
       claim: (request: unknown) => {
         if (!request || typeof request !== 'object') throw Error('INVALID_INPUT')
         const {demandId,expectedRevision,commandId,idempotencyKey} = request as Record<string,unknown>
