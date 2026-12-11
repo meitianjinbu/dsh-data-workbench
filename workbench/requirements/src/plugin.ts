@@ -17,6 +17,7 @@ interface LocalFixtureService {
   submit(request: unknown): Promise<unknown>
   claim(request: unknown): Promise<unknown>
   bindDemandSession(request: unknown): Promise<unknown>
+  recoverLiveSessions(): Promise<unknown>
   getDemandSession(request: unknown): Promise<unknown>
   getCollaboration(request: unknown): Promise<unknown>
   answerCollaboration(request: unknown): Promise<unknown>
@@ -72,10 +73,33 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
         return role === 'DATA_BP' ? {loadDemandState,loadInitialIntake,...professional} : {loadDemandState,loadInitialIntake}
       })(),
     }))
+    const {createResumeRecovery} = await import('./resume-dispatch.mjs')
+    const {createNativeResumeReceiver} = await import('./native-resume-receiver.mjs')
+    // Local fixture only: never adopt an arbitrary persisted session.
+    const ownedSessions = new Set<string>()
+    const receiver = createNativeResumeReceiver({
+        agents:ctx.agents,sessions:ctx.sessions,
+        resumeOptions:async()=>{throw Error('LIVE_SESSION_REQUIRED')},
+        retainHandle:()=>{throw Error('LIVE_SESSION_REQUIRED')},
+      })
+    const recover = createResumeRecovery({gateway,deliver:async (event, options) => {
+      if(!ownedSessions.has(event.sessionId))throw Error('SESSION_NOT_OWNED')
+      return receiver(event,options)
+    }})
     ctx.provide('workbenchLocal', Object.freeze({
       mode: 'LOCAL_FIXTURE' as const,
       submit: (request: unknown) => gateway.submitDemand(hostCapability, request),
-      bindDemandSession: (request: unknown) => gateway.bindDemandSession(hostCapability, request),
+      bindDemandSession: async (request: unknown) => {
+        const sessionId=(request as {sessionId?:string}|null)?.sessionId
+        if(!sessionId||!ctx.agents.list().some(agent=>agent.session.id===sessionId))throw Error('LIVE_SESSION_REQUIRED')
+        const result=await gateway.bindDemandSession(hostCapability,request)
+        ownedSessions.add(sessionId)
+        return result
+      },
+      recoverLiveSessions: async () => {
+        if(role!=='DATA_BP')throw Error('FORBIDDEN')
+        return recover(hostCapability)
+      },
       getDemandSession: (request: unknown) => gateway.getDemandSession(hostCapability, request),
       getCollaboration: (request: unknown) => gateway.getCollaboration(hostCapability, request),
       answerCollaboration: (request: unknown) => gateway.answerCollaboration(hostCapability, request),

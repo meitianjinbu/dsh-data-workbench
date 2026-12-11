@@ -26,6 +26,8 @@ try {
     const local=(ctx as unknown as {workbenchLocal?:{
       submit(request:unknown):Promise<unknown>
       claim(request:unknown):Promise<unknown>
+      bindDemandSession(request:unknown):Promise<unknown>
+      recoverLiveSessions():Promise<unknown>
       mode:string
     }}).workbenchLocal
     if(!local||local.mode!=='LOCAL_FIXTURE')throw new Error('Trusted local fixture service not mounted')
@@ -49,6 +51,9 @@ try {
         const turn=await runFixtureTurn(ctx,{task:'Prepare a provisional delivery agreement for local-demand.',onEvent(_id,event){
           if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
         }})
+        await local.bindDemandSession({demandId,sessionId:turn.sessionId})
+        const recovery=await local.recoverLiveSessions()
+        if(JSON.stringify(recovery)!==JSON.stringify({discovered:0,acknowledged:0,failedDemandIds:[]}))throw Error('Unexpected pending events')
         if(JSON.stringify(calls)!==JSON.stringify(['demand_load_state','intent_save_draft','agreement_save_draft']))throw Error('Unexpected BP agent tool sequence')
         process.stdout.write('WORKBENCH_BP_AGENT '+JSON.stringify({calls,output:JSON.parse(turn.output)})+'\n')
       }
