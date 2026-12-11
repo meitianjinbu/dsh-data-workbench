@@ -55,6 +55,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     const gateway = createSqliteReviewGateway({
       path: config.databasePath,
       authenticate: (context: unknown) => context === hostCapability ? principal : null,
+      ...(role==='DATA_BP'&&config.syntheticContext===true?{verifier:(await import('./fixture-verifier.mjs')).verifyFixtureSource}:{}),
     })
     ctx.effect(() => () => gateway.close(), 'workbench.localFixture.close')
     if(role==='DATA_BP') {
@@ -78,8 +79,8 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
           actor.tenantId === principal.tenantId && actor.actorId === principal.actorId
           && actor.roles.length === 1 && actor.roles[0] === role ? hostCapability : null)
         const {loadDemandState,loadInitialIntake,verifyIssue,...professional}=adapter
-        // No independent verifier is configured in this fixture.
-        return role === 'DATA_BP' ? {loadDemandState,loadInitialIntake,...professional} : {loadDemandState,loadInitialIntake}
+        // Only the explicit synthetic composition has a fixture oracle.
+        return role === 'DATA_BP' ? {loadDemandState,loadInitialIntake,...professional,...(config.syntheticContext===true?{verifyIssue}:{})} : {loadDemandState,loadInitialIntake}
       })(),
     }))
     const {createResumeRecovery,createResumeWakeController} = await import('./resume-dispatch.mjs')
