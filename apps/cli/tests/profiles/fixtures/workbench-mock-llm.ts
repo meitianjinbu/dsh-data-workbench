@@ -52,7 +52,7 @@ class WorkbenchMockAdapter extends LlmAdapter {
       let args:object={}
       const demandId='local-demand'
       if(process.env.WORKBENCH_INVESTIGATION==='1'){
-        const sequence=['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','verification_execute','collaboration_request']
+        const sequence=['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','verification_execute','issue_advance','issue_report:scope','collaboration_request']
         const step=toolResult?sequence.findIndex(n=>'bp-'+n===toolResult.toolCallId)+1:0
         if(toolResult&&(step===0||toolResult.isError))throw Error('Unexpected investigation tool result: '+result)
         const prior=(name:string)=>{
@@ -85,20 +85,30 @@ class WorkbenchMockAdapter extends LlmAdapter {
         if(step===6){
           if(value?.profile?.rowCount!==4||value.profile.distinctContracts!==3||value.profile.latestActiveContracts!==2||value.authorized!==false)throw Error('Unexpected contract profile')
           const intent=prior('intent_save_draft')
-          const candidates=prior('semantic_resolve').candidates
-          const question='Which business goal applies: '+candidates.map((c:{summary:string})=>c.summary).join(' or ')+'?'
-          name='issue_report';args=command('investigation-issue',prior('demand_load_state').demand.revision+1,{issueId:'scope',question,intentRevision:intent.revision,intentHash:intent.contentHash})
+          const question='Can physical contract rows be counted without revision and cancellation filtering?'
+          name='issue_report';args=command('investigation-issue',prior('demand_load_state').demand.revision+1,{issueId:'grain',question,intentRevision:intent.revision,intentHash:intent.contentHash})
         }
         if(step===7){
-          if(value?.issueId!=='scope'&&value?.id!=='scope')throw Error('Issue not persisted')
+          if(value?.issueId!=='grain'&&value?.id!=='grain')throw Error('Issue not persisted')
           const candidate=prior('catalog_search').candidates.find((c:{sourceId:string})=>c.sourceId==='contract-history')
-          name='verification_execute';args=command('investigation-evidence',prior('demand_load_state').demand.revision+2,{issueId:'scope',evidenceId:'grain-check',candidate})
+          name='verification_execute';args=command('investigation-evidence',prior('demand_load_state').demand.revision+2,{issueId:'grain',evidenceId:'grain-check',candidate})
         }
         if(step===8){
           if(value?.outcome!=='FAIL'||value.assurance!=='INDEPENDENT_CHECK'||value.authorized!==false)throw Error('Expected persisted negative evidence')
-          name='collaboration_request';args=command('investigation-request',prior('demand_load_state').demand.revision+3,{issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Conflicting semantic candidates require business goal choice'})
+          name='issue_advance';args=command('investigation-grain-investigate',prior('demand_load_state').demand.revision+3,{issueId:'grain',expectedIssueRevision:1,next:'INVESTIGATING',reason:'Reject raw row count; investigate latest contract revision and cancellation filtering'})
         }
-        if(step===9&&value?.status!=='OPEN')throw Error('Expected durable human wait: '+result)
+        if(step===9){
+          if(value?.status!=='INVESTIGATING')throw Error('Technical issue must remain under investigation')
+          const intent=prior('intent_save_draft')
+          const candidates=prior('semantic_resolve').candidates
+          const question='Which business goal applies: '+candidates.map((c:{summary:string})=>c.summary).join(' or ')+'?'
+          name='issue_report';args=command('investigation-scope',prior('demand_load_state').demand.revision+4,{issueId:'scope',question,intentRevision:intent.revision,intentHash:intent.contentHash})
+        }
+        if(step===10){
+          if(value?.id!=='scope'&&value?.issueId!=='scope')throw Error('Missing business issue')
+          name='collaboration_request';args=command('investigation-request',prior('demand_load_state').demand.revision+5,{issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Conflicting semantic candidates require business goal choice'})
+        }
+        if(step===11&&value?.status!=='OPEN')throw Error('Expected durable human wait: '+result)
       }else if(!value){name='demand_load_state';args={demandId}}
       else if(value.demand&&value.issues?.some((issue:{status:string})=>issue.status==='INVESTIGATING')){
         const answer=value.collaboration.find((q:{status:string})=>q.status==='ANSWERED')?.response?.answer
@@ -115,7 +125,7 @@ class WorkbenchMockAdapter extends LlmAdapter {
         args={demandId,requestJson:JSON.stringify({commandId:'draft',idempotencyKey:'draft',expectedRevision:this.bpRevision+1,intentRevision:value.revision,intentHash:value.contentHash,components:[{id:'bi',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{month:'required'}}]})}
       }
       if(name){
-        const id=brandString<ToolCallId>('bp-'+name)
+        const id=brandString<ToolCallId>('bp-'+name+(name==='issue_report'&&JSON.stringify(args).includes('investigation-scope')?':scope':''))
         const argumentsDelta=JSON.stringify(args)
         yield {type:'block-start',index:0,blockType:'tool-call'}
         yield {type:'tool-call-delta',index:0,id,name,argumentsDelta}
