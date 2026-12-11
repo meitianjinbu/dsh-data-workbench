@@ -6,7 +6,7 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const text = value => typeof value === 'string' && value.trim().length > 0
 const fail = code => { throw new ReviewGatewayError(code) }
 
-export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact } = {}) {
+export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair } = {}) {
   if (typeof authenticate !== 'function') fail('ADAPTER_REQUIRED')
   const store = createSqliteDemandStore(path)
   async function identity(context, role) {
@@ -70,6 +70,17 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       requestFields(request,['demandId'])
       const id = request.demandId
       return store.getInitialIntake(await identity(context),id)
+    },
+    async getComponentState(context,request){
+      requestFields(request,['demandId'])
+      const {demandId}=request
+      return store.getComponentState(await identity(context,'DATA_BP'),demandId)
+    },
+    async rehandoffComponent(context,request){
+      requestFields(request,['demandId','componentId','agreementHash','commandId','idempotencyKey'])
+      const {demandId,componentId,agreementHash,commandId,idempotencyKey,expectedRevision,verificationRevision}=request
+      if(![expectedRevision,verificationRevision].every(n=>Number.isSafeInteger(n)&&n>0))fail('INVALID_INPUT')
+      return store.rehandoffComponent(await identity(context,'DATA_BP'),{demandId,componentId,agreementHash,commandId,idempotencyKey,expectedRevision,verificationRevision},authorizeRepair)
     },
     async invalidateComponents(context,request){
       requestFields(request,['demandId','agreementHash','commandId','idempotencyKey'])
