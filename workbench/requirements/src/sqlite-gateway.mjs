@@ -6,7 +6,7 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const text = value => typeof value === 'string' && value.trim().length > 0
 const fail = code => { throw new ReviewGatewayError(code) }
 
-export function createSqliteReviewGateway({ path, authenticate, verifier } = {}) {
+export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution } = {}) {
   if (typeof authenticate !== 'function') fail('ADAPTER_REQUIRED')
   const store = createSqliteDemandStore(path)
   async function identity(context, role) {
@@ -104,6 +104,20 @@ export function createSqliteReviewGateway({ path, authenticate, verifier } = {})
     async inspectIssueResolution(context,request){
       requestFields(request,['demandId','issueId'])
       return store.inspectIssueResolution(await identity(context,'DATA_BP'),request.demandId,request.issueId)
+    },
+    async inspectReviewedResolution(context,request){
+      requestFields(request,['demandId','issueId','decisionId'])
+      const {demandId,issueId,decisionId}=request
+      return store.inspectReviewedResolution(await identity(context,'DATA_BP'),demandId,issueId,decisionId)
+    },
+    // Authorization provider is injected by the trusted host, never by the request.
+    async resolveReviewedIssue(context,request){
+      requestFields(request,['demandId','issueId','decisionId','commandId','idempotencyKey'])
+      if(!Number.isSafeInteger(request.expectedRevision)||request.expectedRevision<1)fail('INVALID_INPUT')
+      const {demandId,issueId,decisionId,commandId,idempotencyKey,expectedRevision}=request
+      const p=await identity(context,'DATA_BP')
+      if(typeof authorizeResolution!=='function')fail('CAPABILITY_UNAVAILABLE')
+      return store.resolveReviewedIssue(p,{demandId,issueId,decisionId,commandId,idempotencyKey,expectedRevision},authorizeResolution)
     },
     async advanceIssue(context,request) {
       requestFields(request,['demandId','issueId','commandId','idempotencyKey','next','reason'])
