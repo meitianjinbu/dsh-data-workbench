@@ -20,3 +20,15 @@ test('identity profile exposes missing and ambiguous matches without silently se
  assert.throws(()=>profileFixtureSource({...request,sourceRevision:2}),/STALE/)
  assert.throws(()=>profileFixtureSource({...request,principal:{...principal,actorId:'other'}}),/FORBIDDEN/)
 })
+
+test('trial distinguishes raw rows, latest active contracts and unique active accounts',async()=>{
+ const {trialFixtureContracts}=await import('../src/fixture-data-profile.mjs')
+ for(const [rule,keys] of [['RAW_ROWS',['C01:1','C01:2','C02:1','C03:1']],['LATEST_ACTIVE_CONTRACTS',['C02','C03']],['LATEST_ACTIVE_ACCOUNTS',['A02']]]){
+  assert.deepEqual(trialFixtureContracts({...input,rule}),{sourceId:'contract-history',sourceRevision:1,rule,count:keys.length,keys,assurance:'SYNTHETIC_TRIAL_NOT_INDEPENDENT_VERIFICATION',authorized:false})
+ }
+ assert.throws(()=>trialFixtureContracts({...input,rule:'SELECT *'}),/UNSUPPORTED_TRIAL_RULE/)
+ assert.throws(()=>trialFixtureContracts({...input,rule:'RAW_ROWS',sourceRevision:2}),/STALE/)
+ assert.throws(()=>trialFixtureContracts({...input,rule:'RAW_ROWS',principal:{...principal,roles:['BUSINESS']}}),/FORBIDDEN/)
+ const c=new AbortController();c.abort()
+ assert.throws(()=>trialFixtureContracts({...input,rule:'RAW_ROWS',signal:c.signal}),{name:'AbortError'})
+})

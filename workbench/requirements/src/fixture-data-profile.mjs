@@ -28,3 +28,15 @@ export function profileFixtureIdentity({principal,sourceId,sourceRevision,signal
 export function profileFixtureSource(input){
  return input.sourceId==='contract-lineage'?profileFixtureIdentity(input):profileFixtureContracts(input)
 }
+
+/** Read-only trial of an explicit candidate rule, not an acceptance decision. */
+export function trialFixtureContracts(input){
+ profileFixtureContracts(input)
+ const {rule,sourceId,sourceRevision,signal}=input
+ if(!['RAW_ROWS','LATEST_ACTIVE_CONTRACTS','LATEST_ACTIVE_ACCOUNTS'].includes(rule))throw Error('UNSUPPORTED_TRIAL_RULE')
+ const latest=new Map()
+ for(const row of contracts){signal?.throwIfAborted();if(!latest.has(row.contract)||latest.get(row.contract).revision<row.revision)latest.set(row.contract,row)}
+ const active=[...latest.values()].filter(row=>row.status==='ACTIVE')
+ const keys=rule==='RAW_ROWS'?contracts.map(row=>row.contract+':'+row.revision):rule==='LATEST_ACTIVE_CONTRACTS'?active.map(row=>row.contract):[...new Set(active.map(row=>row.account))]
+ return {sourceId,sourceRevision,rule,count:keys.length,keys:keys.sort(),assurance:'SYNTHETIC_TRIAL_NOT_INDEPENDENT_VERIFICATION',authorized:false}
+}

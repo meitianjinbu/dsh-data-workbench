@@ -43,6 +43,7 @@ export interface AnalysisPluginDependencies {
   /** Host-owned cooperative deadline, enforced by DSH's native timeout policy. */
   timeoutMs?: number
   profileData?: (input:{principal:TrustedPrincipal;demandId:string;sourceId:string;sourceRevision:number;signal:AbortSignal})=>Promise<unknown>|unknown
+  trialData?: (input:{principal:TrustedPrincipal;demandId:string;sourceId:string;sourceRevision:number;rule:string;signal:AbortSignal})=>Promise<unknown>|unknown
   /** Host-owned domain command adapters; never expose signing or arbitrary SQL. */
   saveIntentDraft?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
   saveAgreementDraft?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
@@ -134,6 +135,29 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
           exec.signal.throwIfAborted()
           const output=JSON.stringify({demandId,profile:result,authorized:false})
           if(Buffer.byteLength(output,'utf8')>32768)throw Error('PROFILE_OUTPUT_TOO_LARGE')
+          return output
+        }
+      }))
+      if(deps.trialData&&deps.loadDemandState) ctx.tools.register(defineTool({
+        name:'data_trial',timeoutMs,
+        description:'Execute a bounded read-only candidate calculation on an authorized versioned source. A trial is not independent verification.',
+        parameters:{demandId:{type:'string',required:true},sourceId:{type:'string',required:true},sourceRevision:{type:'number',required:true},rule:{type:'string',required:true}},
+        output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
+        isConcurrencySafe:()=>true,
+        async execute({demandId,sourceId,sourceRevision,rule},exec){
+          exec.signal.throwIfAborted()
+          const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
+          exec.signal.throwIfAborted()
+          if(!principal.roles.includes('DATA_BP'))throw Error('FORBIDDEN')
+          if(!sourceId.trim()||Buffer.byteLength(sourceId,'utf8')>256||!Number.isSafeInteger(sourceRevision)||sourceRevision<1)throw Error('INVALID_SOURCE')
+          if(!rule.trim()||Buffer.byteLength(rule,'utf8')>256)throw Error('INVALID_TRIAL_RULE')
+          const state=await deps.loadDemandState!(principal,demandId,exec.signal)
+          exec.signal.throwIfAborted()
+          if(state==null)throw Error('NOT_FOUND')
+          const result=await deps.trialData!({principal,demandId,sourceId,sourceRevision,rule,signal:exec.signal})
+          exec.signal.throwIfAborted()
+          const output=JSON.stringify({demandId,trial:result,authorized:false})
+          if(Buffer.byteLength(output,'utf8')>32768)throw Error('TRIAL_OUTPUT_TOO_LARGE')
           return output
         }
       }))
