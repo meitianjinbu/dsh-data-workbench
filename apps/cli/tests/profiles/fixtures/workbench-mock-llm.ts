@@ -52,7 +52,7 @@ class WorkbenchMockAdapter extends LlmAdapter {
       let args:object={}
       const demandId='local-demand'
       if(process.env.WORKBENCH_INVESTIGATION==='1'){
-        const sequence=['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','collaboration_request']
+        const sequence=['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','verification_execute','collaboration_request']
         const step=toolResult?sequence.findIndex(n=>'bp-'+n===toolResult.toolCallId)+1:0
         if(toolResult&&(step===0||toolResult.isError))throw Error('Unexpected investigation tool result: '+result)
         const prior=(name:string)=>{
@@ -91,9 +91,14 @@ class WorkbenchMockAdapter extends LlmAdapter {
         }
         if(step===7){
           if(value?.issueId!=='scope'&&value?.id!=='scope')throw Error('Issue not persisted')
-          name='collaboration_request';args=command('investigation-request',prior('demand_load_state').demand.revision+2,{issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Conflicting semantic candidates require business goal choice'})
+          const candidate=prior('catalog_search').candidates.find((c:{sourceId:string})=>c.sourceId==='contract-history')
+          name='verification_execute';args=command('investigation-evidence',prior('demand_load_state').demand.revision+2,{issueId:'scope',evidenceId:'grain-check',candidate})
         }
-        if(step===8&&value?.status!=='OPEN')throw Error('Expected durable human wait: '+result)
+        if(step===8){
+          if(value?.outcome!=='FAIL'||value.assurance!=='INDEPENDENT_CHECK'||value.authorized!==false)throw Error('Expected persisted negative evidence')
+          name='collaboration_request';args=command('investigation-request',prior('demand_load_state').demand.revision+3,{issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Conflicting semantic candidates require business goal choice'})
+        }
+        if(step===9&&value?.status!=='OPEN')throw Error('Expected durable human wait: '+result)
       }else if(!value){name='demand_load_state';args={demandId}}
       else if(value.demand&&value.issues?.some((issue:{status:string})=>issue.status==='INVESTIGATING')){
         const answer=value.collaboration.find((q:{status:string})=>q.status==='ANSWERED')?.response?.answer
