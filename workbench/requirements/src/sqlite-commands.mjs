@@ -270,6 +270,22 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,issue,evidence,requests,obligationSet,obligationCheck}
         return {subject,subjectHash:hash(subject),authorized:false}
     }
+    const reviewedResolution=(p,id,issueId,decisionId)=>{
+        const current=decisionSubject(p,id,issueId).subject
+        const row=db.prepare('SELECT document FROM issue_review_decision WHERE tenant_id=? AND demand_id=? AND issue_id=? AND decision_id=?').get(current.tenantId,id,issueId,decisionId)
+        if(!row)fail('NOT_FOUND')
+        const decision=JSON.parse(row.document)
+        const blockers=[]
+        if(decision.choice!=='ACCEPT')blockers.push('REVIEW_REJECTED')
+        const {aggregateRevision:reviewRevision,...reviewed}=decision.subject
+        const {aggregateRevision:currentRevision,...actual}=current
+        // Permit exactly the review recording event, not unrelated mutations.
+        if(currentRevision!==reviewRevision+1||hash(reviewed)!==hash(actual))blockers.push('STALE_CONFIRMATION')
+        if(!current.obligationCheck?.allMatched)blockers.push('OBLIGATIONS_UNSATISFIED')
+        if(current.requests.some(q=>q.status==='OPEN'))blockers.push('COLLABORATION_PENDING')
+        if(current.evidence.some(e=>e.intentRevision===current.issue.intentRevision&&e.outcome==='FAIL'))blockers.push('NEGATIVE_EVIDENCE_REVIEW_REQUIRED')
+        return {decisionId,issueId,blockers,reviewEligible:blockers.length===0,authorized:false,canResolve:false}
+    }
     return {
       ...domain,
       // Host-only binding: sessionId must originate from the native runtime,
@@ -451,22 +467,30 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       })},
       // Host-side resolution eligibility only: human authorization and live source
       // verification remain mandatory before a formal state transition.
-      inspectReviewedResolution(p,id,issueId,decisionId){return transaction(()=>{
-        const current=decisionSubject(p,id,issueId).subject
-        const row=db.prepare('SELECT document FROM issue_review_decision WHERE tenant_id=? AND demand_id=? AND issue_id=? AND decision_id=?').get(current.tenantId,id,issueId,decisionId)
-        if(!row)fail('NOT_FOUND')
-        const decision=JSON.parse(row.document)
-        const blockers=[]
-        if(decision.choice!=='ACCEPT')blockers.push('REVIEW_REJECTED')
-        const {aggregateRevision:reviewRevision,...reviewed}=decision.subject
-        const {aggregateRevision:currentRevision,...actual}=current
-        // Permit exactly the review recording event, not unrelated mutations.
-        if(currentRevision!==reviewRevision+1||hash(reviewed)!==hash(actual))blockers.push('STALE_CONFIRMATION')
-        if(!current.obligationCheck?.allMatched)blockers.push('OBLIGATIONS_UNSATISFIED')
-        if(current.requests.some(q=>q.status==='OPEN'))blockers.push('COLLABORATION_PENDING')
-        if(current.evidence.some(e=>e.intentRevision===current.issue.intentRevision&&e.outcome==='FAIL'))blockers.push('NEGATIVE_EVIDENCE_REVIEW_REQUIRED')
-        return {decisionId,issueId,blockers,reviewEligible:blockers.length===0,authorized:false,canResolve:false}
-      })},
+      inspectReviewedResolution(p,id,issueId,decisionId){return transaction(()=>reviewedResolution(p,id,issueId,decisionId))},
+      // Host-only, synchronous trusted authorization/revalidation inside the transaction.
+      // External network verification must be performed before this call; the host
+      // must validate a current scoped attestation here. No model tool registration.
+      resolveReviewedIssue(p,r,authorize){
+        return transaction(()=>{
+          const d=domain.get(p,r.demandId)
+          if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+          return receipt(p,r,'issue-resolution',d.demandId,()=>{
+            if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+            const check=reviewedResolution(p,r.demandId,r.issueId,r.decisionId)
+            if(!check.reviewEligible)fail('ISSUE_GATE_REQUIRED')
+            const current=decisionSubject(p,r.demandId,r.issueId)
+            if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
+            const proof=authorize(structuredClone({principal:p,decisionId:r.decisionId,...current}))
+            if(!proof||proof.subjectHash!==current.subjectHash||proof.actorId!==p.actorId||proof.decisionId!==r.decisionId||proof.humanConfirmed!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId))fail('FORBIDDEN')
+            const issue=current.subject.issue
+            const next={...issue,status:'RESOLVED',revision:issue.revision+1,resolution:{decisionId:r.decisionId,subjectHash:current.subjectHash,authorizationId:proof.authorizationId},authorized:true}
+            db.prepare('UPDATE issue_draft SET document=? WHERE tenant_id=? AND demand_id=? AND issue_id=?').run(JSON.stringify(next),d.tenantId,d.demandId,issue.id)
+            event(d,'issue.transitioned',r,{issueId:issue.id,from:issue.status,to:next.status,issueRevision:next.revision,decisionId:r.decisionId,authorizationId:proof.authorizationId})
+            return next
+          })
+        })
+      },
       advanceIssue(p,r){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')

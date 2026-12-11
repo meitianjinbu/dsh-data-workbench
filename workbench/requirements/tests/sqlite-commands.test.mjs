@@ -399,6 +399,18 @@ test('resolution preflight is scoped, read-only and never promotes generic PASS 
  rejects('FORBIDDEN',()=>store.inspectReviewedResolution(business,'d1','scope','decision2'))
  store.saveIssueObligations(bp,{...input,expectedRevision:12,commandId:'o4',idempotencyKey:'o4'})
  assert.ok(store.inspectReviewedResolution(bp,'d1','scope','decision2').blockers.includes('STALE_CONFIRMATION'))
+ const fresh=store.prepareIssueDecision(bp,'d1','scope')
+ store.recordIssueReview(bp,{...review,decisionId:'decision3',commandId:'decision3',idempotencyKey:'decision3',expectedRevision:13,subjectHash:fresh.subjectHash})
+ const resolution={demandId:'d1',issueId:'scope',decisionId:'decision3',expectedRevision:14,commandId:'resolve',idempotencyKey:'resolve',authorized:true}
+ rejects('CAPABILITY_UNAVAILABLE',()=>store.resolveReviewedIssue(bp,resolution))
+ rejects('FORBIDDEN',()=>store.resolveReviewedIssue(bp,resolution,()=>({humanConfirmed:true,sourcesCurrent:true})))
+ const authorize=({principal,subjectHash,decisionId})=>({actorId:principal.actorId,subjectHash,decisionId,humanConfirmed:true,sourcesCurrent:true,authorizationId:'fixture-approval'})
+ rejects('FORBIDDEN',()=>store.resolveReviewedIssue(business,resolution,authorize))
+ const resolved=store.resolveReviewedIssue(bp,resolution,authorize)
+ assert.equal(resolved.status,'RESOLVED')
+ assert.equal(resolved.resolution.decisionId,'decision3')
+ assert.deepEqual(store.resolveReviewedIssue(bp,resolution,authorize),resolved)
+
 
  assert.equal(store.inspectIssueResolution(bp,'d1','scope').canResolve,false)
  }finally{store.close()}
