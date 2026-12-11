@@ -260,17 +260,30 @@ it('runs a BP draft workflow through the native Agent Loop with deterministic tr
  }finally{await rm(dir,{recursive:true,force:true})}
 },300000)
 
-it('delivers a business answer to the live BP agent using the same domain database',async()=>{
+it('delivers a business answer from a separate shipped profile to the live BP agent',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'workbench-same-store-'))
  try{
-  const patch=join(dir,'collaboration.patch.yml')
-  for(const phase of ['submit','bp-collab']){
-   await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db'),role:phase==='submit'?'BUSINESS':'DATA_BP'}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
-   const {stdout}=await runLoaderSmoke({label:'workbench-'+phase,tempDirPrefix:'workbench-collab-run-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1'}})
-   if(phase==='submit')continue
-   const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_SAME_STORE '))
-   expect(line).toBeDefined()
-   expect(JSON.parse(line!.slice('WORKBENCH_SAME_STORE '.length))).toEqual({first:{discovered:1,acknowledged:1,failedDemandIds:[]},replay:{discovered:0,acknowledged:0,failedDemandIds:[]},count:1,status:'INVESTIGATING'})
+  const ready=join(dir,'ready.json')
+  const run=async(phase:string,role:string)=>{
+   const patch=join(dir,phase+'.patch.yml')
+   await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db'),role}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
+   return runLoaderSmoke({label:'workbench-'+phase,tempDirPrefix:'workbench-collab-run-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:120000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_COLLAB_READY:ready}})
   }
+  await run('submit','BUSINESS')
+  const bp=run('bp-collab','DATA_BP')
+  const business=(async()=>{
+   const deadline=Date.now()+60000
+   while(Date.now()<deadline){
+    try{JSON.parse(await (await import('node:fs/promises')).readFile(ready,'utf8'));break}catch{await new Promise(resolve=>setTimeout(resolve,100))}
+   }
+   return run('business-answer','BUSINESS')
+  })()
+  const [b,a]=await Promise.allSettled([bp,business])
+  if(b.status==='rejected')throw b.reason
+  if(a.status==='rejected')throw a.reason
+  expect(a.value.stdout).toContain('WORKBENCH_BUSINESS_ANSWERED')
+  const line=b.value.stdout.split('\n').find(v=>v.startsWith('WORKBENCH_SAME_STORE '))
+  expect(line).toBeDefined()
+  expect(JSON.parse(line!.slice('WORKBENCH_SAME_STORE '.length))).toEqual({first:{discovered:1,acknowledged:1,failedDemandIds:[]},replay:{discovered:0,acknowledged:0,failedDemandIds:[]},count:1,status:'INVESTIGATING'})
  }finally{await rm(dir,{recursive:true,force:true})}
 },300000)

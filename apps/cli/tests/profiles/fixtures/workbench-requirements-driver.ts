@@ -66,13 +66,16 @@ try {
           const state=await invoke('demand_load_state',{demandId})
           await invoke('issue_report',{demandId,requestJson:JSON.stringify({commandId:'issue',idempotencyKey:'issue',expectedRevision:state.demand.revision,issueId:'scope',question:'Which scope?',intentRevision:state.intent.revision,intentHash:state.intent.contentHash})})
           const q=await invoke('collaboration_request',{demandId,requestJson:JSON.stringify({commandId:'request',idempotencyKey:'request',expectedRevision:state.demand.revision+1,issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Business scope choice'})})
-          const patch=JSON.parse(await readFile(subjectPatch,'utf8'))
-          const path=patch[0].insert.find((x:{id:string})=>x.id==='workbench-local-fixture').config.databasePath
-          const business={tenantId:'local-fixture',actorId:'local-business',roles:['BUSINESS'],projectIds:['local-project']}
-          const gateway=createSqliteReviewGateway({path,authenticate:actor=>actor===business?business:null})
-          try{
-            await gateway.answerCollaboration(business,{requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Sales',commandId:'answer',idempotencyKey:'answer'})
-          }finally{gateway.close()}
+          // A separate BUSINESS profile process performs the answer.
+          await writeFile(process.env.WORKBENCH_COLLAB_READY!,JSON.stringify({requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash}),{mode:0o600})
+          const deadline=Date.now()+60000
+          while(Date.now()<deadline){
+            const current=await local.getCollaboration({requestId:q.id}) as {status:string}
+            if(current.status==='ANSWERED')break
+            await new Promise(resolve=>setTimeout(resolve,100))
+          }
+          const answered=await local.getCollaboration({requestId:q.id}) as {status:string}
+          if(answered.status!=='ANSWERED')throw Error('Business answer timeout')
           const first=await local.recoverLiveSessions()
           const replay=await local.recoverLiveSessions()
           const agent=ctx.agents.list().find(a=>a.session.id===turn.sessionId)
@@ -85,6 +88,13 @@ try {
       }
       const state=await invoke('demand_load_state',{demandId})
       process.stdout.write('WORKBENCH_BP_PROBE '+JSON.stringify({phase,state})+'\n')
+    }else if(phase==='business-answer'){
+      if(tools.includes('intent_save_draft'))throw Error('Business professional tool exposed')
+      const request=JSON.parse(await readFile(process.env.WORKBENCH_COLLAB_READY!,'utf8'))
+      const question=await local.getCollaboration({requestId:request.requestId}) as {status:string}
+      if(question.status!=='OPEN')throw Error('Expected open collaboration')
+      await local.answerCollaboration({...request,answer:'Sales',commandId:'answer',idempotencyKey:'answer'})
+      process.stdout.write('WORKBENCH_BUSINESS_ANSWERED\n')
     }else if(phase==='agent'||phase==='agent-resume'||phase==='native-receiver'){
       if(phase==='agent'||phase==='native-receiver')await local.submit({demandId:'agent-demand',title:'续约率', projectId:'local-project',commandId:'agent-command',idempotencyKey:'agent-key',intake:{message:'分析财务与销售续约率差异',sourceRefs:[],attachments:[]}})
       let inbox=false
