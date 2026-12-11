@@ -29,7 +29,7 @@ try {
       mode:string
     }}).workbenchLocal
     if(!local||local.mode!=='LOCAL_FIXTURE')throw new Error('Trusted local fixture service not mounted')
-    if(phase==='bp-drafts'||phase==='bp-reopen'){
+    if(phase==='bp-drafts'||phase==='bp-reopen'||phase==='bp-agent'){
       const demandId='local-demand'
       const invoke=async(name:string,args:object)=>{
         const result=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('bp-'+name),name,arguments:JSON.stringify(args)}],signal:new AbortController().signal})).results[0]?.result
@@ -42,6 +42,15 @@ try {
         const intent=await invoke('intent_save_draft',{demandId,requestJson:JSON.stringify({commandId:'intent',idempotencyKey:'intent',expectedRevision:2,intent:{goal:'Monthly renewal',consumptionRequirements:[{scenario:'BI review'}]}})})
         const draft=await invoke('agreement_save_draft',{demandId,requestJson:JSON.stringify({commandId:'draft',idempotencyKey:'draft',expectedRevision:3,intentRevision:intent.revision,intentHash:intent.contentHash,components:[{id:'bi',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{month:'required'}}]})})
         if(draft.authorized!==false)throw Error('Draft unexpectedly authorized')
+      }
+      if(phase==='bp-agent'){
+        await local.claim({demandId,expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
+        const calls:string[]=[]
+        const turn=await runFixtureTurn(ctx,{task:'Prepare a provisional delivery agreement for local-demand.',onEvent(_id,event){
+          if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
+        }})
+        if(JSON.stringify(calls)!==JSON.stringify(['demand_load_state','intent_save_draft','agreement_save_draft']))throw Error('Unexpected BP agent tool sequence')
+        process.stdout.write('WORKBENCH_BP_AGENT '+JSON.stringify({calls,output:JSON.parse(turn.output)})+'\n')
       }
       const state=await invoke('demand_load_state',{demandId})
       process.stdout.write('WORKBENCH_BP_PROBE '+JSON.stringify({phase,state})+'\n')

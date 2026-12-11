@@ -14,6 +14,7 @@ const HIGH = brandString<ReasoningEffortId>('high')
 const OFF = brandString<ReasoningEffortId>('off')
 /** Workbench-only deterministic transport fixture; not a model quality evaluation. */
 class WorkbenchMockAdapter extends LlmAdapter {
+  private bpRevision = 0
   override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
     return {
       provider,
@@ -36,6 +37,33 @@ class WorkbenchMockAdapter extends LlmAdapter {
     }
     const last = options.messages.at(-1)
     const toolResult = last?.role === 'tool' ? last : undefined
+    if(process.env.WORKBENCH_BP_AGENT==='1'){
+      const result=toolResult?.content.filter(b=>b.type==='text').map(b=>b.text).join('')
+      const value=result?JSON.parse(result):null
+      let name:string|undefined
+      let args:object={}
+      const demandId='local-demand'
+      if(!value){name='demand_load_state';args={demandId}}
+      else if(value.demand){
+        name='intent_save_draft'
+        this.bpRevision=value.demand.revision
+        args={demandId,requestJson:JSON.stringify({commandId:'intent',idempotencyKey:'intent',expectedRevision:value.demand.revision,intent:{goal:'Monthly renewal',consumptionRequirements:[{scenario:'BI review'}]}})}
+      }else if(value.contentHash&&value.goal){
+        name='agreement_save_draft'
+        args={demandId,requestJson:JSON.stringify({commandId:'draft',idempotencyKey:'draft',expectedRevision:this.bpRevision+1,intentRevision:value.revision,intentHash:value.contentHash,components:[{id:'bi',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{month:'required'}}]})}
+      }
+      if(name){
+        const id=brandString<ToolCallId>('bp-'+name)
+        const argumentsDelta=JSON.stringify(args)
+        yield {type:'block-start',index:0,blockType:'tool-call'}
+        yield {type:'tool-call-delta',index:0,id,name,argumentsDelta}
+        yield {type:'block-end',index:0,block:{type:'tool-call',id,name,arguments:argumentsDelta}}
+        yield {type:'usage',usage:{inputTokens:11,outputTokens:3}}
+        yield {type:'finish',reason:{kind:'tool-calls'}}
+        return
+      }
+      if(!value||value.authorized!==false||!Array.isArray(value.packages))throw Error('Unexpected BP draft result')
+    }
     if (toolResult === undefined) {
       const reasoning = 'Inspecting the task before the tool call.'
       const args = JSON.stringify({ demandId: 'agent-demand' })

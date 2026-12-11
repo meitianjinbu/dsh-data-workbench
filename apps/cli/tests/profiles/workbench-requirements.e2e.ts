@@ -239,3 +239,23 @@ it('switches local business and BP shipped profiles across processes on one data
   }
  }finally{await rm(dir,{recursive:true,force:true})}
 },300000)
+
+it('runs a BP draft workflow through the native Agent Loop with deterministic transport',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-bp-agent-'))
+ try{
+  const patch=join(dir,'bp-agent.patch.yml')
+  for(const phase of ['submit','bp-agent','bp-reopen']){
+   await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db'),role:phase==='submit'?'BUSINESS':'DATA_BP'}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
+   const {stdout}=await runLoaderSmoke({label:'workbench-'+phase,tempDirPrefix:'workbench-bp-agent-run-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1'}})
+   if(phase==='submit')continue
+   const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_BP_PROBE '))
+   expect(line).toBeDefined()
+   expect(JSON.parse(line!.slice('WORKBENCH_BP_PROBE '.length))).toMatchObject({state:{demand:{revision:4,status:'ANALYZING'},intent:{revision:1,goal:'Monthly renewal'}}})
+   if(phase==='bp-agent'){
+    const agent=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_BP_AGENT '))
+    expect(agent).toBeDefined()
+    expect(JSON.parse(agent!.slice('WORKBENCH_BP_AGENT '.length))).toMatchObject({calls:['demand_load_state','intent_save_draft','agreement_save_draft'],output:{authorized:false,packages:[{kind:'NON_DEVELOPMENT_WORK'}]}})
+   }
+  }
+ }finally{await rm(dir,{recursive:true,force:true})}
+},300000)
