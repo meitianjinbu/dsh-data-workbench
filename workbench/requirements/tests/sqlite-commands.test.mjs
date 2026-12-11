@@ -523,3 +523,28 @@ test('agreement draft binds current intent and derives only actual work',()=>{
  assert.equal(store.get(bp,'d1').status,'FULFILLED')
  }finally{store.close()}
 })
+
+
+test('DB11 unsupported future schema fails closed without changing stored data', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'requirement-future-schema-'))
+  const path = join(dir, 'requirements.db')
+  let store, inspector
+  try {
+    store = createSqliteDemandStore(path)
+    const original = store.submit(business, rich)
+    store.close(); store = undefined
+    inspector = new DatabaseSync(path)
+    inspector.exec('PRAGMA user_version=999;')
+    const before = inspector.prepare('SELECT document FROM demand').get().document
+    assert.throws(() => createSqliteDemandStore(path), /Unsupported requirement database schema: 999/)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version, 999)
+    assert.equal(inspector.prepare('SELECT document FROM demand').get().document, before)
+    assert.equal(inspector.prepare('SELECT count(*) AS n FROM command_receipt').get().n, 1)
+    assert.equal(inspector.prepare('SELECT count(*) AS n FROM outbox_event').get().n, 1)
+    inspector.exec('PRAGMA user_version=17;')
+    inspector.close(); inspector = undefined
+    store = createSqliteDemandStore(path)
+    assert.deepEqual(store.submit(business, rich), original)
+    assert.deepEqual(store.getInitialIntake(business, 'd1'), intake)
+  } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
+})
