@@ -28,6 +28,8 @@ try {
       claim(request:unknown):Promise<unknown>
       bindDemandSession(request:unknown):Promise<unknown>
       recoverLiveSessions():Promise<unknown>
+      getCollaboration(request:unknown):Promise<unknown>
+      answerCollaboration(request:unknown):Promise<unknown>
       mode:string
     }}).workbenchLocal
     if(!local||local.mode!=='LOCAL_FIXTURE')throw new Error('Trusted local fixture service not mounted')
@@ -51,6 +53,10 @@ try {
         const turn=await runFixtureTurn(ctx,{task:'Prepare a provisional delivery agreement for local-demand.',onEvent(_id,event){
           if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
         }})
+        let rejected=false
+        try{await local.bindDemandSession({demandId,sessionId:'nonexistent-session'})}
+        catch(error){if(String(error).includes('LIVE_SESSION_REQUIRED'))rejected=true;else throw error}
+        if(!rejected)throw Error('Nonexistent session binding accepted')
         await local.bindDemandSession({demandId,sessionId:turn.sessionId})
         const recovery=await local.recoverLiveSessions()
         if(JSON.stringify(recovery)!==JSON.stringify({discovered:0,acknowledged:0,failedDemandIds:[]}))throw Error('Unexpected pending events')

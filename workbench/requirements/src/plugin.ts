@@ -90,9 +90,10 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
       mode: 'LOCAL_FIXTURE' as const,
       submit: (request: unknown) => gateway.submitDemand(hostCapability, request),
       bindDemandSession: async (request: unknown) => {
-        const sessionId=(request as {sessionId?:string}|null)?.sessionId
+        if(role!=='DATA_BP')throw Error('FORBIDDEN')
+        const {demandId,sessionId}=(request ?? {}) as {demandId?:string;sessionId?:string}
         if(!sessionId||!ctx.agents.list().some(agent=>agent.session.id===sessionId))throw Error('LIVE_SESSION_REQUIRED')
-        const result=await gateway.bindDemandSession(hostCapability,request)
+        const result=await gateway.bindDemandSession(hostCapability,{demandId,sessionId})
         ownedSessions.add(sessionId)
         return result
       },
