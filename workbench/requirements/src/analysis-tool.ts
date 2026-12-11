@@ -95,7 +95,26 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
           return output
         }
       }))
-      if(deps.loadDemandState) for(const [name,kind] of [['catalog_search','ASSET'],['semantic_resolve','SEMANTIC']] as const){
+      if(deps.loadInitialIntake) ctx.tools.register(defineTool({
+        name:'demand_load_intake',timeoutMs,
+        description:'Read the original authorized business request and source references. Start here to understand the actual goal; do not invent missing business facts.',
+        parameters:{demandId:{type:'string',required:true}},
+        output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
+        isConcurrencySafe:()=>true,
+        async execute({demandId},exec){
+          exec.signal.throwIfAborted()
+          const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
+          if(!principal.roles.includes('DATA_BP')&&!principal.roles.includes('BUSINESS'))throw Error('FORBIDDEN')
+          exec.signal.throwIfAborted()
+          const intake=await deps.loadInitialIntake!(principal,demandId,exec.signal)
+          exec.signal.throwIfAborted()
+          if(intake==null)throw Error('INTAKE_NOT_FOUND')
+          const output=JSON.stringify(intake)
+          if(Buffer.byteLength(output,'utf8')>131072)throw Error('INTAKE_TOO_LARGE')
+          return output
+        }
+      }))
+      if(deps.loadDemandState) for(const [name,kind] of [['catalog_search','ASSET'],['semantic_resolve','SEMANTIC'],['history_search','HISTORY'],['lineage_search','LINEAGE'],['experience_search','EXPERIENCE']] as const){
         ctx.tools.register(defineTool({
           name,timeoutMs,
           description:'Search authorized '+kind+' candidates for a specific demand. Results are provisional, not verified evidence.',
@@ -178,7 +197,7 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
       ctx.tools.register(defineTool({
         name:'requirement_context_analyze',
         timeoutMs,
-        description:'Investigate a rich initial business requirement using permission-checked historical requirements, data assets, lineage, and verified engineering practices. Return provisional evidence and business/BP clarification requests. Never sign or baseline a contract.',
+        description:'Legacy diagnostic only: fixed retrieval and heuristic risk candidates. Prefer demand_load_intake and individually selected investigation tools for professional analysis. Results are not authoritative issues, evidence or decisions.',
         parameters:{
           demandId:{type:'string',required:true},
           intakeJson:{type:'string',...(deps.loadInitialIntake ? {} : { required: true as const }),description:'Legacy diagnostic input only. In persisted mode the host loads the authorized immutable intake; model input is ignored.'}
