@@ -354,11 +354,11 @@ it('persists a model-issued business question based on retrieved conflicting sem
    expect(usage).toBeDefined()
    expect(Number.isFinite(elapsedMs)).toBe(true)
    expect(elapsedMs).toBeGreaterThanOrEqual(0)
-   expect(calls).toEqual(['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','verification_execute','issue_advance','data_trial','issue_report','collaboration_request'])
-   expect(state).toMatchObject({demand:{revision:8},collaboration:[{status:'OPEN',issueIds:['scope']}]})
+   expect(calls).toEqual(['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','verification_execute','issue_advance','data_trial','verification_execute','issue_report','collaboration_request'])
+   expect(state).toMatchObject({demand:{revision:9},collaboration:[{status:'OPEN',issueIds:['scope']}]})
    expect(state.issues).toHaveLength(2)
    expect(state.issues).toEqual(expect.arrayContaining([
-    expect.objectContaining({id:'grain',status:'INVESTIGATING',evidence:[expect.objectContaining({evidenceId:'grain-check',sourceId:'contract-history',outcome:'FAIL'})]}),
+    expect.objectContaining({id:'grain',status:'INVESTIGATING',evidence:expect.arrayContaining([expect.objectContaining({evidenceId:'grain-check',sourceId:'contract-history',outcome:'FAIL',rule:'RAW_ROWS'}),expect.objectContaining({evidenceId:'grain-corrected',sourceId:'contract-history',outcome:'PASS',rule:'LATEST_ACTIVE_CONTRACTS'})])}),
     expect.objectContaining({id:'scope',status:'WAITING_DECISION',evidence:[]})
    ]))
    expect(state.collaboration[0].question).toContain('CRM account')
