@@ -1,6 +1,7 @@
 import {compareConsumption} from './consumption-verification.mjs'
 import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
-import {validateNativeContracts} from './native-contracts.mjs'
+import {validateDomainArtifact,resolveAgreementReferences} from './domain-artifacts.mjs'
+import {validateNativeContracts,nativeDocumentHash} from './native-contracts.mjs'
 import {validateFormalAgreement,deriveDevelopmentInput} from './formal-delivery.mjs'
 import {affectedComponents,unreadyDependencies} from './component-impact.mjs'
 import {checkEvidenceObligations} from './obligation-check.mjs'
@@ -231,6 +232,22 @@ CREATE TRIGGER demand_fulfillment_no_delete BEFORE DELETE ON demand_fulfillment 
 CREATE TRIGGER demand_fulfillment_no_replace BEFORE INSERT ON demand_fulfillment WHEN EXISTS(SELECT 1 FROM demand_fulfillment WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id) BEGIN SELECT RAISE(ABORT,'immutable fulfillment'); END;
 PRAGMA user_version=17;
 `;
+const migration18 = `
+CREATE TABLE domain_artifact_revision (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,kind TEXT NOT NULL,artifact_id TEXT NOT NULL,
+ revision INTEGER NOT NULL CHECK(revision>0),document TEXT NOT NULL CHECK(json_valid(document)),content_hash TEXT NOT NULL,
+ PRIMARY KEY(tenant_id,demand_id,kind,artifact_id,revision),
+ FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id),
+ CHECK(json_extract(document,'$.tenantId') IS tenant_id),
+ CHECK(json_extract(document,'$.demandId') IS demand_id),
+ CHECK(json_extract(document,'$.id') IS artifact_id),
+ CHECK(json_extract(document,'$.revision') IS revision)
+) STRICT;
+CREATE TRIGGER domain_artifact_no_update BEFORE UPDATE ON domain_artifact_revision BEGIN SELECT RAISE(ABORT,'immutable artifact'); END;
+CREATE TRIGGER domain_artifact_no_delete BEFORE DELETE ON domain_artifact_revision BEGIN SELECT RAISE(ABORT,'immutable artifact'); END;
+CREATE TRIGGER domain_artifact_no_replace BEFORE INSERT ON domain_artifact_revision WHEN EXISTS(SELECT 1 FROM domain_artifact_revision WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND kind=NEW.kind AND artifact_id=NEW.artifact_id AND revision=NEW.revision) BEGIN SELECT RAISE(ABORT,'immutable artifact'); END;
+PRAGMA user_version=18;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -269,7 +286,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
@@ -286,6 +303,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if (version < 15) db.exec(migration15)
       if (version < 16) db.exec(migration16)
       if (version < 17) db.exec(migration17)
+      if (version < 18) db.exec(migration18)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -392,6 +410,14 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(current.evidence.some(e=>e.intentRevision===current.issue.intentRevision&&e.outcome==='FAIL'))blockers.push('NEGATIVE_EVIDENCE_REVIEW_REQUIRED')
         return {decisionId,issueId,blockers,reviewEligible:blockers.length===0,authorized:false,canResolve:false}
     }
+    const artifactRow=(d,ref)=>{
+      const row=db.prepare('SELECT document,content_hash FROM domain_artifact_revision WHERE tenant_id=? AND demand_id=? AND kind=? AND artifact_id=? AND revision=?').get(d.tenantId,d.demandId,ref.kind,ref.id,ref.revision)
+      if(!row)return null
+      const document=JSON.parse(row.document)
+      if(nativeDocumentHash(document)!==row.content_hash)fail('ARTIFACT_HASH_MISMATCH')
+      const latestRevision=db.prepare('SELECT max(revision) AS n FROM domain_artifact_revision WHERE tenant_id=? AND demand_id=? AND kind=? AND artifact_id=?').get(d.tenantId,d.demandId,ref.kind,ref.id).n
+      return {kind:ref.kind,document,contentHash:row.content_hash,latestRevision}
+    }
     const baselineSubject=(p,id,revision)=>{
         const d=domain.get(p,id)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
@@ -414,6 +440,30 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     }
     return {
       ...domain,
+      saveDomainArtifact(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'domain-artifact',d.demandId,()=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(!['ANALYZING','READY_FOR_REVIEW'].includes(d.status))fail('INVALID_TRANSITION')
+          let document
+          try{document=validateDomainArtifact(r.kind,r.document,d)}catch{fail('INVALID_DOMAIN_ARTIFACT')}
+          const next=db.prepare('SELECT coalesce(max(revision),0)+1 AS n FROM domain_artifact_revision WHERE tenant_id=? AND demand_id=? AND kind=? AND artifact_id=?').get(d.tenantId,d.demandId,r.kind,document.id).n
+          if(document.revision!==next)fail('ARTIFACT_REVISION_CONFLICT')
+          const contentHash=nativeDocumentHash(document)
+          db.prepare('INSERT INTO domain_artifact_revision VALUES(?,?,?,?,?,?,?)').run(d.tenantId,d.demandId,r.kind,document.id,next,JSON.stringify(document),contentHash)
+          event(d,'domain.artifact_saved',r,{kind:r.kind,id:document.id,revision:next,contentHash})
+          return {kind:r.kind,document,contentHash,authorized:false}
+        })
+      })},
+      getDomainArtifact(p,r){
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        if(!text(r.kind)||!text(r.id)||!Number.isSafeInteger(r.revision)||r.revision<1)fail('INVALID_INPUT')
+        const row=artifactRow(d,r)
+        if(!row)fail('NOT_FOUND')
+        return {kind:row.kind,document:row.document,contentHash:row.contentHash,authorized:false}
+      },
       // Host-only binding: sessionId must originate from the native runtime,
       // not from model arguments. One active BP session per demand.
       bindDemandSession(p,id,sessionId){return transaction(()=>{
