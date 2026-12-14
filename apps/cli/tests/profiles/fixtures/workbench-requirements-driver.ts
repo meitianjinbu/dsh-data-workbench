@@ -61,7 +61,7 @@ try {
       const state=JSON.parse(result.value)
       const binding=await local.getDemandSession({demandId}) as {sessionId:string}
       if(binding?.sessionId!==turn.sessionId)throw Error('Investigation session binding mismatch')
-      process.stdout.write('WORKBENCH_INVESTIGATION '+JSON.stringify({calls,state,sessionId:turn.sessionId,binding,usage:turn.usage,elapsedMs})+'\n')
+      process.stdout.write('WORKBENCH_INVESTIGATION '+JSON.stringify({calls,state,sessionId:turn.sessionId,binding,usage:turn.usage,elapsedMs,toolTrace:events,finalOutput:turn.output})+'\n')
     }else if(phase==='bp-verify-answer'){
       const before=await local.getAgreementDraft({demandId:'local-demand',revision:1})
       const after=await local.getAgreementDraft({demandId:'local-demand',revision:2})
