@@ -84,3 +84,23 @@ Original requirement-spec-v11.zip reopened and checked: archive SHA-256 e35b64e0
 Scoped I03.3 persisted analysis adapter engineering status: ACCEPTED. This closes the specific interface unit only. Independent human review has not occurred. Production integration remains BLOCKED on actual enterprise identity and connector services. No P0/P1/M1 overall acceptance, no DB parity claim. The optional model-provided intake mode is legacy diagnostics only; never mount that mode as the authoritative product entry. Connector must honor cancellation and settle after cleanup; arbitrary noncooperative dependencies cannot be forcibly stopped by DSH timeout policy. Connector exceptions during cancellation currently classify as cancellation; real adapters must preserve cleanup failure diagnostics through their operational boundary. No claim of verified cleanup-failure handling for real services.
 
 Next dependent unit: I03.4 Profile composition (TODO). Use shipped DSH launcher/patch, Cordis effects for store disposal, explicit local fixture identity boundary, no shared fixed-identity web exposure. Current plugin.ts and cordis.patch.template.yml mount diagnostics only. Verify actual startup, submit -> persistent intake -> analysis -> reopen through a local trusted entry. No new scheduler, no domain state in DSH session, no production claims from fixture data. Keep full SourceMaterial/BusinessIntent mapping, shared database contracts, durable collaboration, independent verification and formal handoff gates open according to P0–P4 plan.
+
+
+## I06–I07 incremental evidence review (2026-12-14)
+
+Baseline: 3e72373cf38eac14a56ec68e7a06c43386841962; diagnostic workflow 49190078439 succeeded. This is not T/A/C acceptance and does not change DELIVERY-STATE.json.
+
+| Original requirement | Implementation / evidence | Remaining acceptance gap |
+|---|---|---|
+| T03 | Existing asset rejection path in matrix | Native investigation must demonstrate rejection of inappropriate high-ranked source, not merely fixture filtering |
+| T04 | fixture-data-profile.mjs; native mock investigation trial of latest active contracts | Independent scenario-level evidence for duplicate and cancelled revisions |
+| T05 | fixture identity uniqueness verifier | Native adaptive handling of ambiguous and missing identity mappings |
+| T06 | Signed adjustment profile/trials and independent fixed FAIL fixture; fixture-data-profile.test.mjs | Native investigation preserves linked reversal and discloses unresolved negative; synthetic rules are not general financial semantics |
+| T07 | Native mock verification FAIL followed by candidate trial | Independent counterexample and successful corrected verification, not candidate count alone |
+| T08 | Native mock investigation persists one collaboration request | Explicit-scope negative control with no redundant question; independent assessment of necessity |
+| G06 | professional-skill.ts and native Agent Loop | Scripted mock sequence does not establish autonomous strategy selection |
+| G07 | Host-owned profile/trial/verifier tools; synthetic trial explicitly unauthorized | Independent verification provenance and corrected result; no candidate promoted to accepted evidence |
+
+Evaluation support: investigation-evaluation-v1.json, investigation-evaluator.mjs, investigation-cli-trace.mjs, investigation-observations.mjs, investigation-evaluation-run.mjs. Native integration currently verifies INCOMPLETE when independent review is absent. Synthetic composition PASS is not a real-model or product acceptance result. Real-world P5 evaluation remains outside P0–P4.
+
+Next engineering priority: explicit-scope and counterexample native scenarios, then reconcile evidence against R1/R2 prerequisites and separate T/A/C gates. T08 remains assigned to R3; preparing its test does not authorize R3 acceptance. No new runtime, scheduler, or evaluation service required.
