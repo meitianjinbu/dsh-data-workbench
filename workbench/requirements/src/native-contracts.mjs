@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {isV11Component} from './delivery-derivation.mjs';
+import {validateStandardInstance} from './standard-validation.mjs';
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const text=x=>typeof x==='string'&&x.trim().length>0;
 const fail=()=>{throw Error('INVALID_NATIVE_CONTRACTS')};
@@ -14,9 +15,10 @@ const identity=x=>JSON.stringify([x.id,x.version]);
 const exactKeys=(x,keys)=>record(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 function document(x,kind,apiVersion){
  if(!record(x)||x.kind!==kind||x.apiVersion!==apiVersion||!text(x.id)||!text(x.version))fail();
+ if(!validateStandardInstance(kind==='DataContract'?'ODCS':'ODPS',x).valid)fail();
  nativeDocumentHash(x);
 }
-// Reference integrity only; full official JSON Schema validation is a separate mandatory gate.
+// Pinned official structural schema plus reference integrity. Neither proves business sufficiency or authority.
 export function validateNativeContracts(envelope,components,tenantId){
  if(!exactKeys(envelope,['version','product','contracts','bindings'])||envelope.version!==1||!Array.isArray(envelope.contracts)||!Array.isArray(envelope.bindings)||!Array.isArray(components)||!components.length||!components.every(isV11Component))fail();
  const {product,contracts,bindings}=envelope;
