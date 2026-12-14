@@ -486,7 +486,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         // Evidence locators and professional investigation details are not exposed to business users.
         const issues=professional?db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? ORDER BY issue_id').all(demand.tenantId,id).map(x=>{
           const issue=JSON.parse(x.document)
-          const evidence=db.prepare('SELECT document FROM issue_evidence WHERE tenant_id=? AND demand_id=? AND issue_id=? ORDER BY evidence_id').all(demand.tenantId,id,issue.id).map(e=>{const v=JSON.parse(e.document);return {evidenceId:v.evidenceId,sourceId:v.sourceId,revision:v.revision,outcome:v.outcome,contentHash:v.contentHash}})
+          const evidence=db.prepare('SELECT document FROM issue_evidence WHERE tenant_id=? AND demand_id=? AND issue_id=? ORDER BY evidence_id').all(demand.tenantId,id,issue.id).map(e=>{const v=JSON.parse(e.document);return {evidenceId:v.evidenceId,sourceId:v.sourceId,revision:v.revision,outcome:v.outcome,contentHash:v.contentHash,...(v.rule===undefined?{}:{rule:v.rule})}})
           return {...issue,stale:issue.intentRevision!==intent?.revision,evidence}
         }):[]
         return {demand,intent,issues,collaboration,authorized:false}
