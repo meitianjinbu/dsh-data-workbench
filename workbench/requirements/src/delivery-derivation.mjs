@@ -1,31 +1,18 @@
 // Draft work-package derivation only; no formal authorization or agreement baseline.
 // Legacy drafts remain readable; full V1.1 components use independent dimensions.
-const fields=Object.freeze({
- DATASET:['grain','schemaRef','sourceBindings','calculation','quality','access','freshness'],
- METRIC:['semanticRef','grain','calculation','exceptions'],
- API:['protocol','request','response','auth','errors','performance','compatibility'],
- PUSH_SERVICE:['trigger','recipient','message','deduplication','retry','compensation'],
- BI_DASHBOARD:['semanticRefs','layout','filters','drilldown','refresh','access','failureDisplay'],
- APPLICATION_FEATURE:['behavior','interaction','states','dataDependencies','failureHandling','access'],
- DATA_EXPORT:['scope','snapshot','format','access','retention'],
- AGENT_CAPABILITY:['semanticRefs','invocation','applicability','evaluation','access']
-})
+import {validateV11Instance} from './standard-validation.mjs'
+const types=new Set(['DATASET','METRIC','API','PUSH_SERVICE','BI_DASHBOARD','APPLICATION_FEATURE','DATA_EXPORT','AGENT_CAPABILITY'])
 const text=x=>typeof x==='string'&&x.trim().length>0
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)
 const refs=['consumptionRefs','gapRefs','dependsOn','obligationIds']
-const required=['id','revision','type','action','workScope',...refs,'specification','ownerRef','lifecycle','exitCondition']
-const allowed=new Set([...required,'capabilityRef','reviewPolicy'])
 const legacyKeys=new Set(['id','type','action','workScope','specification'])
 export const isV11Component=c=>record(c)&&(Object.keys(c).some(k=>!legacyKeys.has(k))||Object.hasOwn(c.specification??{},'type')||['EXTEND','CONFIGURE'].includes(c.action)||['DATA','SERVICE','BI','APPLICATION','FULFILLMENT'].includes(c.workScope))
 const development=new Set(['DATA','SERVICE','BI','APPLICATION'])
 function validateV11(c){
- if(required.some(k=>!Object.hasOwn(c,k))||Object.keys(c).some(k=>!allowed.has(k)))throw Error('INVALID_COMPONENT')
- if(!Number.isInteger(c.revision)||c.revision<1||!text(c.ownerRef)||!text(c.exitCondition)||!['ONE_OFF','TIME_BOUND','CONTINUOUS'].includes(c.lifecycle)||!['REUSE','CONFIGURE','EXTEND','CREATE'].includes(c.action)||!['NONE',...development,'CONFIGURATION','FULFILLMENT'].includes(c.workScope))throw Error('INVALID_COMPONENT')
- for(const k of refs)if(!Array.isArray(c[k])||!c[k].every(text)||new Set(c[k]).size!==c[k].length)throw Error('INVALID_COMPONENT')
+ if(!validateV11Instance('DeliveryComponent',c).valid)throw Error('INVALID_COMPONENT')
+ if(!text(c.ownerRef)||!text(c.exitCondition)||c.specification.type!==c.type||Object.values(c.specification).some(x=>!text(x)))throw Error('INVALID_COMPONENT')
+ for(const k of refs)if(!c[k].every(text)||new Set(c[k]).size!==c[k].length)throw Error('INVALID_COMPONENT')
  if(Object.hasOwn(c,'reviewPolicy')&&!text(c.reviewPolicy))throw Error('INVALID_COMPONENT')
- if(Object.hasOwn(c,'capabilityRef')&&!record(c.capabilityRef))throw Error('INVALID_COMPONENT')
- const specKeys=['type',...fields[c.type]]
- if(c.specification.type!==c.type||specKeys.some(k=>!text(c.specification[k]))||Object.keys(c.specification).some(k=>!specKeys.includes(k)))throw Error('INVALID_COMPONENT')
  if(c.action==='REUSE'&&development.has(c.workScope))throw Error('REUSE_DEVELOPMENT_CONFLICT')
 }
 export function deriveDraftPackages(components){
@@ -33,7 +20,7 @@ export function deriveDraftPackages(components){
  const ids=new Set(),packages=[],graph=new Map()
  const v11=components.some(isV11Component)
  for(const c of components){
-  if(!text(c?.id)||ids.has(c.id)||!Object.hasOwn(fields,c.type)||!record(c.specification))throw Error('INVALID_COMPONENT')
+  if(!text(c?.id)||ids.has(c.id)||!types.has(c.type)||!record(c.specification))throw Error('INVALID_COMPONENT')
   ids.add(c.id)
   if(v11){validateV11(c);graph.set(c.id,c.dependsOn)}
   else {
