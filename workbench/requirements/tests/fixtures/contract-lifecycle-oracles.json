@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "qualification": "design only; preserve current one-baseline-per-demand policy; successor baseline within same demand deferred pending lifecycle decision",
+  "source": "src/sqlite-commands.mjs lines 147-187,395,509,582-702",
+  "fixtures": {
+    "odcs": {
+      "apiVersion": "v3.2.0",
+      "kind": "DataContract",
+      "id": "contract-renewal",
+      "version": "1.0.0"
+    },
+    "odps": {
+      "apiVersion": "v1.1.0",
+      "kind": "DataProduct",
+      "id": "product-renewal",
+      "name": "Renewal",
+      "version": "1.0.0",
+      "outputPorts": [
+        {
+          "name": "renewal",
+          "id": "renewal-port",
+          "contractId": "contract-renewal"
+        }
+      ]
+    },
+    "grain": {
+      "physicalRows": 4,
+      "activeContractIds": [
+        "C02",
+        "C03"
+      ],
+      "activeAccountIds": [
+        "A02"
+      ]
+    },
+    "finance": {
+      "postings": [
+        {
+          "id": "P01",
+          "amount": 10000
+        },
+        {
+          "id": "R01",
+          "amount": -3000,
+          "reverses": "P01"
+        },
+        {
+          "id": "N01",
+          "amount": -2000
+        }
+      ],
+      "expectedLinkedTotal": 7000,
+      "unresolved": [
+        "N01"
+      ]
+    },
+    "dependencyGraph": {
+      "edges": [
+        [
+          "data-A",
+          "bi-A"
+        ],
+        [
+          "data-B",
+          "bi-B"
+        ]
+      ],
+      "changed": "data-A",
+      "expectedInvalidated": [
+        "data-A",
+        "bi-A"
+      ],
+      "expectedUnaffected": [
+        "data-B",
+        "bi-B"
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "LC01",
+      "input": "save draft revisions 1 and 2; confirm 2",
+      "expected": "both drafts immutable; baseline binds revision 2"
+    },
+    {
+      "id": "LC02",
+      "input": "confirm draft 1 after draft 2 becomes current",
+      "expected": "reject stale confirmation; no baseline"
+    },
+    {
+      "id": "LC03",
+      "input": "attempt second baseline on same demand",
+      "expected": "reject; original hash unchanged"
+    },
+    {
+      "id": "LC04",
+      "input": "reopen existing baseline after standards migration",
+      "expected": "original bytes/hash retained; missing native docs explicitly legacy, not fabricated"
+    },
+    {
+      "id": "LC05",
+      "input": "new baseline with native documents and versioned bindings",
+      "expected": "atomic persistence; exact digest binds all documents"
+    },
+    {
+      "id": "LC06",
+      "input": "outbox failure during native baseline",
+      "expected": "rollback all documents and baseline and receipt"
+    },
+    {
+      "id": "LC07",
+      "input": "same standard document identity/version with different content",
+      "expected": "conflict; no replacement"
+    },
+    {
+      "id": "LC08",
+      "input": "same-demand successor baseline",
+      "expected": "deferred; no schema migration or behavior expansion until lifecycle approved"
+    }
+  ]
+}
