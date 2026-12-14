@@ -22,6 +22,8 @@ export function createNativeGatewayAdapter(gateway: Gateway, resolveContext: (ac
     loadInitialIntake:read('getInitialIntake'),
     saveIntentDraft:command('saveIntentDraft'),
     saveAgreementDraft:command('saveAgreementDraft'),
+    saveDomainArtifact:command('saveDomainArtifact'),
+    getDomainArtifact:command('getDomainArtifact'),
     reportIssue:command('reportIssueDraft'),
     advanceIssue:command('advanceIssue'),
     requestCollaboration:command('requestIssueCollaboration'),
