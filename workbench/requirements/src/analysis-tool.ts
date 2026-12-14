@@ -217,12 +217,12 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
       }
       for(const [name,handler,fields] of [
         ['intent_save_draft',deps.saveIntentDraft,['intent']],
-        ['agreement_save_draft',deps.saveAgreementDraft,['intentRevision','intentHash','components']]
+        ['agreement_save_draft',deps.saveAgreementDraft,['intentRevision','intentHash','components','nativeContracts']]
       ] as const){
         if(!handler)continue
         ctx.tools.register(defineTool({
           name,timeoutMs,
-          description:name==='intent_save_draft'?'Save a provisional business intent with goal and consumptionRequirements.':'Save a provisional delivery agreement with components bound to the current intent revision and hash. Never authorize or baseline.',
+          description:name==='intent_save_draft'?'Save a provisional business intent with goal and consumptionRequirements.':'Save a provisional delivery agreement with components bound to the current intent revision and hash. For typed V1.1 components optionally include nativeContracts with ODPS product, ODCS contracts and exact version/hash port bindings. Never authorize or baseline.',
           parameters:{demandId:{type:'string',required:true},requestJson:{type:'string',required:true,description:'Draft command with commandId, idempotencyKey, expectedRevision and draft fields.'}},
           output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
           isConcurrencySafe:()=>false,
@@ -235,7 +235,7 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
             const raw=JSON.parse(requestJson)
             if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('INVALID_COMMAND')
             const request:Record<string,unknown>={demandId}
-            for(const key of ['commandId','idempotencyKey','expectedRevision',...fields])request[key]=raw[key]
+            for(const key of ['commandId','idempotencyKey','expectedRevision',...fields])if(Object.hasOwn(raw,key))request[key]=raw[key]
             exec.signal.throwIfAborted()
             return JSON.stringify(await handler(principal,request,exec.signal))
           }
