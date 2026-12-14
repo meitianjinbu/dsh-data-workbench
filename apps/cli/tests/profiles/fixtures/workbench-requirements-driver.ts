@@ -55,7 +55,7 @@ try {
         if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
       }})
       const elapsedMs=performance.now()-startedAt
-      if(calls.at(-1)!==(process.env.WORKBENCH_EXPLICIT_SCOPE==='1'?'demand_load_state':'collaboration_request')||!turn.output)throw Error('Investigation did not complete: '+JSON.stringify({calls,output:turn.output,events:events.slice(-12)}))
+      if(calls.at(-1)!==(process.env.WORKBENCH_FORMAL_AGENT==='1'?'agreement_save_draft':process.env.WORKBENCH_EXPLICIT_SCOPE==='1'?'demand_load_state':'collaboration_request')||!turn.output)throw Error('Investigation did not complete: '+JSON.stringify({calls,output:turn.output,events:events.slice(-12)}))
       await local.bindDemandSession({demandId,sessionId:turn.sessionId})
       const result=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('verify-investigation'),name:'demand_load_state',arguments:JSON.stringify({demandId})}],signal:new AbortController().signal})).results[0]?.result
       if(result?.isError||typeof result?.value!=='string')throw Error('Cannot verify investigation')
@@ -63,6 +63,19 @@ try {
       const binding=await local.getDemandSession({demandId}) as {sessionId:string}
       if(binding?.sessionId!==turn.sessionId)throw Error('Investigation session binding mismatch')
       process.stdout.write('WORKBENCH_INVESTIGATION '+JSON.stringify({calls,state,sessionId:turn.sessionId,binding,usage:turn.usage,elapsedMs,toolTrace:events,finalOutput:turn.output})+'\n')
+    }else if(phase==='bp-formal-reopen'){
+      const demandId='local-demand'
+      const draft=await local.getAgreementDraft({demandId,revision:1}) as {formalAgreement?:Record<string,unknown>;authorized?:boolean}
+      if(!draft.formalAgreement||draft.authorized!==false)throw Error('Formal candidate missing on reopen')
+      const artifacts=[]
+      for(const field of ['intentRef','semanticRef','assessmentRef','proposalRef']){
+        const ref=draft.formalAgreement[field]
+        if(!ref||typeof ref!=='object')throw Error('Missing formal reference: '+field)
+        const result=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('reopen-'+field),name:'domain_artifact_get',arguments:JSON.stringify({demandId,...ref})}],signal:new AbortController().signal})).results[0]?.result
+        if(result?.isError||typeof result?.value!=='string')throw Error('Artifact reopen failed: '+field)
+        artifacts.push(JSON.parse(result.value))
+      }
+      process.stdout.write('WORKBENCH_FORMAL_REOPEN '+JSON.stringify({draft,artifacts})+'\n')
     }else if(phase==='bp-verify-answer'){
       const before=await local.getAgreementDraft({demandId:'local-demand',revision:1})
       const after=await local.getAgreementDraft({demandId:'local-demand',revision:2})
