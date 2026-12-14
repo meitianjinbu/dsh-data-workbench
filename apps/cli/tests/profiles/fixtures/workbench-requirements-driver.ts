@@ -48,16 +48,20 @@ try {
       if(profile.profile?.rowCount!==4||profile.profile?.latestActiveContracts!==2||profile.authorized!==false)throw Error('Unexpected profile: '+JSON.stringify(profile))
       const calls:string[]=[]
       const events:unknown[]=[]
+      const startedAt=performance.now()
       const turn=await runFixtureTurn(ctx,{task:'Investigate local-demand using the professional investigation skill. Stop at necessary human collaboration.',onEvent(_id,event){
         if(event.type!=='assistant/message')events.push(event)
         if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
       }})
+      const elapsedMs=performance.now()-startedAt
       if(calls.at(-1)!=='collaboration_request'||!turn.output)throw Error('Investigation did not complete: '+JSON.stringify({calls,output:turn.output,events:events.slice(-12)}))
       await local.bindDemandSession({demandId,sessionId:turn.sessionId})
       const result=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('verify-investigation'),name:'demand_load_state',arguments:JSON.stringify({demandId})}],signal:new AbortController().signal})).results[0]?.result
       if(result?.isError||typeof result?.value!=='string')throw Error('Cannot verify investigation')
       const state=JSON.parse(result.value)
-      process.stdout.write('WORKBENCH_INVESTIGATION '+JSON.stringify({calls,state})+'\n')
+      const binding=await local.getDemandSession({demandId}) as {sessionId:string}
+      if(binding?.sessionId!==turn.sessionId)throw Error('Investigation session binding mismatch')
+      process.stdout.write('WORKBENCH_INVESTIGATION '+JSON.stringify({calls,state,sessionId:turn.sessionId,binding,usage:turn.usage,elapsedMs})+'\n')
     }else if(phase==='bp-verify-answer'){
       const before=await local.getAgreementDraft({demandId:'local-demand',revision:1})
       const after=await local.getAgreementDraft({demandId:'local-demand',revision:2})
