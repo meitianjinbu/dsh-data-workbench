@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {validateFormalAgreement,deriveDevelopmentInput} from '../src/formal-delivery.mjs';
+import {validateV11Instance} from '../src/standard-validation.mjs';
+const {cases}=JSON.parse(readFileSync(new URL('./fixtures/v11-delivery-scenarios.json',import.meta.url),'utf8'));
+const component=structuredClone(cases[0].component);
+const ref=(kind,id)=>({kind,id,revision:1});
+const intentRef=ref('BusinessIntent','intent'),semanticRef=ref('SemanticSpecification','semantic'),assessmentRef=ref('CapabilityAssessment','assessment'),proposalRef=ref('SolutionProposal','proposal');
+const obligation={id:component.obligationIds[0],subjectRef:ref('DeliveryComponent',component.id),assertion:'unique account per month',methodRef:'fixture:unique',expected:true,requiredBefore:'ACCEPTANCE',critical:true,ownerRole:'DATA_BP'};
+const consumption={id:component.consumptionRefs[0],usageCaseRef:'monthly',consumer:'Sales',businessAction:'review accounts',expectedOutcome:'one row per active account per month',preferredForms:['TABLE'],lifecycle:'CONTINUOUS',serviceExpectations:[],sourceRefs:[ref('SourceMaterial','intake')]};
+const candidate={id:'agreement',tenantId:'a',revision:1,demandId:'d1',intentRef,semanticRef,assessmentRef,proposalRef,obligations:[obligation],decisionRefs:[ref('Decision','decision')],status:'CANDIDATE',components:[component],consumptionRequirements:[consumption],endToEndObligationIds:[obligation.id]};
+const scope={tenantId:'a',demandId:'d1',revision:1,components:[component]};
+test('G09 complete original agreement is validated without changing candidate',()=>{
+ assert.deepEqual(validateFormalAgreement(candidate,scope),candidate);
+ for(const bad of [{...candidate,tenantId:'b'},{...candidate,status:'BASELINED'},{...candidate,obligations:[]},{...candidate,consumptionRequirements:[]},{...candidate,endToEndObligationIds:['unknown']},{...candidate,components:[{...component,ownerRef:'other'}]}])assert.throws(()=>validateFormalAgreement(bad,scope));
+});
+test('T13 T18 full development input derives only from confirmed agreement and resolved context',()=>{
+ const agreement={...candidate,status:'BASELINED'};
+ const context={bindings:[],deferredIssueIds:[],evidenceRefs:[ref('Evidence','e1')],handoffId:'handoff-1'};
+ const result=deriveDevelopmentInput(agreement,component.id,context);
+ assert.equal(validateV11Instance('DevelopmentInputPackage',result).valid,true);
+ assert.deepEqual(result.agreementRef,ref('Agreement','agreement'));
+ assert.deepEqual(result.obligations,[obligation]);
+ assert.deepEqual(result.specification,component.specification);
+ assert.deepEqual(result.decisionRefs,candidate.decisionRefs);
+ assert.deepEqual(result.evidenceRefs,context.evidenceRefs);
+ assert.equal(result.target,'DATA');
+ assert.throws(()=>deriveDevelopmentInput(candidate,component.id,context));
+ assert.throws(()=>deriveDevelopmentInput(agreement,component.id,{...context,evidenceRefs:undefined}));
+ const reused={...component,action:'REUSE',workScope:'NONE'};
+ assert.equal(deriveDevelopmentInput({...agreement,components:[reused]},component.id,context),null);
+});
