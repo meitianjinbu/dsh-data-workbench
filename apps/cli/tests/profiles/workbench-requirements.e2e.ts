@@ -405,3 +405,35 @@ it('CT05 native DSH draft tool preserves standard documents and full component f
   }
  }finally{await rm(dir,{recursive:true,force:true})}
 },240000)
+
+it('G09 native mock investigation produces complete candidate artifacts and native contract, without authorization',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-formal-agent-'))
+ try{
+  let candidate:unknown
+  for(const phase of ['submit','bp-investigate','bp-formal-reopen']){
+   const patch=join(dir,phase+'.patch.yml')
+   await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db'),role:phase==='submit'?'BUSINESS':'DATA_BP',syntheticContext:true}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
+   const {stdout}=await runLoaderSmoke({label:'workbench-formal-'+phase,tempDirPrefix:'workbench-formal-agent-run-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:120000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_INVESTIGATION:'1',WORKBENCH_EXPLICIT_SCOPE:'1',WORKBENCH_FORMAL_AGENT:'1'}})
+   if(phase==='submit')continue
+   if(phase==='bp-investigate'){
+    const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_INVESTIGATION '))
+    expect(line).toBeDefined()
+    const record=JSON.parse(line!.slice('WORKBENCH_INVESTIGATION '.length))
+    expect(record.calls.slice(-6)).toEqual(['domain_artifact_save','domain_artifact_save','domain_artifact_save','domain_artifact_save','domain_artifact_get','agreement_save_draft'])
+    expect(record.binding.sessionId).toBe(record.sessionId)
+    expect(record.state.demand.status).toBe('ANALYZING')
+    expect(record.state.collaboration).toEqual([])
+    expect(record.state.issues[0]).toMatchObject({id:'grain',status:'INVESTIGATING'})
+    candidate=JSON.parse(record.finalOutput)
+    expect(candidate).toMatchObject({authorized:false,revision:1,formalAgreement:{status:'CANDIDATE',assessmentRef:{kind:'CapabilityAssessment'},proposalRef:{kind:'SolutionProposal'}},nativeContracts:{version:1,product:{kind:'DataProduct'},contracts:[{kind:'DataContract'}]}})
+   }else{
+    const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_FORMAL_REOPEN '))
+    expect(line).toBeDefined()
+    const reopened=JSON.parse(line!.slice('WORKBENCH_FORMAL_REOPEN '.length))
+    expect(reopened.draft).toEqual(candidate)
+    expect(reopened.artifacts.map((x:{kind:string})=>x.kind)).toEqual(['BusinessIntent','SemanticSpecification','CapabilityAssessment','SolutionProposal'])
+    expect(reopened.artifacts.every((x:{authorized:boolean})=>x.authorized===false)).toBe(true)
+   }
+  }
+ }finally{await rm(dir,{recursive:true,force:true})}
+},360000)
