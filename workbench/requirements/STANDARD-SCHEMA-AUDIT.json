@@ -1,0 +1,215 @@
+{
+  "status": "SOURCE_INSPECTED_NOT_VENDORED",
+  "note": "Git blob identities, not SHA-256. No validator execution. Full schema pinning and V1.1 mapping pending.",
+  "standards": [
+    {
+      "repository_full_name": "bitol-io/open-data-contract-standard",
+      "ref": "v3.2.0",
+      "path": "schema/odcs-json-schema-latest.json",
+      "blob": "f934075459fce0a20a3c8260dd2076872f91e2b9",
+      "required": [
+        "version",
+        "apiVersion",
+        "kind",
+        "id"
+      ],
+      "properties": [
+        "version",
+        "kind",
+        "apiVersion",
+        "id",
+        "name",
+        "tenant",
+        "tags",
+        "status",
+        "servers",
+        "dataProduct",
+        "description",
+        "domain",
+        "context",
+        "schema",
+        "support",
+        "price",
+        "team",
+        "roles",
+        "slaDefaultElement",
+        "slaProperties",
+        "authoritativeDefinitions",
+        "customProperties",
+        "contractCreatedTs"
+      ],
+      "definitions": [
+        {
+          "name": "Context",
+          "properties": []
+        },
+        {
+          "name": "SchemaObject",
+          "required": [
+            "name"
+          ],
+          "properties": [
+            "logicalType",
+            "physicalName",
+            "dataGranularityDescription",
+            "properties",
+            "relationships",
+            "quality",
+            "context"
+          ],
+          "allOf": [
+            "#/$defs/SchemaElement"
+          ]
+        },
+        {
+          "name": "SchemaProperty",
+          "required": [
+            "name"
+          ],
+          "properties": []
+        },
+        {
+          "name": "ServiceLevelAgreementProperty",
+          "required": [
+            "property",
+            "value"
+          ],
+          "properties": [
+            "id",
+            "property",
+            "value",
+            "valueExt",
+            "unit",
+            "element",
+            "driver",
+            "description",
+            "scheduler",
+            "schedule",
+            "customProperties",
+            "authoritativeDefinitions"
+          ]
+        },
+        {
+          "name": "Port",
+          "properties": []
+        }
+      ],
+      "externalRefs": []
+    },
+    {
+      "repository_full_name": "bitol-io/open-data-product-standard",
+      "ref": "v1.1.0",
+      "path": "schema/odps-json-schema-latest.json",
+      "blob": "3384d244d3a81182189f123b3b374b4241f70be1",
+      "required": [
+        "apiVersion",
+        "kind",
+        "id"
+      ],
+      "properties": [
+        "apiVersion",
+        "kind",
+        "id",
+        "name",
+        "deprecated",
+        "synonyms",
+        "version",
+        "status",
+        "domain",
+        "type",
+        "context",
+        "tenant",
+        "authoritativeDefinitions",
+        "description",
+        "customProperties",
+        "tags",
+        "inputPorts",
+        "outputPorts",
+        "managementPorts",
+        "support",
+        "team",
+        "productCreatedTs"
+      ],
+      "definitions": [
+        {
+          "name": "InputPort",
+          "required": [
+            "name"
+          ],
+          "properties": [
+            "deprecated",
+            "id",
+            "name",
+            "version",
+            "contractId",
+            "tags",
+            "customProperties",
+            "authoritativeDefinitions"
+          ]
+        },
+        {
+          "name": "OutputPort",
+          "required": [
+            "name"
+          ],
+          "properties": [
+            "deprecated",
+            "id",
+            "name",
+            "description",
+            "type",
+            "version",
+            "contractId",
+            "sbom",
+            "inputContracts",
+            "synonyms",
+            "tags",
+            "customProperties",
+            "authoritativeDefinitions",
+            "context"
+          ]
+        },
+        {
+          "name": "ManagementPort",
+          "required": [
+            "name",
+            "content"
+          ],
+          "properties": [
+            "deprecated",
+            "id",
+            "name",
+            "content",
+            "type",
+            "url",
+            "channel",
+            "description",
+            "tags",
+            "customProperties",
+            "authoritativeDefinitions"
+          ]
+        },
+        {
+          "name": "Context",
+          "properties": [
+            "instructions",
+            "verifiedStatements",
+            "constraints"
+          ]
+        },
+        {
+          "name": "InputContract",
+          "required": [
+            "id",
+            "version"
+          ],
+          "properties": [
+            "id",
+            "version"
+          ]
+        }
+      ],
+      "externalRefs": []
+    }
+  ]
+}
