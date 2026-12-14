@@ -1,6 +1,7 @@
 import {compareConsumption} from './consumption-verification.mjs'
 import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
 import {validateDomainArtifact,resolveAgreementReferences} from './domain-artifacts.mjs'
+import {resolveSupportingReferences} from './supporting-references.mjs'
 import {validateNativeContracts,nativeDocumentHash} from './native-contracts.mjs'
 import {validateFormalAgreement,deriveDevelopmentInput} from './formal-delivery.mjs'
 import {affectedComponents,unreadyDependencies} from './component-impact.mjs'
@@ -435,7 +436,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(requests.some(q=>q.status==='OPEN'))blockers.push('COLLABORATION_PENDING')
         // Structural draft checks are not proof of professional sufficiency.
         blockers.push('FORMAL_SPECIFICATION_VALIDATION_REQUIRED','HUMAN_AUTHORIZATION_REQUIRED')
-        let resolvedArtifacts
+        let resolvedArtifacts,resolvedSupportingReferences
         if(draft.formalAgreement){
           try{
             resolvedArtifacts=resolveAgreementReferences(draft.formalAgreement,ref=>artifactRow(d,ref))
@@ -443,7 +444,17 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             blockers.push('ARTIFACT_REFERENCES_UNRESOLVED')
           }
         }
-        const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,draft,contentHash:row.content_hash,issues,requests,...(resolvedArtifacts?{resolvedArtifacts}:{})}
+        if(resolvedArtifacts){
+          try{
+            resolvedSupportingReferences=resolveSupportingReferences({agreement:draft.formalAgreement,artifacts:resolvedArtifacts,intentRevision:draft.intentRevision,read:ref=>{
+              const record=ref.kind==='Evidence'
+                ?db.prepare('SELECT document FROM issue_evidence WHERE tenant_id=? AND demand_id=? AND evidence_id=?').get(d.tenantId,id,ref.id)
+                :db.prepare('SELECT document FROM issue_review_decision WHERE tenant_id=? AND demand_id=? AND decision_id=?').get(d.tenantId,id,ref.id)
+              return record?JSON.parse(record.document):null
+            }})
+          }catch{blockers.push('SUPPORTING_REFERENCES_UNRESOLVED')}
+        }
+        const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,draft,contentHash:row.content_hash,issues,requests,...(resolvedArtifacts?{resolvedArtifacts}:{}),...(resolvedSupportingReferences?{resolvedSupportingReferences}:{})}
         return {subject,subjectHash:hash(subject),blockers,authorized:false}
     }
     return {
@@ -566,7 +577,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             const proof=authorize(structuredClone({principal:p,...review}))
             if(!proof||proof.subjectHash!==review.subjectHash||proof.actorId!==p.actorId||proof.humanConfirmed!==true||proof.specificationValidated!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId))fail('FORBIDDEN')
             if(review.subject.draft.formalAgreement&&proof.referencesResolved!==true)fail('FORBIDDEN')
-            const doc={...review.subject.draft,...(review.subject.draft.formalAgreement?{formalAgreement:{...review.subject.draft.formalAgreement,status:'BASELINED'},resolvedArtifacts:review.subject.resolvedArtifacts}:{}),status:'BASELINED',authorized:true,subjectHash:review.subjectHash,authorizationId:proof.authorizationId,packages:review.subject.draft.packages.map(x=>({...x,authorized:false}))}
+            const doc={...review.subject.draft,...(review.subject.draft.formalAgreement?{formalAgreement:{...review.subject.draft.formalAgreement,status:'BASELINED'},resolvedArtifacts:review.subject.resolvedArtifacts,resolvedSupportingReferences:review.subject.resolvedSupportingReferences}:{}),status:'BASELINED',authorized:true,subjectHash:review.subjectHash,authorizationId:proof.authorizationId,packages:review.subject.draft.packages.map(x=>({...x,authorized:false}))}
             const contentHash=hash(doc)
             db.prepare('INSERT INTO agreement_baseline VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.draftRevision,JSON.stringify(doc),contentHash)
             event({...d,status:'BASELINED'},'agreement.baselined',r,{revision:r.draftRevision,contentHash,authorizationId:proof.authorizationId})
@@ -729,7 +740,13 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             if(!proof||proof.subjectHash!==subjectHash||proof.actorId!==p.actorId||proof.dependenciesReady!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId)||!text(proof.ownerRole))fail('FORBIDDEN')
             let developmentInput
             if(baseline.formalAgreement){
-              try{developmentInput=deriveDevelopmentInput(baseline.formalAgreement,component.id,{...proof.developmentContext,handoffId:JSON.stringify([d.demandId,row.content_hash,component.id])})}catch{fail('INVALID_DEVELOPMENT_CONTEXT')}
+              try{
+                developmentInput=deriveDevelopmentInput(baseline.formalAgreement,component.id,{...proof.developmentContext,handoffId:JSON.stringify([d.demandId,row.content_hash,component.id])})
+                if(developmentInput){
+                  const allowed=new Set((baseline.resolvedSupportingReferences??[]).filter(x=>x.ref.kind==='Evidence').map(x=>nativeDocumentHash(x.ref)))
+                  if(!developmentInput.evidenceRefs.every(ref=>allowed.has(nativeDocumentHash(ref))))fail('INVALID_DEVELOPMENT_CONTEXT')
+                }
+              }catch{fail('INVALID_DEVELOPMENT_CONTEXT')}
             }
             const doc={...subject,subjectHash,authorizationId:proof.authorizationId,ownerRole:proof.ownerRole,packages:subject.packages.map(x=>({...x,authorized:true})),...(developmentInput?{developmentInput}:{}),authorized:true,status:'HANDED_OFF'}
             db.prepare('INSERT INTO component_handoff VALUES(?,?,?,?)').run(d.tenantId,d.demandId,component.id,JSON.stringify(doc))
