@@ -333,7 +333,14 @@ it('persists a model-issued business question based on retrieved conflicting sem
    if(phase==='submit')continue
    const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_INVESTIGATION '))
    expect(line).toBeDefined()
-   const {calls,state,sessionId,binding,usage,elapsedMs}=JSON.parse(line!.slice('WORKBENCH_INVESTIGATION '.length))
+   const record=JSON.parse(line!.slice('WORKBENCH_INVESTIGATION '.length))
+   const {calls,state,sessionId,binding,usage,elapsedMs}=record
+   const {evaluateRecordedInvestigation}=await import('../../../../workbench/requirements/tests/fixtures/investigation-evaluation-run.mjs')
+   const evaluation=evaluateRecordedInvestigation({record,metadata:{caseId:'T04-T07-renewal',provider:'workbench-mock',model:'workbench-mock',modelConfiguration:{syntheticContext:true},datasetVersion:1,principal:'local-bp'}})
+   expect(evaluation.result.status).toBe('INCOMPLETE')
+   expect(evaluation.result.missing).toContain('independentReviewEvidence')
+   expect(evaluation.releaseAuthorized).toBe(false)
+   expect(evaluation.observed.inputTokens).toBeGreaterThan(0)
    expect(sessionId).toEqual(expect.any(String))
    expect(sessionId.length).toBeGreaterThan(0)
    expect(binding.sessionId).toBe(sessionId)
