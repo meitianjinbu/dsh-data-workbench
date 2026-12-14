@@ -1,0 +1,2380 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:requirement-engineering:v1.1",
+  "$defs": {
+    "VersionedRef": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "AttributedValue": {
+      "type": "object",
+      "properties": {
+        "value": {},
+        "origin": {
+          "enum": [
+            "UNKNOWN",
+            "USER_STATED",
+            "AI_INFERRED",
+            "AUTHORITY_REFERENCED"
+          ]
+        },
+        "sourceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "decisionRef": {
+          "$ref": "#/$defs/VersionedRef"
+        }
+      },
+      "required": [
+        "value",
+        "origin",
+        "sourceRefs"
+      ],
+      "additionalProperties": false
+    },
+    "SourceBinding": {
+      "type": "object",
+      "properties": {
+        "entityRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "assetRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "businessKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "grain": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "fieldMappings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "semanticField": {
+                "type": "string",
+                "minLength": 1
+              },
+              "physicalField": {
+                "type": "string",
+                "minLength": 1
+              },
+              "transform": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "semanticField",
+              "physicalField"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "temporalRule": {
+          "type": "string",
+          "minLength": 1
+        },
+        "assessment": {
+          "enum": [
+            "SUITABLE",
+            "CONDITIONAL",
+            "UNSUITABLE",
+            "UNKNOWN"
+          ]
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        }
+      },
+      "required": [
+        "entityRef",
+        "assetRef",
+        "businessKeys",
+        "grain",
+        "fieldMappings",
+        "temporalRule",
+        "assessment",
+        "evidenceRefs"
+      ],
+      "additionalProperties": false
+    },
+    "Obligation": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "subjectRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "assertion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "methodRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected": {},
+        "requiredBefore": {
+          "enum": [
+            "BASELINE",
+            "HANDOFF",
+            "ACCEPTANCE",
+            "OPERATE"
+          ]
+        },
+        "critical": {
+          "type": "boolean"
+        },
+        "ownerRole": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "subjectRef",
+        "assertion",
+        "methodRef",
+        "expected",
+        "requiredBefore",
+        "critical",
+        "ownerRole"
+      ],
+      "additionalProperties": false
+    },
+    "Demand": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "demandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requesterId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bpId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "DRAFT",
+            "ANALYZING",
+            "READY_FOR_REVIEW",
+            "BASELINED",
+            "HANDED_OFF",
+            "FULFILLED",
+            "CLOSED",
+            "CANCELLED"
+          ]
+        },
+        "route": {
+          "anyOf": [
+            {
+              "enum": [
+                "R0",
+                "R1",
+                "R2",
+                "R3"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "depth": {
+          "anyOf": [
+            {
+              "enum": [
+                "M0",
+                "M1",
+                "M2",
+                "M3"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "demandType": {
+          "anyOf": [
+            {
+              "enum": [
+                "T1",
+                "T2",
+                "T3",
+                "T4",
+                "T5",
+                "T6",
+                "T7"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "projectId",
+        "requesterId",
+        "bpId",
+        "title",
+        "status",
+        "route",
+        "depth",
+        "demandType"
+      ],
+      "additionalProperties": false
+    },
+    "SourceMaterial": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "demandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceType": {
+          "enum": [
+            "TEXT",
+            "CHAT",
+            "DOCUMENT",
+            "IMAGE",
+            "AUDIO"
+          ]
+        },
+        "uri": {
+          "type": "string",
+          "minLength": 1
+        },
+        "contentHash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "capturedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "accessPolicyRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fragments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "locator": {
+                "type": "string",
+                "minLength": 1
+              },
+              "contentRef": {
+                "type": "string",
+                "minLength": 1
+              },
+              "method": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "id",
+              "locator",
+              "contentRef",
+              "method"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "sourceType",
+        "uri",
+        "contentHash",
+        "authorId",
+        "capturedAt",
+        "accessPolicyRef",
+        "fragments"
+      ],
+      "additionalProperties": false
+    },
+    "BusinessIntent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "demandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "goal": {
+          "$ref": "#/$defs/AttributedValue"
+        },
+        "problem": {
+          "$ref": "#/$defs/AttributedValue"
+        },
+        "usageCases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "consumer": {
+                "type": "string",
+                "minLength": 1
+              },
+              "scenario": {
+                "type": "string",
+                "minLength": 1
+              },
+              "action": {
+                "type": "string",
+                "minLength": 1
+              },
+              "expectedOutcome": {
+                "type": "string",
+                "minLength": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "consumer",
+              "scenario",
+              "action",
+              "expectedOutcome",
+              "id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "value": {
+          "$ref": "#/$defs/AttributedValue"
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AttributedValue"
+          }
+        },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AttributedValue"
+          }
+        },
+        "serviceExpectations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AttributedValue"
+          }
+        },
+        "consumptionRequirements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConsumptionRequirement"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "goal",
+        "problem",
+        "usageCases",
+        "value",
+        "rules",
+        "constraints",
+        "serviceExpectations",
+        "consumptionRequirements"
+      ],
+      "additionalProperties": false
+    },
+    "SemanticSpecification": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "demandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "entities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "grain": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "relationships": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string",
+                "minLength": 1
+              },
+              "to": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cardinality": {
+                "enum": [
+                  "1:1",
+                  "1:N",
+                  "N:1",
+                  "N:M",
+                  "UNKNOWN"
+                ]
+              },
+              "temporalRule": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evidenceRefs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/VersionedRef"
+                }
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "cardinality",
+              "temporalRule",
+              "evidenceRefs"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "dimensions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "expression": {
+                "type": "string",
+                "minLength": 1
+              },
+              "unit": {
+                "type": "string",
+                "minLength": 1
+              },
+              "population": {
+                "type": "string",
+                "minLength": 1
+              },
+              "timeRule": {
+                "type": "string",
+                "minLength": 1
+              },
+              "exceptions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "condition": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "action": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "condition",
+                    "action"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "id",
+              "expression",
+              "unit",
+              "population",
+              "timeRule",
+              "exceptions"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "invariants": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "entities",
+        "grain",
+        "relationships",
+        "dimensions",
+        "metrics",
+        "invariants"
+      ],
+      "additionalProperties": false
+    },
+    "CapabilityAssessment": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "demandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "required": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceBinding"
+          }
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "claimRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "route": {
+          "enum": [
+            "R0",
+            "R1",
+            "R2",
+            "R3"
+          ]
+        },
+        "capabilityGaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CapabilityGap"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "required",
+        "candidates",
+        "bindings",
+        "gaps",
+        "claimRefs",
+        "evidenceRefs",
+        "route",
+        "capabilityGaps"
+      ],
+      "additionalProperties": false
+    },
+    "SolutionProposal": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "demandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "route": {
+          "enum": [
+            "R0",
+            "R1",
+            "R2",
+            "R3"
+          ]
+        },
+        "intentRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "semanticRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "assessmentRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "scope": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "exclusions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "risks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "issueIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "status": {
+          "enum": [
+            "CANDIDATE",
+            "SELECTED",
+            "REJECTED",
+            "STALE"
+          ]
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeliveryComponent"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "route",
+        "intentRef",
+        "semanticRef",
+        "assessmentRef",
+        "scope",
+        "exclusions",
+        "dependencies",
+        "risks",
+        "issueIds",
+        "evidenceRefs",
+        "status",
+        "components"
+      ],
+      "additionalProperties": false
+    },
+    "Issue": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "demandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "enum": [
+            "INTENT",
+            "SEMANTIC",
+            "DATA",
+            "CALCULATION",
+            "TECHNICAL",
+            "SERVICE",
+            "RESPONSIBILITY"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "affectedRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "ownerRole": {
+          "enum": [
+            "AI",
+            "BUSINESS",
+            "DATA_BP",
+            "AUTHORITY_OWNER"
+          ]
+        },
+        "blockingActions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "resolutionCondition": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "OPEN",
+            "INVESTIGATING",
+            "WAITING_DECISION",
+            "VERIFYING",
+            "RESOLVED",
+            "DEFERRED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "resolutionRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "deferReason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deferUntil": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "type",
+        "description",
+        "affectedRefs",
+        "evidenceRefs",
+        "ownerRole",
+        "blockingActions",
+        "resolutionCondition",
+        "status",
+        "resolutionRefs"
+      ],
+      "additionalProperties": false
+    },
+    "Decision": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "demandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "subjectRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "subjectHash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "authorityId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "authorityRole": {
+          "type": "string",
+          "minLength": 1
+        },
+        "choice": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "decidedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "supersedes": {
+          "$ref": "#/$defs/VersionedRef"
+        }
+      },
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "subjectRef",
+        "subjectHash",
+        "authorityId",
+        "authorityRole",
+        "choice",
+        "rationale",
+        "evidenceRefs",
+        "decidedAt"
+      ],
+      "additionalProperties": false
+    },
+    "Claim": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "demandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "subjectRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "statement": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "type": "object"
+        },
+        "dependencyRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "assessment": {
+          "enum": [
+            "UNVERIFIED",
+            "SUPPORTED",
+            "CONTESTED",
+            "REFUTED"
+          ]
+        },
+        "validity": {
+          "enum": [
+            "CURRENT",
+            "STALE",
+            "UNKNOWN"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "subjectRef",
+        "statement",
+        "scope",
+        "dependencyRefs",
+        "evidenceRefs",
+        "assessment",
+        "validity"
+      ],
+      "additionalProperties": false
+    },
+    "Evidence": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "demandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "methodRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "inputSnapshotRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observationRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "coverage": {
+          "type": "object"
+        },
+        "observedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "validUntil": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "producerId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "sourceRefs",
+        "methodRef",
+        "inputSnapshotRef",
+        "observationRef",
+        "coverage",
+        "observedAt",
+        "producerId"
+      ],
+      "additionalProperties": false
+    },
+    "VerificationObligation": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "demandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "obligation": {
+          "$ref": "#/$defs/Obligation"
+        }
+      },
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "obligation"
+      ],
+      "additionalProperties": false
+    },
+    "Agreement": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "demandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "intentRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "semanticRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "assessmentRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "proposalRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "obligations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Obligation"
+          }
+        },
+        "decisionRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "status": {
+          "enum": [
+            "CANDIDATE",
+            "BASELINED",
+            "PUBLISHED",
+            "RETIRED"
+          ]
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeliveryComponent"
+          }
+        },
+        "consumptionRequirements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConsumptionRequirement"
+          }
+        },
+        "endToEndObligationIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "intentRef",
+        "semanticRef",
+        "assessmentRef",
+        "proposalRef",
+        "obligations",
+        "decisionRefs",
+        "status",
+        "components",
+        "consumptionRequirements",
+        "endToEndObligationIds"
+      ],
+      "additionalProperties": false
+    },
+    "DevelopmentInputPackage": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "demandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "agreementRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "handoffId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "intentRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "semanticRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "proposalRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceBinding"
+          }
+        },
+        "obligations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Obligation"
+          }
+        },
+        "deferredIssueIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "decisionRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "componentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "componentRevision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "target": {
+          "enum": [
+            "NONE",
+            "DATA",
+            "SERVICE",
+            "BI",
+            "APPLICATION",
+            "CONFIGURATION",
+            "FULFILLMENT"
+          ]
+        },
+        "specification": {
+          "$ref": "#/$defs/DeliverySpecification"
+        },
+        "dependencyIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "agreementRef",
+        "handoffId",
+        "intentRef",
+        "semanticRef",
+        "proposalRef",
+        "bindings",
+        "obligations",
+        "deferredIssueIds",
+        "evidenceRefs",
+        "decisionRefs",
+        "componentId",
+        "componentRevision",
+        "target",
+        "specification",
+        "dependencyIds"
+      ],
+      "additionalProperties": false
+    },
+    "CollaborationRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "demandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "issueIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "targetRole": {
+          "type": "string",
+          "minLength": 1
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1
+        },
+        "subjectRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "status": {
+          "enum": [
+            "OPEN",
+            "ANSWERED",
+            "CANCELLED",
+            "STALE"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "issueIds",
+        "targetRole",
+        "question",
+        "subjectRefs",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "VerificationResult": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "demandId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "obligationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "subjectRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "verdict": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "UNKNOWN",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        },
+        "methodVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evaluatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "obligationId",
+        "subjectRef",
+        "verdict",
+        "evidenceRefs",
+        "methodVersion",
+        "evaluatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "ConsumptionRequirement": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "usageCaseRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "consumer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "businessAction": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expectedOutcome": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preferredForms": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "TABLE",
+              "API",
+              "PUSH",
+              "BI",
+              "APPLICATION",
+              "EXPORT",
+              "AGENT"
+            ]
+          }
+        },
+        "lifecycle": {
+          "enum": [
+            "ONE_OFF",
+            "TIME_BOUND",
+            "CONTINUOUS"
+          ]
+        },
+        "serviceExpectations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AttributedValue"
+          }
+        },
+        "sourceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "usageCaseRef",
+        "consumer",
+        "businessAction",
+        "expectedOutcome",
+        "preferredForms",
+        "lifecycle",
+        "serviceExpectations",
+        "sourceRefs"
+      ],
+      "additionalProperties": false
+    },
+    "CapabilityGap": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "consumptionRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "UNKNOWN",
+            "CONFIRMED",
+            "RESOLVED"
+          ]
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VersionedRef"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "consumptionRefs",
+        "description",
+        "status",
+        "evidenceRefs"
+      ],
+      "additionalProperties": false
+    },
+    "DATASETSpecification": {
+      "type": "object",
+      "properties": {
+        "grain": {
+          "type": "string",
+          "minLength": 1
+        },
+        "schemaRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceBindings": {
+          "type": "string",
+          "minLength": 1
+        },
+        "calculation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "quality": {
+          "type": "string",
+          "minLength": 1
+        },
+        "access": {
+          "type": "string",
+          "minLength": 1
+        },
+        "freshness": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "DATASET"
+        }
+      },
+      "required": [
+        "grain",
+        "schemaRef",
+        "sourceBindings",
+        "calculation",
+        "quality",
+        "access",
+        "freshness",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "METRICSpecification": {
+      "type": "object",
+      "properties": {
+        "semanticRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "grain": {
+          "type": "string",
+          "minLength": 1
+        },
+        "calculation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exceptions": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "METRIC"
+        }
+      },
+      "required": [
+        "semanticRef",
+        "grain",
+        "calculation",
+        "exceptions",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "APISpecification": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "minLength": 1
+        },
+        "request": {
+          "type": "string",
+          "minLength": 1
+        },
+        "response": {
+          "type": "string",
+          "minLength": 1
+        },
+        "auth": {
+          "type": "string",
+          "minLength": 1
+        },
+        "errors": {
+          "type": "string",
+          "minLength": 1
+        },
+        "performance": {
+          "type": "string",
+          "minLength": 1
+        },
+        "compatibility": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "API"
+        }
+      },
+      "required": [
+        "protocol",
+        "request",
+        "response",
+        "auth",
+        "errors",
+        "performance",
+        "compatibility",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "PUSH_SERVICESpecification": {
+      "type": "object",
+      "properties": {
+        "trigger": {
+          "type": "string",
+          "minLength": 1
+        },
+        "recipient": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deduplication": {
+          "type": "string",
+          "minLength": 1
+        },
+        "retry": {
+          "type": "string",
+          "minLength": 1
+        },
+        "compensation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "PUSH_SERVICE"
+        }
+      },
+      "required": [
+        "trigger",
+        "recipient",
+        "message",
+        "deduplication",
+        "retry",
+        "compensation",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "BI_DASHBOARDSpecification": {
+      "type": "object",
+      "properties": {
+        "semanticRefs": {
+          "type": "string",
+          "minLength": 1
+        },
+        "layout": {
+          "type": "string",
+          "minLength": 1
+        },
+        "filters": {
+          "type": "string",
+          "minLength": 1
+        },
+        "drilldown": {
+          "type": "string",
+          "minLength": 1
+        },
+        "refresh": {
+          "type": "string",
+          "minLength": 1
+        },
+        "access": {
+          "type": "string",
+          "minLength": 1
+        },
+        "failureDisplay": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "BI_DASHBOARD"
+        }
+      },
+      "required": [
+        "semanticRefs",
+        "layout",
+        "filters",
+        "drilldown",
+        "refresh",
+        "access",
+        "failureDisplay",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "APPLICATION_FEATURESpecification": {
+      "type": "object",
+      "properties": {
+        "behavior": {
+          "type": "string",
+          "minLength": 1
+        },
+        "interaction": {
+          "type": "string",
+          "minLength": 1
+        },
+        "states": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dataDependencies": {
+          "type": "string",
+          "minLength": 1
+        },
+        "failureHandling": {
+          "type": "string",
+          "minLength": 1
+        },
+        "access": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "APPLICATION_FEATURE"
+        }
+      },
+      "required": [
+        "behavior",
+        "interaction",
+        "states",
+        "dataDependencies",
+        "failureHandling",
+        "access",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "DATA_EXPORTSpecification": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string",
+          "minLength": 1
+        },
+        "snapshot": {
+          "type": "string",
+          "minLength": 1
+        },
+        "format": {
+          "type": "string",
+          "minLength": 1
+        },
+        "access": {
+          "type": "string",
+          "minLength": 1
+        },
+        "retention": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "DATA_EXPORT"
+        }
+      },
+      "required": [
+        "scope",
+        "snapshot",
+        "format",
+        "access",
+        "retention",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "AGENT_CAPABILITYSpecification": {
+      "type": "object",
+      "properties": {
+        "semanticRefs": {
+          "type": "string",
+          "minLength": 1
+        },
+        "invocation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "applicability": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evaluation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "access": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "const": "AGENT_CAPABILITY"
+        }
+      },
+      "required": [
+        "semanticRefs",
+        "invocation",
+        "applicability",
+        "evaluation",
+        "access",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "DeliverySpecification": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DATASETSpecification"
+        },
+        {
+          "$ref": "#/$defs/METRICSpecification"
+        },
+        {
+          "$ref": "#/$defs/APISpecification"
+        },
+        {
+          "$ref": "#/$defs/PUSH_SERVICESpecification"
+        },
+        {
+          "$ref": "#/$defs/BI_DASHBOARDSpecification"
+        },
+        {
+          "$ref": "#/$defs/APPLICATION_FEATURESpecification"
+        },
+        {
+          "$ref": "#/$defs/DATA_EXPORTSpecification"
+        },
+        {
+          "$ref": "#/$defs/AGENT_CAPABILITYSpecification"
+        }
+      ]
+    },
+    "DeliveryComponent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "enum": [
+            "DATASET",
+            "METRIC",
+            "API",
+            "PUSH_SERVICE",
+            "BI_DASHBOARD",
+            "APPLICATION_FEATURE",
+            "DATA_EXPORT",
+            "AGENT_CAPABILITY"
+          ]
+        },
+        "action": {
+          "enum": [
+            "REUSE",
+            "CONFIGURE",
+            "EXTEND",
+            "CREATE"
+          ]
+        },
+        "workScope": {
+          "enum": [
+            "NONE",
+            "DATA",
+            "SERVICE",
+            "BI",
+            "APPLICATION",
+            "CONFIGURATION",
+            "FULFILLMENT"
+          ]
+        },
+        "capabilityRef": {
+          "$ref": "#/$defs/VersionedRef"
+        },
+        "consumptionRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "gapRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "specification": {
+          "$ref": "#/$defs/DeliverySpecification"
+        },
+        "dependsOn": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "ownerRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "obligationIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "lifecycle": {
+          "enum": [
+            "ONE_OFF",
+            "TIME_BOUND",
+            "CONTINUOUS"
+          ]
+        },
+        "exitCondition": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reviewPolicy": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "revision",
+        "type",
+        "action",
+        "workScope",
+        "consumptionRefs",
+        "gapRefs",
+        "specification",
+        "dependsOn",
+        "ownerRef",
+        "obligationIds",
+        "lifecycle",
+        "exitCondition"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "Demand"
+        },
+        "data": {
+          "$ref": "#/$defs/Demand"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "SourceMaterial"
+        },
+        "data": {
+          "$ref": "#/$defs/SourceMaterial"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "BusinessIntent"
+        },
+        "data": {
+          "$ref": "#/$defs/BusinessIntent"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "SemanticSpecification"
+        },
+        "data": {
+          "$ref": "#/$defs/SemanticSpecification"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "CapabilityAssessment"
+        },
+        "data": {
+          "$ref": "#/$defs/CapabilityAssessment"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "SolutionProposal"
+        },
+        "data": {
+          "$ref": "#/$defs/SolutionProposal"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "Issue"
+        },
+        "data": {
+          "$ref": "#/$defs/Issue"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "Decision"
+        },
+        "data": {
+          "$ref": "#/$defs/Decision"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "Claim"
+        },
+        "data": {
+          "$ref": "#/$defs/Claim"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "Evidence"
+        },
+        "data": {
+          "$ref": "#/$defs/Evidence"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "VerificationObligation"
+        },
+        "data": {
+          "$ref": "#/$defs/VerificationObligation"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "Agreement"
+        },
+        "data": {
+          "$ref": "#/$defs/Agreement"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "DevelopmentInputPackage"
+        },
+        "data": {
+          "$ref": "#/$defs/DevelopmentInputPackage"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "CollaborationRequest"
+        },
+        "data": {
+          "$ref": "#/$defs/CollaborationRequest"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "VerificationResult"
+        },
+        "data": {
+          "$ref": "#/$defs/VerificationResult"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}
