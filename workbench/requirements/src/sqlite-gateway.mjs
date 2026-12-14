@@ -131,6 +131,15 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       const {demandId}=request
       return store.listComponentHandoffs(await identity(context,'DATA_BP'),demandId)
     },
+    async saveDomainArtifact(context,request){
+      requestFields(request,['demandId','commandId','idempotencyKey','kind'])
+      return store.saveDomainArtifact(await identity(context,'DATA_BP'),structuredClone(request))
+    },
+    async getDomainArtifact(context,request){
+      requestFields(request,['demandId','kind','id'])
+      if(!Number.isSafeInteger(request.revision)||request.revision<1)fail('INVALID_INPUT')
+      return store.getDomainArtifact(await identity(context,'DATA_BP'),{demandId:request.demandId,kind:request.kind,id:request.id,revision:request.revision})
+    },
     async saveAgreementDraft(context,request){
       requestFields(request,['demandId','commandId','idempotencyKey','intentHash'])
       const command=structuredClone(request)
