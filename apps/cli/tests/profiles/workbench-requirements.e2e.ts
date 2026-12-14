@@ -366,3 +366,25 @@ it('persists a model-issued business question based on retrieved conflicting sem
   }
  }finally{await rm(dir,{recursive:true,force:true})}
 },240000)
+
+it('T08 explicit CRM business scope completes native investigation without redundant collaboration',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-explicit-scope-'))
+ try{
+  for(const phase of ['submit','bp-investigate']){
+   const patch=join(dir,phase+'.patch.yml')
+   await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db'),role:phase==='submit'?'BUSINESS':'DATA_BP',syntheticContext:true}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
+   const {stdout}=await runLoaderSmoke({label:'workbench-explicit-'+phase,tempDirPrefix:'workbench-explicit-run-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_INVESTIGATION:'1',WORKBENCH_EXPLICIT_SCOPE:'1'}})
+   if(phase==='submit')continue
+   const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_INVESTIGATION '))
+   expect(line).toBeDefined()
+   const record=JSON.parse(line!.slice('WORKBENCH_INVESTIGATION '.length))
+   expect(record.binding.sessionId).toBe(record.sessionId)
+   expect(record.calls).toEqual(['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','verification_execute','issue_advance','data_trial','verification_execute','demand_load_state'])
+   expect(record.state.collaboration).toEqual([])
+   expect(record.state.issues).toHaveLength(1)
+   expect(record.state.issues[0]).toMatchObject({id:'grain',status:'INVESTIGATING',evidence:expect.arrayContaining([expect.objectContaining({evidenceId:'grain-check',rule:'RAW_ROWS',outcome:'FAIL'}),expect.objectContaining({evidenceId:'grain-corrected',rule:'LATEST_ACTIVE_ACCOUNTS',outcome:'PASS'})])})
+   expect(record.state.demand.revision).toBe(7)
+   expect(record.usage).toBeDefined()
+  }
+ }finally{await rm(dir,{recursive:true,force:true})}
+},240000)
