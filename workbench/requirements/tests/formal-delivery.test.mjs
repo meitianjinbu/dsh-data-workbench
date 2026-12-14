@@ -31,3 +31,33 @@ test('T13 T18 full development input derives only from confirmed agreement and r
  const reused={...component,action:'REUSE',workScope:'NONE'};
  assert.equal(deriveDevelopmentInput({...agreement,components:[reused]},component.id,context),null);
 });
+
+test('G09 SQLite formal candidate binds confirmation and persists full handoff input',async()=>{
+ const {createSqliteDemandStore}=await import('../src/sqlite-commands.mjs');
+ const store=createSqliteDemandStore(':memory:');
+ const business={tenantId:'a',actorId:'requester',roles:['BUSINESS'],projectIds:['p1']};
+ const bp={tenantId:'a',actorId:'bp',roles:['DATA_BP'],projectIds:['p1']};
+ try{
+  store.submit(business,{demandId:'d1',commandId:'s',idempotencyKey:'s',payload:{title:'Account review',projectId:'p1',intake:{message:'Monthly account review',sourceRefs:[],attachments:[]}}});
+  store.advance(bp,{demandId:'d1',commandId:'claim',idempotencyKey:'claim',expectedRevision:1,payload:{next:'ANALYZING'}});
+  const intent=store.saveIntentDraft(bp,{demandId:'d1',commandId:'i',idempotencyKey:'i',expectedRevision:2,intent:{goal:'Monthly account review',consumptionRequirements:[{scenario:'Sales review'}]}});
+  const request={demandId:'d1',commandId:'a',idempotencyKey:'a',expectedRevision:3,intentRevision:1,intentHash:intent.contentHash,components:[component],formalAgreement:candidate};
+  assert.throws(()=>store.saveAgreementDraft(bp,{...request,formalAgreement:{...candidate,tenantId:'other'}}),e=>e.code==='INVALID_FORMAL_AGREEMENT');
+  const draft=store.saveAgreementDraft(bp,request);
+  assert.deepEqual(draft.formalAgreement,candidate);
+  store.advance(bp,{demandId:'d1',commandId:'review',idempotencyKey:'review',expectedRevision:4,payload:{next:'READY_FOR_REVIEW'}});
+  const review=store.prepareAgreementBaseline(bp,'d1',1);
+  const command={demandId:'d1',commandId:'baseline',idempotencyKey:'baseline',expectedRevision:5,draftRevision:1,subjectHash:review.subjectHash};
+  const permit=({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,authorizationId:'fixture-baseline'});
+  assert.throws(()=>store.baselineAgreement(bp,command,permit),e=>e.code==='FORBIDDEN');
+  const baseline=store.baselineAgreement(bp,command,x=>({...permit(x),referencesResolved:true}));
+  assert.deepEqual(baseline.formalAgreement,{...candidate,status:'BASELINED'});
+  const handoff={demandId:'d1',commandId:'handoff',idempotencyKey:'handoff',expectedRevision:6,agreementHash:baseline.contentHash,componentId:component.id};
+  const authorize=({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'fixture-handoff',ownerRole:'DATA_OWNER'});
+  assert.throws(()=>store.handoffComponent(bp,handoff,authorize),e=>e.code==='INVALID_DEVELOPMENT_CONTEXT');
+  const result=store.handoffComponent(bp,handoff,x=>({...authorize(x),developmentContext:{bindings:[],deferredIssueIds:[],evidenceRefs:[ref('Evidence','e1')]}}));
+  assert.equal(validateV11Instance('DevelopmentInputPackage',result.developmentInput).valid,true);
+  assert.deepEqual(store.listComponentHandoffs(bp,'d1'),[result]);
+  assert.deepEqual(store.getAgreementBaseline(bp,'d1'),baseline);
+ }finally{store.close()}
+});
