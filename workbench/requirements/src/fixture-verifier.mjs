@@ -12,9 +12,9 @@ export async function verifyFixtureSource({candidate,principal,demandId,signal})
  const expected=Object.hasOwn(oracle,candidate?.sourceId)?oracle[candidate.sourceId]:undefined
  if(!expected||candidate.revision!==1||candidate.locator!==expected.locator)throw Error('UNVERIFIED_SOURCE')
  if(candidate.rule!==undefined){
-  if(candidate.sourceId!=='contract-history'||!['RAW_ROWS','LATEST_ACTIVE_CONTRACTS'].includes(candidate.rule))throw Error('UNVERIFIED_SOURCE')
+  if(candidate.sourceId!=='contract-history'||!['RAW_ROWS','LATEST_ACTIVE_CONTRACTS','LATEST_ACTIVE_ACCOUNTS'].includes(candidate.rule))throw Error('UNVERIFIED_SOURCE')
   // Independently specified fixture expectations; never consume trial output or model claims.
-  return {access:'ALLOW',sourceId:candidate.sourceId,revision:1,independent:true,method:'fixture-contract-rule-check',locator:expected.locator,rule:candidate.rule,outcome:candidate.rule==='LATEST_ACTIVE_CONTRACTS'?'PASS':'FAIL'}
+  return {access:'ALLOW',sourceId:candidate.sourceId,revision:1,independent:true,method:candidate.rule==='LATEST_ACTIVE_ACCOUNTS'?'fixture-account-rule-check':'fixture-contract-rule-check',locator:expected.locator,rule:candidate.rule,outcome:candidate.rule==='RAW_ROWS'?'FAIL':'PASS'}
  }
  return {access:'ALLOW',sourceId:candidate.sourceId,revision:1,independent:true,method:expected.method,locator:expected.locator,outcome:expected.outcome}
 }
