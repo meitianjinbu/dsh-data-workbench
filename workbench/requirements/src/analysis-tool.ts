@@ -46,6 +46,8 @@ export interface AnalysisPluginDependencies {
   trialData?: (input:{principal:TrustedPrincipal;demandId:string;sourceId:string;sourceRevision:number;rule:string;signal:AbortSignal})=>Promise<unknown>|unknown
   /** Host-owned domain command adapters; never expose signing or arbitrary SQL. */
   saveIntentDraft?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
+  saveDomainArtifact?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
+  getDomainArtifact?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
   saveAgreementDraft?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
   advanceIssue?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
   reportIssue?: (principal: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal)=>Promise<unknown>
@@ -217,12 +219,13 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
       }
       for(const [name,handler,fields] of [
         ['intent_save_draft',deps.saveIntentDraft,['intent']],
-        ['agreement_save_draft',deps.saveAgreementDraft,['intentRevision','intentHash','components','nativeContracts']]
+        ['agreement_save_draft',deps.saveAgreementDraft,['intentRevision','intentHash','components','nativeContracts','formalAgreement']],
+        ['domain_artifact_save',deps.saveDomainArtifact,['kind','document']]
       ] as const){
         if(!handler)continue
         ctx.tools.register(defineTool({
           name,timeoutMs,
-          description:name==='intent_save_draft'?'Save a provisional business intent with goal and consumptionRequirements.':'Save a provisional delivery agreement with components bound to the current intent revision and hash. For typed V1.1 components optionally include nativeContracts with ODPS product, ODCS contracts and exact version/hash port bindings. Never authorize or baseline.',
+          description:name==='domain_artifact_save'?'Persist an immutable, schema-validated candidate BusinessIntent, SemanticSpecification, CapabilityAssessment or SolutionProposal. Supply exact kind, document, expectedRevision and command identifiers. Never approve a fact or sign.':name==='intent_save_draft'?'Save a provisional business intent with goal and consumptionRequirements.':'Save a provisional delivery agreement with components bound to the current intent revision and hash. For typed V1.1 components optionally include nativeContracts with ODPS product, ODCS contracts and exact version/hash port bindings. Include formalAgreement only with actual versioned references. Never authorize or baseline.',
           parameters:{demandId:{type:'string',required:true},requestJson:{type:'string',required:true,description:'Draft command with commandId, idempotencyKey, expectedRevision and draft fields.'}},
           output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
           isConcurrencySafe:()=>false,
@@ -241,6 +244,24 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
           }
         }))
       }
+      const getArtifact=deps.getDomainArtifact
+      if(getArtifact)ctx.tools.register(defineTool({
+        name:'domain_artifact_get',timeoutMs,
+        description:'Read one exact, authorized demand-scoped candidate artifact revision. Returned candidate is not approved evidence.',
+        parameters:{demandId:{type:'string',required:true},kind:{type:'string',required:true},id:{type:'string',required:true},revision:{type:'number',required:true}},
+        output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
+        isConcurrencySafe:()=>true,
+        async execute({demandId,kind,id,revision},exec){
+          exec.signal.throwIfAborted()
+          const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
+          exec.signal.throwIfAborted()
+          if(!principal.roles.includes('DATA_BP'))throw Error('FORBIDDEN')
+          if(!Number.isSafeInteger(revision)||revision<1)throw Error('INVALID_INPUT')
+          const value=await getArtifact(principal,{demandId,kind,id,revision},exec.signal)
+          exec.signal.throwIfAborted()
+          return JSON.stringify(value)
+        }
+      }))
       ctx.tools.register(defineTool({
         name:'requirement_context_analyze',
         timeoutMs,
