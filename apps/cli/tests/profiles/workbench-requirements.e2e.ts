@@ -388,3 +388,20 @@ it('T08 explicit CRM business scope completes native investigation without redun
   }
  }finally{await rm(dir,{recursive:true,force:true})}
 },240000)
+
+it('CT05 native DSH draft tool preserves standard documents and full component fields',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-native-contract-'))
+ try{
+  for(const phase of ['submit','bp-drafts']){
+   const patch=join(dir,phase+'.patch.yml')
+   await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db'),role:phase==='submit'?'BUSINESS':'DATA_BP'}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
+   const {stdout}=await runLoaderSmoke({label:'workbench-native-'+phase,tempDirPrefix:'workbench-native-contract-run-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_NATIVE_CONTRACT:'1'}})
+   if(phase==='submit')continue
+   const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_NATIVE_CONTRACT '))
+   expect(line).toBeDefined()
+   const {draft,persisted}=JSON.parse(line!.slice('WORKBENCH_NATIVE_CONTRACT '.length))
+   expect(draft).toMatchObject({revision:2,authorized:false,nativeContracts:{version:1,product:{kind:'DataProduct'},contracts:[{kind:'DataContract'}]},components:[{id:'dataset',workScope:'DATA',lifecycle:'CONTINUOUS',ownerRef:'fixture:owner'}],packages:[{kind:'DEVELOPMENT_INPUT',authorized:false}]})
+   expect(persisted).toEqual(draft)
+  }
+ }finally{await rm(dir,{recursive:true,force:true})}
+},240000)
