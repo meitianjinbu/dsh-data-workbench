@@ -1,0 +1,407 @@
+{
+  "sourceBlob": "cb2fe3d8729ab136e1ca8537dcb656d494a30799",
+  "qualification": "inventory only; not validation or acceptance",
+  "objects": [
+    {
+      "kind": "Demand",
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "projectId",
+        "requesterId",
+        "bpId",
+        "title",
+        "status",
+        "route",
+        "depth",
+        "demandType"
+      ],
+      "optional": [],
+      "additionalProperties": false
+    },
+    {
+      "kind": "SourceMaterial",
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "sourceType",
+        "uri",
+        "contentHash",
+        "authorId",
+        "capturedAt",
+        "accessPolicyRef",
+        "fragments"
+      ],
+      "optional": [],
+      "additionalProperties": false
+    },
+    {
+      "kind": "BusinessIntent",
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "goal",
+        "problem",
+        "usageCases",
+        "value",
+        "rules",
+        "constraints",
+        "serviceExpectations",
+        "consumptionRequirements"
+      ],
+      "optional": [],
+      "additionalProperties": false
+    },
+    {
+      "kind": "SemanticSpecification",
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "entities",
+        "grain",
+        "relationships",
+        "dimensions",
+        "metrics",
+        "invariants"
+      ],
+      "optional": [],
+      "additionalProperties": false
+    },
+    {
+      "kind": "CapabilityAssessment",
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "required",
+        "candidates",
+        "bindings",
+        "gaps",
+        "claimRefs",
+        "evidenceRefs",
+        "route",
+        "capabilityGaps"
+      ],
+      "optional": [],
+      "additionalProperties": false
+    },
+    {
+      "kind": "SolutionProposal",
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "route",
+        "intentRef",
+        "semanticRef",
+        "assessmentRef",
+        "scope",
+        "exclusions",
+        "dependencies",
+        "risks",
+        "issueIds",
+        "evidenceRefs",
+        "status",
+        "components"
+      ],
+      "optional": [],
+      "additionalProperties": false
+    },
+    {
+      "kind": "Issue",
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "type",
+        "description",
+        "affectedRefs",
+        "evidenceRefs",
+        "ownerRole",
+        "blockingActions",
+        "resolutionCondition",
+        "status",
+        "resolutionRefs"
+      ],
+      "optional": [
+        "deferReason",
+        "deferUntil"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "kind": "Decision",
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "subjectRef",
+        "subjectHash",
+        "authorityId",
+        "authorityRole",
+        "choice",
+        "rationale",
+        "evidenceRefs",
+        "decidedAt"
+      ],
+      "optional": [
+        "supersedes"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "kind": "Claim",
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "subjectRef",
+        "statement",
+        "scope",
+        "dependencyRefs",
+        "evidenceRefs",
+        "assessment",
+        "validity"
+      ],
+      "optional": [],
+      "additionalProperties": false
+    },
+    {
+      "kind": "Evidence",
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "sourceRefs",
+        "methodRef",
+        "inputSnapshotRef",
+        "observationRef",
+        "coverage",
+        "observedAt",
+        "producerId"
+      ],
+      "optional": [
+        "validUntil"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "kind": "VerificationObligation",
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "obligation"
+      ],
+      "optional": [],
+      "additionalProperties": false
+    },
+    {
+      "kind": "Agreement",
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "intentRef",
+        "semanticRef",
+        "assessmentRef",
+        "proposalRef",
+        "obligations",
+        "decisionRefs",
+        "status",
+        "components",
+        "consumptionRequirements",
+        "endToEndObligationIds"
+      ],
+      "optional": [],
+      "additionalProperties": false
+    },
+    {
+      "kind": "DevelopmentInputPackage",
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "agreementRef",
+        "handoffId",
+        "intentRef",
+        "semanticRef",
+        "proposalRef",
+        "bindings",
+        "obligations",
+        "deferredIssueIds",
+        "evidenceRefs",
+        "decisionRefs",
+        "componentId",
+        "componentRevision",
+        "target",
+        "specification",
+        "dependencyIds"
+      ],
+      "optional": [],
+      "additionalProperties": false
+    },
+    {
+      "kind": "CollaborationRequest",
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "issueIds",
+        "targetRole",
+        "question",
+        "subjectRefs",
+        "status"
+      ],
+      "optional": [],
+      "additionalProperties": false
+    },
+    {
+      "kind": "VerificationResult",
+      "required": [
+        "id",
+        "tenantId",
+        "revision",
+        "demandId",
+        "obligationId",
+        "subjectRef",
+        "verdict",
+        "evidenceRefs",
+        "methodVersion",
+        "evaluatedAt"
+      ],
+      "optional": [],
+      "additionalProperties": false
+    }
+  ],
+  "deliveryTypes": [
+    {
+      "name": "DATASETSpecification",
+      "required": [
+        "grain",
+        "schemaRef",
+        "sourceBindings",
+        "calculation",
+        "quality",
+        "access",
+        "freshness",
+        "type"
+      ]
+    },
+    {
+      "name": "METRICSpecification",
+      "required": [
+        "semanticRef",
+        "grain",
+        "calculation",
+        "exceptions",
+        "type"
+      ]
+    },
+    {
+      "name": "APISpecification",
+      "required": [
+        "protocol",
+        "request",
+        "response",
+        "auth",
+        "errors",
+        "performance",
+        "compatibility",
+        "type"
+      ]
+    },
+    {
+      "name": "PUSH_SERVICESpecification",
+      "required": [
+        "trigger",
+        "recipient",
+        "message",
+        "deduplication",
+        "retry",
+        "compensation",
+        "type"
+      ]
+    },
+    {
+      "name": "BI_DASHBOARDSpecification",
+      "required": [
+        "semanticRefs",
+        "layout",
+        "filters",
+        "drilldown",
+        "refresh",
+        "access",
+        "failureDisplay",
+        "type"
+      ]
+    },
+    {
+      "name": "APPLICATION_FEATURESpecification",
+      "required": [
+        "behavior",
+        "interaction",
+        "states",
+        "dataDependencies",
+        "failureHandling",
+        "access",
+        "type"
+      ]
+    },
+    {
+      "name": "DATA_EXPORTSpecification",
+      "required": [
+        "scope",
+        "snapshot",
+        "format",
+        "access",
+        "retention",
+        "type"
+      ]
+    },
+    {
+      "name": "AGENT_CAPABILITYSpecification",
+      "required": [
+        "semanticRefs",
+        "invocation",
+        "applicability",
+        "evaluation",
+        "access",
+        "type"
+      ]
+    }
+  ],
+  "componentRequired": [
+    "id",
+    "revision",
+    "type",
+    "action",
+    "workScope",
+    "consumptionRefs",
+    "gapRefs",
+    "specification",
+    "dependsOn",
+    "ownerRef",
+    "obligationIds",
+    "lifecycle",
+    "exitCondition"
+  ]
+}
