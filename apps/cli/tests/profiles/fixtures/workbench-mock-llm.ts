@@ -52,7 +52,8 @@ class WorkbenchMockAdapter extends LlmAdapter {
       let args:object={}
       const demandId='local-demand'
       if(process.env.WORKBENCH_INVESTIGATION==='1'){
-        const sequence=['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','verification_execute','issue_advance','data_trial','verification_execute:corrected','issue_report:scope','collaboration_request']
+        const explicit=process.env.WORKBENCH_EXPLICIT_SCOPE==='1'
+        const sequence=['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','verification_execute','issue_advance','data_trial','verification_execute:corrected',...(explicit?['demand_load_state:final']:['issue_report:scope','collaboration_request'])]
         const step=toolResult?sequence.findIndex(n=>'bp-'+n===toolResult.toolCallId)+1:0
         if(toolResult&&(step===0||toolResult.isError))throw Error('Unexpected investigation tool result: '+result)
         const prior=(name:string)=>{
@@ -67,7 +68,7 @@ class WorkbenchMockAdapter extends LlmAdapter {
           name='demand_load_state';args={demandId}
         }
         if(step===2){
-          name='intent_save_draft';args=command('investigation-intent',value.demand.revision,{intent:{goal:'Monthly renewal',consumptionRequirements:[{scenario:'BI review'}]}})
+          name='intent_save_draft';args=command('investigation-intent',value.demand.revision,{intent:{goal:explicit?'Monthly CRM renewal customer count for Sales; no finance amounts':'Monthly renewal',consumptionRequirements:[{scenario:'BI review'}]}})
         }
         if(step===3){
           name='semantic_resolve';args={demandId,query:'renewal'}
@@ -99,21 +100,24 @@ class WorkbenchMockAdapter extends LlmAdapter {
         }
         if(step===9){
           if(value?.status!=='INVESTIGATING')throw Error('Technical issue must remain under investigation')
-          name='data_trial';args={demandId,sourceId:'contract-history',sourceRevision:1,rule:'LATEST_ACTIVE_CONTRACTS'}
+          name='data_trial';args={demandId,sourceId:'contract-history',sourceRevision:1,rule:explicit?'LATEST_ACTIVE_ACCOUNTS':'LATEST_ACTIVE_CONTRACTS'}
         }
         if(step===10){
-          if(value?.trial?.count!==2||value.authorized!==false||value.trial.assurance!=='SYNTHETIC_TRIAL_NOT_INDEPENDENT_VERIFICATION')throw Error('Unexpected alternative trial result')
+          if(value?.trial?.count!==(explicit?1:2)||value.authorized!==false||value.trial.assurance!=='SYNTHETIC_TRIAL_NOT_INDEPENDENT_VERIFICATION')throw Error('Unexpected alternative trial result')
           const candidate=prior('catalog_search').candidates.find((c:{sourceId:string})=>c.sourceId==='contract-history')
-          name='verification_execute';args=command('investigation-corrected',prior('demand_load_state').demand.revision+4,{issueId:'grain',evidenceId:'grain-corrected',candidate:{...candidate,rule:'LATEST_ACTIVE_CONTRACTS'}})
+          name='verification_execute';args=command('investigation-corrected',prior('demand_load_state').demand.revision+4,{issueId:'grain',evidenceId:'grain-corrected',candidate:{...candidate,rule:explicit?'LATEST_ACTIVE_ACCOUNTS':'LATEST_ACTIVE_CONTRACTS'}})
         }
         if(step===11){
-          if(value?.outcome!=='PASS'||value.rule!=='LATEST_ACTIVE_CONTRACTS'||value.authorized!==false)throw Error('Expected rule-bound corrected evidence')
+          if(value?.outcome!=='PASS'||value.rule!==(explicit?'LATEST_ACTIVE_ACCOUNTS':'LATEST_ACTIVE_CONTRACTS')||value.authorized!==false)throw Error('Expected rule-bound corrected evidence')
+          if(explicit){name='demand_load_state';args={demandId}}else{
           const intent=prior('intent_save_draft')
           const candidates=prior('semantic_resolve').candidates
           const question='Which business goal applies: '+candidates.map((c:{summary:string})=>c.summary).join(' or ')+'?'
           name='issue_report';args=command('investigation-scope',prior('demand_load_state').demand.revision+5,{issueId:'scope',question,intentRevision:intent.revision,intentHash:intent.contentHash})
+          }
         }
-        if(step===12){
+        if(step===12&&explicit){if(value?.collaboration?.length!==0||!value.issues?.some((i:{id:string,status:string})=>i.id==='grain'&&i.status==='INVESTIGATING'))throw Error('Explicit scope must not create business wait')}
+        if(step===12&&!explicit){
           if(value?.id!=='scope'&&value?.issueId!=='scope')throw Error('Missing business issue')
           name='collaboration_request';args=command('investigation-request',prior('demand_load_state').demand.revision+6,{issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Conflicting semantic candidates require business goal choice'})
         }
@@ -134,7 +138,7 @@ class WorkbenchMockAdapter extends LlmAdapter {
         args={demandId,requestJson:JSON.stringify({commandId:'draft',idempotencyKey:'draft',expectedRevision:this.bpRevision+1,intentRevision:value.revision,intentHash:value.contentHash,components:[{id:'bi',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{month:'required'}}]})}
       }
       if(name){
-        const id=brandString<ToolCallId>('bp-'+name+(name==='issue_report'&&JSON.stringify(args).includes('investigation-scope')?':scope':name==='verification_execute'&&JSON.stringify(args).includes('investigation-corrected')?':corrected':''))
+        const id=brandString<ToolCallId>('bp-'+name+(name==='issue_report'&&JSON.stringify(args).includes('investigation-scope')?':scope':name==='verification_execute'&&JSON.stringify(args).includes('investigation-corrected')?':corrected':name==='demand_load_state'&&process.env.WORKBENCH_EXPLICIT_SCOPE==='1'&&options.messages.some(m=>m.role==='tool'&&m.toolCallId==='bp-verification_execute:corrected')?':final':''))
         const argumentsDelta=JSON.stringify(args)
         yield {type:'block-start',index:0,blockType:'tool-call'}
         yield {type:'tool-call-delta',index:0,id,name,argumentsDelta}
