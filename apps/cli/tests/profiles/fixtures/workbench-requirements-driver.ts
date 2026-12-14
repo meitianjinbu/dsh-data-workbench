@@ -43,7 +43,7 @@ try {
         return JSON.parse(result.value)
       }
       const intake=await preflight('demand_load_intake',{demandId})
-      if(intake.message!=='按月分析续约率，供 BI 使用')throw Error('Unexpected intake: '+JSON.stringify(intake))
+      if(intake.message!==(process.env.WORKBENCH_EXPLICIT_SCOPE==='1'?'销售团队按CRM客户统计每月续约客户数，不需要财务金额。':'按月分析续约率，供 BI 使用'))throw Error('Unexpected intake: '+JSON.stringify(intake))
       const profile=await preflight('data_profile',{demandId,sourceId:'contract-history',sourceRevision:1})
       if(profile.profile?.rowCount!==4||profile.profile?.latestActiveContracts!==2||profile.authorized!==false)throw Error('Unexpected profile: '+JSON.stringify(profile))
       const calls:string[]=[]
@@ -54,7 +54,7 @@ try {
         if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
       }})
       const elapsedMs=performance.now()-startedAt
-      if(calls.at(-1)!=='collaboration_request'||!turn.output)throw Error('Investigation did not complete: '+JSON.stringify({calls,output:turn.output,events:events.slice(-12)}))
+      if(calls.at(-1)!==(process.env.WORKBENCH_EXPLICIT_SCOPE==='1'?'demand_load_state':'collaboration_request')||!turn.output)throw Error('Investigation did not complete: '+JSON.stringify({calls,output:turn.output,events:events.slice(-12)}))
       await local.bindDemandSession({demandId,sessionId:turn.sessionId})
       const result=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('verify-investigation'),name:'demand_load_state',arguments:JSON.stringify({demandId})}],signal:new AbortController().signal})).results[0]?.result
       if(result?.isError||typeof result?.value!=='string')throw Error('Cannot verify investigation')
@@ -226,7 +226,7 @@ try {
       await writeFile('workbench-history-'+phase+'.json',JSON.stringify(history),{mode:0o600})
       process.stdout.write('WORKBENCH_AGENT_PROBE '+JSON.stringify({sessionId:turn.sessionId,inbox,calls,completed,usage:turn.usage,output})+'\n')
     }else{
-    if(phase==='submit')await local.submit({demandId:'local-demand',title:'续约率', projectId:'local-project',commandId:'local-command',idempotencyKey:'local-key',intake:{message:'按月分析续约率，供 BI 使用',sourceRefs:[],attachments:[]}})
+    if(phase==='submit')await local.submit({demandId:'local-demand',title:'续约率', projectId:'local-project',commandId:'local-command',idempotencyKey:'local-key',intake:{message:process.env.WORKBENCH_EXPLICIT_SCOPE==='1'?'销售团队按CRM客户统计每月续约客户数，不需要财务金额。':'按月分析续约率，供 BI 使用',sourceRefs:[],attachments:[]}})
     const response=await ctx.tools.execute({
      calls:[{type:'tool-call',id:brandString<ToolCallId>('local-'+phase),name:'requirement_context_analyze',arguments:JSON.stringify({demandId:'local-demand'})}],
      signal:new AbortController().signal
