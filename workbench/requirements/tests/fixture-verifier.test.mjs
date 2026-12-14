@@ -29,3 +29,14 @@ test('finance adjustment oracle rejects premature classification despite model P
  await assert.rejects(verifyCandidate({...request,candidate:{...request.candidate,locator:'fixture:asset/contracts'}}),/UNVERIFIED_SOURCE/)
  await assert.rejects(verifyCandidate({...request,principal:{...principal,projectIds:[]}}),/FORBIDDEN/)
 })
+
+test('T07 corrected rule must be independently verified and bound to evidence',async()=>{
+ const check=rule=>verifyCandidate({...input,candidate:{...candidate,rule}})
+ const wrong=await check('RAW_ROWS')
+ const corrected=await check('LATEST_ACTIVE_CONTRACTS')
+ assert.equal(wrong.outcome,'FAIL')
+ assert.equal(corrected.outcome,'PASS')
+ assert.equal(corrected.rule,'LATEST_ACTIVE_CONTRACTS')
+ assert.notEqual(wrong.contentHash,corrected.contentHash)
+ await assert.rejects(check('UNSUPPORTED'),/UNVERIFIED_SOURCE/)
+})
