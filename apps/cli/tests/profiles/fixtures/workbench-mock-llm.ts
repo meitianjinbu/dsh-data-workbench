@@ -9,6 +9,7 @@ import {
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-tools'
+import {nativeDocumentHash} from '../../../../../workbench/requirements/src/native-contracts.mjs'
 
 const HIGH = brandString<ReasoningEffortId>('high')
 const OFF = brandString<ReasoningEffortId>('off')
@@ -53,7 +54,8 @@ class WorkbenchMockAdapter extends LlmAdapter {
       const demandId='local-demand'
       if(process.env.WORKBENCH_INVESTIGATION==='1'){
         const explicit=process.env.WORKBENCH_EXPLICIT_SCOPE==='1'
-        const sequence=['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','verification_execute','issue_advance','data_trial','verification_execute:corrected',...(explicit?['demand_load_state:final']:['issue_report:scope','collaboration_request'])]
+        const formal=explicit&&process.env.WORKBENCH_FORMAL_AGENT==='1'
+        const sequence=['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','verification_execute','issue_advance','data_trial','verification_execute:corrected',...(explicit?['demand_load_state:final',...(formal?['domain_artifact_save:intent','domain_artifact_save:semantic','domain_artifact_save:assessment','domain_artifact_save:proposal','domain_artifact_get','agreement_save_draft']:[])]:['issue_report:scope','collaboration_request'])]
         const step=toolResult?sequence.findIndex(n=>'bp-'+n===toolResult.toolCallId)+1:0
         if(toolResult&&(step===0||toolResult.isError))throw Error('Unexpected investigation tool result: '+result)
         const prior=(name:string)=>{
@@ -117,6 +119,33 @@ class WorkbenchMockAdapter extends LlmAdapter {
           }
         }
         if(step===12&&explicit){if(value?.collaboration?.length!==0||!value.issues?.some((i:{id:string,status:string})=>i.id==='grain'&&i.status==='INVESTIGATING'))throw Error('Explicit scope must not create business wait')}
+        if(formal&&step>=12&&step<=17){
+          const state=prior('demand_load_state:final')
+          const intent=prior('intent_save_draft')
+          const evidence=prior('verification_execute:corrected')
+          const common={tenantId:state.demand.tenantId,demandId,revision:1}
+          const ref=(kind:string,id:string)=>({kind,id,revision:1})
+          const savedRef=(suffix:string)=>{const x=prior('domain_artifact_save:'+suffix);if(x.authorized!==false||!x.document?.id)throw Error('Missing persisted candidate');return {kind:x.kind,id:x.document.id,revision:x.document.revision}}
+          const evidenceRef=ref('Evidence',evidence.evidenceId)
+          const consumption={id:'monthly',usageCaseRef:'sales-monthly',consumer:'Sales',businessAction:'review monthly CRM renewal accounts',expectedOutcome:'count distinct active CRM accounts per month',preferredForms:['TABLE','BI'],lifecycle:'CONTINUOUS',serviceExpectations:[],sourceRefs:[]}
+          const av=(v:unknown)=>({value:v,origin:'USER_STATED',sourceRefs:[]})
+          const component={id:'dataset',revision:1,type:'DATASET',action:'CREATE',workScope:'DATA',consumptionRefs:[consumption.id],gapRefs:['missing-data'],specification:{type:'DATASET',grain:'one account per month',schemaRef:'fixture:account:1',sourceBindings:'fixture:contracts:1',calculation:'distinct active account after latest revision and cancellation filter',quality:'unique account and month',access:'project scoped',freshness:'15 minutes'},dependsOn:[],ownerRef:'fixture:owner',obligationIds:['verify-count'],lifecycle:'CONTINUOUS',exitCondition:'owner retires product'}
+          const save=(suffix:string,kind:string,document:object)=>{name='domain_artifact_save';args=command('formal-'+suffix,state.demand.revision+step-12,{kind,document})}
+          if(step===12)save('intent','BusinessIntent',{...common,id:'formal-intent',goal:av(intent.goal),problem:{value:null,origin:'UNKNOWN',sourceRefs:[]},value:{value:null,origin:'UNKNOWN',sourceRefs:[]},usageCases:[{id:consumption.usageCaseRef,consumer:consumption.consumer,scenario:'Monthly CRM renewal',action:consumption.businessAction,expectedOutcome:consumption.expectedOutcome}],rules:[],constraints:[],serviceExpectations:[],consumptionRequirements:[consumption]})
+          if(step===13)save('semantic','SemanticSpecification',{...common,id:'formal-semantic',entities:[],grain:['CRM account','month'],relationships:[],dimensions:[],metrics:[],invariants:['latest active contract revision','distinct CRM account']})
+          if(step===14)save('assessment','CapabilityAssessment',{...common,id:'formal-assessment',required:['account-month count'],candidates:[],bindings:[],gaps:['missing-data'],claimRefs:[],evidenceRefs:[evidenceRef],route:'R0',capabilityGaps:[]})
+          if(step===15)save('proposal','SolutionProposal',{...common,id:'formal-proposal',route:'R0',intentRef:savedRef('intent'),semanticRef:savedRef('semantic'),assessmentRef:savedRef('assessment'),scope:['CRM account-month count'],exclusions:['finance amounts'],dependencies:[],risks:['grain issue requires professional decision'],issueIds:['grain'],evidenceRefs:[evidenceRef],status:'CANDIDATE',components:[component]})
+          if(step===16){name='domain_artifact_get';args={demandId,...savedRef('proposal')}}
+          if(step===17){
+            if(value?.kind!=='SolutionProposal'||value.authorized!==false||value.contentHash!==prior('domain_artifact_save:proposal').contentHash)throw Error('Proposal readback mismatch')
+            const contract={apiVersion:'v3.2.0',kind:'DataContract',id:'fixture-contract',version:'1.0.0'}
+            const product={apiVersion:'v1.1.0',kind:'DataProduct',id:'fixture-product',version:'1.0.0',outputPorts:[{name:'accounts',id:'accounts-port',contractId:contract.id}]}
+            const nativeContracts={version:1,product,contracts:[contract],bindings:[{componentId:component.id,componentRevision:1,portId:'accounts-port',productId:product.id,productVersion:product.version,productHash:nativeDocumentHash(product),contractId:contract.id,contractVersion:contract.version,contractHash:nativeDocumentHash(contract)}]}
+            const obligation={id:'verify-count',subjectRef:ref('DeliveryComponent',component.id),assertion:'count distinct active CRM accounts per month',methodRef:'fixture:account-count',expected:1,requiredBefore:'ACCEPTANCE',critical:true,ownerRole:'DATA_BP'}
+            const formalAgreement={...common,id:'formal-agreement',intentRef:savedRef('intent'),semanticRef:savedRef('semantic'),assessmentRef:savedRef('assessment'),proposalRef:savedRef('proposal'),obligations:[obligation],decisionRefs:[],status:'CANDIDATE',components:[component],consumptionRequirements:[consumption],endToEndObligationIds:[obligation.id]}
+            name='agreement_save_draft';args=command('formal-draft',state.demand.revision+4,{intentRevision:intent.revision,intentHash:intent.contentHash,components:[component],nativeContracts,formalAgreement})
+          }
+        }
         if(step===12&&!explicit){
           if(value?.id!=='scope'&&value?.issueId!=='scope')throw Error('Missing business issue')
           name='collaboration_request';args=command('investigation-request',prior('demand_load_state').demand.revision+6,{issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Conflicting semantic candidates require business goal choice'})
@@ -138,7 +167,8 @@ class WorkbenchMockAdapter extends LlmAdapter {
         args={demandId,requestJson:JSON.stringify({commandId:'draft',idempotencyKey:'draft',expectedRevision:this.bpRevision+1,intentRevision:value.revision,intentHash:value.contentHash,components:[{id:'bi',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{month:'required'}}]})}
       }
       if(name){
-        const id=brandString<ToolCallId>('bp-'+name+(name==='issue_report'&&JSON.stringify(args).includes('investigation-scope')?':scope':name==='verification_execute'&&JSON.stringify(args).includes('investigation-corrected')?':corrected':name==='demand_load_state'&&process.env.WORKBENCH_EXPLICIT_SCOPE==='1'&&options.messages.some(m=>m.role==='tool'&&m.toolCallId==='bp-verification_execute:corrected')?':final':''))
+        const artifactSuffix=name==='domain_artifact_save'?':'+(JSON.parse((args as {requestJson:string}).requestJson).commandId as string).slice('formal-'.length):''
+        const id=brandString<ToolCallId>('bp-'+name+artifactSuffix+(name==='issue_report'&&JSON.stringify(args).includes('investigation-scope')?':scope':name==='verification_execute'&&JSON.stringify(args).includes('investigation-corrected')?':corrected':name==='demand_load_state'&&process.env.WORKBENCH_EXPLICIT_SCOPE==='1'&&options.messages.some(m=>m.role==='tool'&&m.toolCallId==='bp-verification_execute:corrected')?':final':''))
         const argumentsDelta=JSON.stringify(args)
         yield {type:'block-start',index:0,blockType:'tool-call'}
         yield {type:'tool-call-delta',index:0,id,name,argumentsDelta}
