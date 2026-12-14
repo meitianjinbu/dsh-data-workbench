@@ -435,7 +435,7 @@ it('native draft tools persist provisional intent and agreement, ignoring model 
  await ctx.plugin(NativeToolRegistry)
  const {createNativeGatewayAdapter}=await import('../../../workbench/requirements/src/native-gateway-adapter.ts')
  const adapter=createNativeGatewayAdapter(gateway,actor=>actor.actorId===current.actorId?current:null)
- expect(Object.keys(adapter).sort()).toEqual(['advanceIssue','loadDemandState','loadInitialIntake','reportIssue','requestCollaboration','saveAgreementDraft','saveIntentDraft','verifyIssue'].sort())
+ expect(Object.keys(adapter).sort()).toEqual(['advanceIssue','getDomainArtifact','loadDemandState','loadInitialIntake','reportIssue','requestCollaboration','saveAgreementDraft','saveDomainArtifact','saveIntentDraft','verifyIssue'].sort())
  await ctx.plugin(createRequirementAnalysisPlugin({connector:{async search(){return []}},resolvePrincipal:()=>current,...adapter}))
  const invoke=async(name:string,request:unknown)=>(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('draft-'+name),name,arguments:JSON.stringify({demandId:'d1',requestJson:JSON.stringify(request)})}],signal:new AbortController().signal})).results[0]?.result
  const first=await invoke('intent_save_draft',{commandId:'i1',idempotencyKey:'i1',expectedRevision:2,demandId:'evil',authorized:true,intent:{goal:'Export',consumptionRequirements:[{scenario:'Review'}]}})
@@ -447,7 +447,19 @@ it('native draft tools persist provisional intent and agreement, ignoring model 
  if(second?.isError||typeof second?.value!=='string')throw Error('agreement failed')
  expect(JSON.parse(second.value)).toMatchObject({authorized:false,packages:[{kind:'NON_DEVELOPMENT_WORK',authorized:false}]})
  expect(await gateway.getDemand(bp,{demandId:'d1'})).toMatchObject({revision:4,status:'ANALYZING'})
+ const semantic={id:'semantic-1',tenantId:'t1',demandId:'d1',revision:1,entities:[],grain:['customer'],relationships:[],dimensions:[],metrics:[],invariants:[]}
+ const artifactCommand={commandId:'artifact1',idempotencyKey:'artifact1',expectedRevision:4,kind:'SemanticSpecification',document:semantic,authorized:true}
+ const artifact=await invoke('domain_artifact_save',artifactCommand)
+ if(artifact?.isError||typeof artifact?.value!=='string')throw Error('artifact save failed')
+ const saved=JSON.parse(artifact.value)
+ expect(saved).toMatchObject({document:semantic,authorized:false})
+ const getArtifact=async()=>(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('artifact-get'),name:'domain_artifact_get',arguments:JSON.stringify({demandId:'d1',kind:'SemanticSpecification',id:'semantic-1',revision:1})}],signal:new AbortController().signal})).results[0]?.result
+ const read=await getArtifact()
+ if(read?.isError||typeof read?.value!=='string')throw Error('artifact read failed')
+ expect(JSON.parse(read.value)).toEqual(saved)
  current=business
+ expect((await getArtifact())?.isError).toBe(true)
+ expect((await invoke('domain_artifact_save',artifactCommand))?.isError).toBe(true)
  expect((await invoke('agreement_save_draft',request))?.isError).toBe(true)
  }finally{await ctx.fiber.dispose();gateway.close()}
 })
