@@ -6,6 +6,7 @@ import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import {createSqliteReviewGateway} from '../../../../../workbench/requirements/src/sqlite-gateway.mjs'
 import {createCollaborationResumeHost} from '../../../../../workbench/requirements/src/resume-dispatch.mjs'
 import {createNativeResumeReceiver} from '../../../../../workbench/requirements/src/native-resume-receiver.mjs'
+import {createHash} from 'node:crypto'
 import { runFixtureTurn } from '@deepseek-ai/dsh-loader-smoke'
 import { bootProductionProfile } from '../../../../../packages/test-support/loader-smoke/tests/fixtures/production-profile.ts'
 
@@ -79,6 +80,20 @@ try {
         const intent=await invoke('intent_save_draft',{demandId,requestJson:JSON.stringify({commandId:'intent',idempotencyKey:'intent',expectedRevision:2,intent:{goal:'Monthly renewal',consumptionRequirements:[{scenario:'BI review'}]}})})
         const draft=await invoke('agreement_save_draft',{demandId,requestJson:JSON.stringify({commandId:'draft',idempotencyKey:'draft',expectedRevision:3,intentRevision:intent.revision,intentHash:intent.contentHash,components:[{id:'bi',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{month:'required'}}]})})
         if(draft.authorized!==false)throw Error('Draft unexpectedly authorized')
+      }
+      if(phase==='bp-drafts'&&process.env.WORKBENCH_NATIVE_CONTRACT==='1'){
+        const component={id:'dataset',revision:1,type:'DATASET',action:'CREATE',workScope:'DATA',consumptionRefs:['monthly'],gapRefs:['missing-data'],specification:{type:'DATASET',grain:'one account per month',schemaRef:'fixture:account:1',sourceBindings:'fixture:contracts:1',calculation:'distinct active account',quality:'unique account and month',access:'project scoped',freshness:'15 minutes'},dependsOn:[],ownerRef:'fixture:owner',obligationIds:['verify-count'],lifecycle:'CONTINUOUS',exitCondition:'owner retires product'}
+        const contract={apiVersion:'v3.2.0',kind:'DataContract',id:'fixture-contract',version:'1.0.0'}
+        const product={apiVersion:'v1.1.0',kind:'DataProduct',id:'fixture-product',version:'1.0.0',outputPorts:[{name:'accounts',id:'accounts-port',contractId:contract.id}]}
+        const canonical=(x:unknown):string=>Array.isArray(x)?'['+x.map(canonical).join(',')+']':x!==null&&typeof x==='object'?'{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical((x as Record<string,unknown>)[k])).join(',')+'}':JSON.stringify(x)
+        const hash=(x:unknown)=>createHash('sha256').update(canonical(x)).digest('hex')
+        const nativeContracts={version:1,product,contracts:[contract],bindings:[{componentId:component.id,componentRevision:1,portId:'accounts-port',productId:product.id,productVersion:product.version,productHash:hash(product),contractId:contract.id,contractVersion:contract.version,contractHash:hash(contract)}]}
+        const state=await invoke('demand_load_state',{demandId})
+        const draft=await invoke('agreement_save_draft',{demandId,requestJson:JSON.stringify({commandId:'native-draft',idempotencyKey:'native-draft',expectedRevision:state.demand.revision,intentRevision:state.intent.revision,intentHash:state.intent.contentHash,components:[component],nativeContracts,authorized:true})})
+        if(draft.authorized!==false||!draft.nativeContracts||hash(draft.nativeContracts)!==hash(nativeContracts)||hash(draft.components)!==hash([component]))throw Error('Native contract or typed component lost at tool boundary')
+        const persisted=await local.getAgreementDraft({demandId,revision:draft.revision})
+        if(hash(persisted)!==hash(draft))throw Error('Native contract draft persistence mismatch')
+        process.stdout.write('WORKBENCH_NATIVE_CONTRACT '+JSON.stringify({draft,persisted})+'\n')
       }
       if(phase==='bp-agent'||phase==='bp-collab'||phase==='bp-wait'){
         await local.claim({demandId,expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
