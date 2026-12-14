@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'workbench/requirements/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
       - 'apps/cli/tests/workbench-requirements.spec.ts'
       - 'apps/cli/tests/workbench-analysis.spec.ts'
       - 'apps/cli/tests/profiles/workbench-requirements.e2e.ts'
@@ -16,6 +18,8 @@ on:
       - 'feat/requirement-v11-*'
     paths:
       - 'workbench/requirements/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
       - 'apps/cli/tests/workbench-requirements.spec.ts'
       - 'apps/cli/tests/workbench-analysis.spec.ts'
       - 'apps/cli/tests/profiles/workbench-requirements.e2e.ts'
@@ -54,7 +58,7 @@ jobs:
 
   domain-unit:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -63,6 +67,9 @@ jobs:
         with:
           node-version: '^24.22.3'
           package-manager-cache: false
+      - uses: pnpm/action-setup@v5.0.0
+      - name: Install pinned workspace dependencies for schema validation
+        run: pnpm install --frozen-lockfile
       - name: Test requirement diagnostic rules (no model or secrets)
         run: node --test workbench/requirements/tests/*.test.mjs
 
