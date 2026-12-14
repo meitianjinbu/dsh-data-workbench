@@ -1,6 +1,7 @@
 import {compareConsumption} from './consumption-verification.mjs'
 import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
 import {validateNativeContracts} from './native-contracts.mjs'
+import {affectedComponents,unreadyDependencies} from './component-impact.mjs'
 import {checkEvidenceObligations} from './obligation-check.mjs'
 import { mayTransition } from './domain.mjs'
 /** Local relational storage for requirement commands. Not a production auth gateway. */
@@ -558,6 +559,9 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           const state=componentState(d).find(x=>x.componentId===r.componentId)
           if(!state||state.status!=='INVALIDATED')fail('INVALID_TRANSITION')
           if(state.invalidation.verificationRevision!==r.verificationRevision||state.handoff.agreementHash!==r.agreementHash)fail('STALE_CONFIRMATION')
+          const agreement=db.prepare('SELECT document FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId)
+          if(!agreement)fail('NOT_FOUND')
+          if(unreadyDependencies(JSON.parse(agreement.document).components,r.componentId,componentState(d)).length)fail('DEPENDENCY_NOT_READY')
           const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:r.agreementHash,state}
           const subjectHash=hash(subject)
           if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
@@ -594,9 +598,12 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
               ids.add(impact.componentId)
             }
             if(verification.componentResults.some(x=>x.status==='FAIL'&&!ids.has(x.componentId)))fail('INVALID_IMPACT')
-            const records=proof.impacts.map(x=>({componentId:x.componentId,reason:x.reason,verificationRevision:row.revision,agreementHash:r.agreementHash,subjectHash,evidenceRef:proof.evidenceRef,status:'INVALIDATED'}))
+            let affected
+            try{affected=affectedComponents(JSON.parse(baseline.document).components,[...ids])}catch{fail('INVALID_IMPACT')}
+            const reasons=new Map(proof.impacts.map(x=>[x.componentId,x.reason]))
+            const records=affected.map(componentId=>({componentId,reason:reasons.get(componentId)??'UPSTREAM_COMPONENT_INVALIDATED',verificationRevision:row.revision,agreementHash:r.agreementHash,subjectHash,evidenceRef:proof.evidenceRef,status:'INVALIDATED'}))
             for(const doc of records)db.prepare('INSERT INTO component_invalidation VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,row.revision,doc.componentId,JSON.stringify(doc))
-            event(d,'component.invalidated',r,{verificationRevision:row.revision,componentIds:[...ids],agreementHash:r.agreementHash})
+            event(d,'component.invalidated',r,{verificationRevision:row.revision,componentIds:affected,agreementHash:r.agreementHash})
             return records
           })
         })
@@ -654,6 +661,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             const component=baseline.components.find(c=>c.id===r.componentId)
             if(!component)fail('NOT_FOUND')
             if(db.prepare('SELECT 1 FROM component_handoff WHERE tenant_id=? AND demand_id=? AND component_id=?').get(d.tenantId,d.demandId,r.componentId))fail('ALREADY_HANDED_OFF')
+            if(unreadyDependencies(baseline.components,component.id,componentState(d)).length)fail('DEPENDENCY_NOT_READY')
             const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:row.content_hash,component,packages:baseline.packages.filter(x=>x.componentId===component.id)}
             const subjectHash=hash(subject)
             if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
