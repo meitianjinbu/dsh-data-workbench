@@ -1,6 +1,7 @@
 import {compareConsumption} from './consumption-verification.mjs'
 import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
 import {validateNativeContracts} from './native-contracts.mjs'
+import {validateFormalAgreement,deriveDevelopmentInput} from './formal-delivery.mjs'
 import {affectedComponents,unreadyDependencies} from './component-impact.mjs'
 import {checkEvidenceObligations} from './obligation-check.mjs'
 import { mayTransition } from './domain.mjs'
@@ -506,7 +507,8 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
             const proof=authorize(structuredClone({principal:p,...review}))
             if(!proof||proof.subjectHash!==review.subjectHash||proof.actorId!==p.actorId||proof.humanConfirmed!==true||proof.specificationValidated!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId))fail('FORBIDDEN')
-            const doc={...review.subject.draft,status:'BASELINED',authorized:true,subjectHash:review.subjectHash,authorizationId:proof.authorizationId,packages:review.subject.draft.packages.map(x=>({...x,authorized:false}))}
+            if(review.subject.draft.formalAgreement&&proof.referencesResolved!==true)fail('FORBIDDEN')
+            const doc={...review.subject.draft,...(review.subject.draft.formalAgreement?{formalAgreement:{...review.subject.draft.formalAgreement,status:'BASELINED'}}:{}),status:'BASELINED',authorized:true,subjectHash:review.subjectHash,authorizationId:proof.authorizationId,packages:review.subject.draft.packages.map(x=>({...x,authorized:false}))}
             const contentHash=hash(doc)
             db.prepare('INSERT INTO agreement_baseline VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.draftRevision,JSON.stringify(doc),contentHash)
             event({...d,status:'BASELINED'},'agreement.baselined',r,{revision:r.draftRevision,contentHash,authorizationId:proof.authorizationId})
@@ -667,7 +669,11 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
             const proof=authorize(structuredClone({principal:p,subject,subjectHash}))
             if(!proof||proof.subjectHash!==subjectHash||proof.actorId!==p.actorId||proof.dependenciesReady!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId)||!text(proof.ownerRole))fail('FORBIDDEN')
-            const doc={...subject,subjectHash,authorizationId:proof.authorizationId,ownerRole:proof.ownerRole,packages:subject.packages.map(x=>({...x,authorized:true})),authorized:true,status:'HANDED_OFF'}
+            let developmentInput
+            if(baseline.formalAgreement){
+              try{developmentInput=deriveDevelopmentInput(baseline.formalAgreement,component.id,{...proof.developmentContext,handoffId:JSON.stringify([d.demandId,row.content_hash,component.id])})}catch{fail('INVALID_DEVELOPMENT_CONTEXT')}
+            }
+            const doc={...subject,subjectHash,authorizationId:proof.authorizationId,ownerRole:proof.ownerRole,packages:subject.packages.map(x=>({...x,authorized:true})),...(developmentInput?{developmentInput}:{}),authorized:true,status:'HANDED_OFF'}
             db.prepare('INSERT INTO component_handoff VALUES(?,?,?,?)').run(d.tenantId,d.demandId,component.id,JSON.stringify(doc))
             const count=db.prepare('SELECT count(*) AS n FROM component_handoff WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
             event({...d,status:count===baseline.components.length?'HANDED_OFF':d.status},'component.handed_off',r,{componentId:component.id,agreementHash:row.content_hash,authorizationId:proof.authorizationId})
@@ -702,7 +708,12 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             try{nativeContracts=validateNativeContracts(r.nativeContracts,components,d.tenantId)}catch{fail('INVALID_NATIVE_CONTRACTS')}
           }
           const revision=db.prepare('SELECT coalesce(max(revision),0)+1 AS n FROM agreement_draft_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
-          const doc={demandId:d.demandId,revision,intentRevision:intent.revision,intentHash:intent.content_hash,consumptionRequirements:JSON.parse(intent.content).consumptionRequirements,components,packages,...(nativeContracts?{nativeContracts}:{}),authorId:p.actorId,status:'DRAFT',authorized:false}
+          let formalAgreement
+          if(Object.hasOwn(r,'formalAgreement')){
+            try{formalAgreement=validateFormalAgreement(r.formalAgreement,{tenantId:d.tenantId,demandId:d.demandId,revision,components})}catch{fail('INVALID_FORMAL_AGREEMENT')}
+            if(formalAgreement.intentRef.revision!==intent.revision)fail('STALE_INTENT')
+          }
+          const doc={demandId:d.demandId,revision,intentRevision:intent.revision,intentHash:intent.content_hash,consumptionRequirements:JSON.parse(intent.content).consumptionRequirements,components,packages,...(nativeContracts?{nativeContracts}:{}),...(formalAgreement?{formalAgreement}:{}),authorId:p.actorId,status:'DRAFT',authorized:false}
           const contentHash=hash(doc)
           db.prepare('INSERT INTO agreement_draft_revision VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,revision,JSON.stringify(doc),contentHash)
           event(d,'agreement.draft_updated',r,{revision,contentHash})
