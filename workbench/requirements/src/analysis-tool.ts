@@ -193,7 +193,7 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
           description:name==='issue_advance'?'Request a permitted issue transition with expectedIssueRevision, next and reason. Formal resolution remains gated.':name==='issue_report'?'Persist an issue draft bound to the current intent revision and hash.':name==='collaboration_request'?'Request human clarification of a current issue; supply reason, targetRole and requestId. Never sign.':'Request trusted verification of a candidate for an existing issue. Never authorize delivery.',
           parameters:{
             demandId:{type:'string',required:true},
-            requestJson:{type:'string',required:true,description:'Domain command with commandId, idempotencyKey, expectedRevision, issueId; issue_report also needs question, intentRevision, intentHash; verification_execute needs evidenceId and candidate.'}
+            requestJson:{type:'string',required:true,description:'Domain command with commandId, idempotencyKey, expectedRevision, issueId; issue_report also needs question, intentRevision, intentHash; verification_execute needs evidenceId and candidate; for rule-specific verification include candidate.rule, using a supported rule identifier.'}
           },
           output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
           isConcurrencySafe:()=>false,
