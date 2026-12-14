@@ -1,5 +1,6 @@
 import {compareConsumption} from './consumption-verification.mjs'
-import {deriveDraftPackages} from './delivery-derivation.mjs'
+import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
+import {validateNativeContracts} from './native-contracts.mjs'
 import {checkEvidenceObligations} from './obligation-check.mjs'
 import { mayTransition } from './domain.mjs'
 /** Local relational storage for requirement commands. Not a production auth gateway. */
@@ -687,9 +688,13 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           if(!intent||intent.revision!==r.intentRevision||intent.content_hash!==r.intentHash)fail('STALE_INTENT')
           let packages
           try{packages=deriveDraftPackages(r.components)}catch{fail('INVALID_COMPONENTS')}
-          const components=r.components.map(({id,type,action,workScope,specification})=>({id,type,action,workScope,specification:structuredClone(specification)}))
+          const components=r.components.some(isV11Component)?structuredClone(r.components):r.components.map(({id,type,action,workScope,specification})=>({id,type,action,workScope,specification:structuredClone(specification)}))
+          let nativeContracts
+          if(Object.hasOwn(r,'nativeContracts')){
+            try{nativeContracts=validateNativeContracts(r.nativeContracts,components,d.tenantId)}catch{fail('INVALID_NATIVE_CONTRACTS')}
+          }
           const revision=db.prepare('SELECT coalesce(max(revision),0)+1 AS n FROM agreement_draft_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
-          const doc={demandId:d.demandId,revision,intentRevision:intent.revision,intentHash:intent.content_hash,consumptionRequirements:JSON.parse(intent.content).consumptionRequirements,components,packages,authorId:p.actorId,status:'DRAFT',authorized:false}
+          const doc={demandId:d.demandId,revision,intentRevision:intent.revision,intentHash:intent.content_hash,consumptionRequirements:JSON.parse(intent.content).consumptionRequirements,components,packages,...(nativeContracts?{nativeContracts}:{}),authorId:p.actorId,status:'DRAFT',authorized:false}
           const contentHash=hash(doc)
           db.prepare('INSERT INTO agreement_draft_revision VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,revision,JSON.stringify(doc),contentHash)
           event(d,'agreement.draft_updated',r,{revision,contentHash})
