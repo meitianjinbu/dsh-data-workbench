@@ -580,3 +580,28 @@ test('DB04/11/13 failed multi-step migration rolls back schema and preserves ori
     assert.deepEqual(inspector.prepare('PRAGMA foreign_key_check').all(), [])
   } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
+
+test('T07 rule evidence survives reopen without overwriting negative evidence or resolving issue',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'req-rule-evidence-'))
+ const path=join(dir,'requirements.db')
+ let store
+ try{
+ store=createSqliteDemandStore(path);store.submit(business,rich);store.advance(bp,advance)
+ const intent=store.saveIntentDraft(bp,{demandId:'d1',expectedRevision:2,commandId:'i1',idempotencyKey:'i1',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Dashboard'}]}})
+ store.reportIssueDraft(bp,{demandId:'d1',expectedRevision:3,commandId:'q1',idempotencyKey:'q1',issueId:'scope',question:'Correct grain?',intentRevision:1,intentHash:intent.contentHash})
+ const req={demandId:'d1',issueId:'scope',evidenceId:'e1',expectedRevision:4,commandId:'e1',idempotencyKey:'e1',candidate:{sourceId:'contracts',revision:1,locator:'catalog:contracts',assurance:'RETRIEVED_NOT_VERIFIED',rule:'RAW_ROWS'}}
+ const verifier=async({candidate})=>({access:'ALLOW',sourceId:'contracts',revision:1,independent:true,method:'fixture-rule',locator:'fixture:sample',rule:candidate.rule,outcome:candidate.rule==='RAW_ROWS'?'FAIL':'PASS'})
+ const first=await store.verifyIssueEvidence(bp,req,verifier)
+ const corrected={...req,evidenceId:'e2',commandId:'e2',idempotencyKey:'e2',expectedRevision:5,candidate:{...req.candidate,rule:'LATEST_ACTIVE_CONTRACTS'}}
+ await assert.rejects(store.verifyIssueEvidence(bp,corrected,async x=>({...await verifier(x),rule:'RAW_ROWS'})),/UNVERIFIED_SOURCE/)
+ const second=await store.verifyIssueEvidence(bp,corrected,verifier)
+ store.close();store=createSqliteDemandStore(path)
+ assert.deepEqual(store.listIssueEvidence(bp,'d1','scope'),[first,second])
+ const issue=store.loadDemandState(bp,'d1').issues[0]
+ assert.equal(issue.status,'OPEN')
+ assert.deepEqual(issue.evidence.map(e=>[e.rule,e.outcome]),[['RAW_ROWS','FAIL'],['LATEST_ACTIVE_CONTRACTS','PASS']])
+ assert.notEqual(first.contentHash,second.contentHash)
+ assert.deepEqual(await store.verifyIssueEvidence(bp,corrected,()=>{throw Error('must not repeat')}),second)
+ assert.deepEqual(store.loadDemandState(business,'d1').issues,[])
+ }finally{store?.close();rmSync(dir,{recursive:true,force:true})}
+})
