@@ -6,6 +6,8 @@
  * COMMIT/ROLLBACK and a restricted Postgres connection. No arbitrary SQL
  * execution is exposed. Identity claims in request payloads are ignored.
  */
+import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
+import {validateNativeContracts} from './native-contracts.mjs'
 const validText = x => typeof x === 'string' && x.trim().length > 0
 const object = x => x !== null && typeof x === 'object' && !Array.isArray(x)
 const natural = x => Number.isSafeInteger(x) && x > 0
@@ -45,13 +47,14 @@ export function createReviewGateway({authenticate,runTransaction}={}) {
   // Identity is always taken from a trusted host callback. Never from params.
   const principal=verifyPrincipal(await authenticate(hostContext))
   const role=requiredRole==='ANSWER'?exactAnswerRole(principal):roleFor(principal,requiredRole)
+  const boundParameters=typeof parameters==='function'?parameters(principal):parameters
   return runTransaction(async db=>{
    if(!db || typeof db.query!=='function')fail('INVALID_DB_CLIENT')
    await db.query("SELECT set_config('workbench.tenant_id',$1,true) AS value",[principal.tenantId])
    await db.query("SELECT set_config('workbench.actor_id',$1,true) AS value",[principal.actorId])
    await db.query("SELECT set_config('workbench.actor_role',$1,true) AS value",[role])
    await db.query("SELECT set_config('workbench.project_ids',$1,true) AS value",[JSON.stringify(Array.isArray(principal.projectIds)&&principal.projectIds.every(validText)?principal.projectIds:[])])
-   const result=await db.query(statement,parameters)
+   const result=await db.query(statement,boundParameters)
    if(!Array.isArray(result?.rows)||!result.rows.length||!object(result.rows[0].payload))fail('INVALID_DB_RESPONSE')
    return structuredClone(result.rows[0].payload)
   })
@@ -80,6 +83,37 @@ export function createReviewGateway({authenticate,runTransaction}={}) {
     'SELECT workbench.open_analysis_review($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7) AS payload',
     [request.demandId,request.analysisId,request.expectedRevision,request.analysis,
      request.questions,request.commandId,request.idempotencyKey])
+  },
+  async saveIntentDraft(hostContext,request){
+   validCommand(request,['demandId','commandId','idempotencyKey'])
+   if(!natural(request.expectedRevision)||!object(request.intent)||!validText(request.intent.goal)||!Array.isArray(request.intent.consumptionRequirements)||!request.intent.consumptionRequirements.length||!request.intent.consumptionRequirements.every(x=>object(x)&&validText(x.scenario)))fail('INVALID_INTENT_DRAFT')
+   const intent={goal:request.intent.goal,consumptionRequirements:request.intent.consumptionRequirements.map(x=>({scenario:x.scenario}))}
+   return invoke(hostContext,'DATA_BP','SELECT workbench.save_intent_draft($1,$2,$3,$4,$5::jsonb) AS payload',
+    [request.demandId,request.expectedRevision,request.commandId,request.idempotencyKey,intent])
+  },
+  async saveAgreementDraft(hostContext,request){
+   validCommand(request,['demandId','commandId','idempotencyKey','intentHash'])
+   if(!natural(request.expectedRevision)||!natural(request.intentRevision))fail('INVALID_INPUT')
+   return invoke(hostContext,'DATA_BP','SELECT workbench.save_agreement_draft($1,$2,$3,$4,$5::jsonb) AS payload',principal=>{
+    let packages
+    try{packages=deriveDraftPackages(request.components)}catch{fail('INVALID_COMPONENTS')}
+    const components=request.components.some(isV11Component)?structuredClone(request.components):request.components.map(({id,type,action,workScope,specification})=>({id,type,action,workScope,specification:structuredClone(specification)}))
+    let nativeContracts
+    if(Object.hasOwn(request,'nativeContracts')){
+     try{nativeContracts=validateNativeContracts(request.nativeContracts,components,principal.tenantId)}catch{fail('INVALID_NATIVE_CONTRACTS')}
+    }
+    return [request.demandId,request.expectedRevision,request.commandId,request.idempotencyKey,{intentRevision:request.intentRevision,intentHash:request.intentHash,components,packages,...(nativeContracts?{nativeContracts}:{})}]
+   })
+  },
+  async getAgreementDraft(hostContext,request){
+   validCommand(request,['demandId'])
+   if(!natural(request.revision))fail('INVALID_INPUT')
+   return invoke(hostContext,'DATA_BP','SELECT workbench.get_requirement_draft($1,$2,$3) AS payload',[request.demandId,'AgreementDraft',request.revision])
+  },
+  async getIntentDraft(hostContext,request){
+   validCommand(request,['demandId'])
+   if(!natural(request.revision))fail('INVALID_INPUT')
+   return invoke(hostContext,'DATA_BP','SELECT workbench.get_requirement_draft($1,$2,$3) AS payload',[request.demandId,'IntentDraft',request.revision])
   },
   async answerCollaboration(hostContext,request) {
    validCommand(request,['requestId','subjectHash','answer','commandId','idempotencyKey'])
