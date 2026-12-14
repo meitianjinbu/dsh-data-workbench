@@ -435,7 +435,15 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(requests.some(q=>q.status==='OPEN'))blockers.push('COLLABORATION_PENDING')
         // Structural draft checks are not proof of professional sufficiency.
         blockers.push('FORMAL_SPECIFICATION_VALIDATION_REQUIRED','HUMAN_AUTHORIZATION_REQUIRED')
-        const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,draft,contentHash:row.content_hash,issues,requests}
+        let resolvedArtifacts
+        if(draft.formalAgreement){
+          try{
+            resolvedArtifacts=resolveAgreementReferences(draft.formalAgreement,ref=>artifactRow(d,ref))
+          }catch{
+            blockers.push('ARTIFACT_REFERENCES_UNRESOLVED')
+          }
+        }
+        const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,draft,contentHash:row.content_hash,issues,requests,...(resolvedArtifacts?{resolvedArtifacts}:{})}
         return {subject,subjectHash:hash(subject),blockers,authorized:false}
     }
     return {
@@ -558,7 +566,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             const proof=authorize(structuredClone({principal:p,...review}))
             if(!proof||proof.subjectHash!==review.subjectHash||proof.actorId!==p.actorId||proof.humanConfirmed!==true||proof.specificationValidated!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId))fail('FORBIDDEN')
             if(review.subject.draft.formalAgreement&&proof.referencesResolved!==true)fail('FORBIDDEN')
-            const doc={...review.subject.draft,...(review.subject.draft.formalAgreement?{formalAgreement:{...review.subject.draft.formalAgreement,status:'BASELINED'}}:{}),status:'BASELINED',authorized:true,subjectHash:review.subjectHash,authorizationId:proof.authorizationId,packages:review.subject.draft.packages.map(x=>({...x,authorized:false}))}
+            const doc={...review.subject.draft,...(review.subject.draft.formalAgreement?{formalAgreement:{...review.subject.draft.formalAgreement,status:'BASELINED'},resolvedArtifacts:review.subject.resolvedArtifacts}:{}),status:'BASELINED',authorized:true,subjectHash:review.subjectHash,authorizationId:proof.authorizationId,packages:review.subject.draft.packages.map(x=>({...x,authorized:false}))}
             const contentHash=hash(doc)
             db.prepare('INSERT INTO agreement_baseline VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.draftRevision,JSON.stringify(doc),contentHash)
             event({...d,status:'BASELINED'},'agreement.baselined',r,{revision:r.draftRevision,contentHash,authorizationId:proof.authorizationId})
