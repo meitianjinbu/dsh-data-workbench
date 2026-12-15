@@ -18,6 +18,7 @@ interface LocalConfig {
 }
 interface LocalFixtureService {
   readonly mode: 'LOCAL_FIXTURE'
+  readonly entry: {home(request?:unknown):Promise<unknown>;perform(method:string,request:unknown):Promise<unknown>;delivery(request:unknown):Promise<unknown>}
   readonly operations: Readonly<Partial<Record<string,(request:unknown)=>Promise<unknown>>>>
   submit(request: unknown): Promise<unknown>
   getAgreementDraft(request: unknown): Promise<unknown>
@@ -145,7 +146,10 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
       ...(role==='DATA_BP'?{reviewNativeProposal:(request:unknown)=>confirmation.run('reviewNativeProposal',request,baseOperations.reviewNativeProposal),...Object.fromEntries(['baselineAgreement','resolveReviewedIssue','handoffComponent','rehandoffComponent','fulfillDemand'].map(method=>[method,(request:unknown)=>deliveryAuthorization.run(method,request,baseOperations[method])]))}:{}),
       ...(role==='DATA_OWNER'?{approveNativeProposal:(request:unknown)=>confirmation.run('approveNativeProposal',request,baseOperations.approveNativeProposal)}:{}),
     })
+    const {createWorkbenchEntry}=await import('./workbench-entry.mjs')
+    const entry=createWorkbenchEntry({role,operations})
     ctx.provide('workbenchLocal', Object.freeze({
+      entry,
       operations,
       mode: 'LOCAL_FIXTURE' as const,
       submit: (request: unknown) => gateway.submitDemand(hostCapability, request),
