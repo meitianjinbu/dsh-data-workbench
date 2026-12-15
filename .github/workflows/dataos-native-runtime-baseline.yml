@@ -11,11 +11,15 @@ on:
       - 'apps/cli/tests/profiles/workbench-*.e2e.ts'
       - 'apps/cli/tests/profiles/fixtures/workbench-*'
       - 'tsconfig.host.json'
+      - 'tsconfig.client.json'
+      - 'tsconfig.base.json'
+      - 'packages/extensions/dataos/**'
+      - 'pnpm-lock.yaml'
 permissions:
   contents: read
 concurrency:
   group: dataos-native-runtime-baseline
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   native-baseline:
     runs-on: ubuntu-24.04
