@@ -1,16 +1,8 @@
 import { nativeDocumentHash } from './native-contracts.mjs'
 import type { SqliteReviewGateway } from './sqlite-gateway.mjs'
 
-/** Wire request names a resource, never a caller or a grant. */
-export interface PortRequest {
-  demandId: string
-  portId: string
-  releaseHash: string
-  productRef: { kind: 'DataProduct'; domainId: string; id: string; version: string; contentHash: string }
-}
-
-/** Native contract JSON preserves the full pinned ODCS vocabulary. */
-export type PortFrame = { status: 'available'; viewJson: string } | { status: 'unavailable' }
+import type { PortFrame, PortRequest } from '../../../packages/extensions/dataos/src/types.ts'
+export type { PortFrame, PortRequest } from '../../../packages/extensions/dataos/src/types.ts'
 type Gateway = Pick<SqliteReviewGateway, 'resolveDemandProductPort'>
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
