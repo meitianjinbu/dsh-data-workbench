@@ -3,7 +3,7 @@ import {validateProductChangeSet} from './product-change-set.mjs'
 import {resolveProductPorts} from './native-port-resolution.mjs'
 import {assessDatasetProfile} from './contract-profile.mjs'
 import {compileContractQuality,validateContractQualityEvidence} from './contract-execution.mjs'
-import {compareConsumption} from './consumption-verification.mjs'
+import {compareAgreementConsumption,validateConsumptionImpact} from './consumption-verification.mjs'
 import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
 import {validateDomainArtifact,resolveAgreementReferences} from './domain-artifacts.mjs'
 import {resolveSupportingReferences} from './supporting-references.mjs'
@@ -1602,6 +1602,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
               ids.add(impact.componentId)
             }
             if(verification.componentResults.some(x=>x.status==='FAIL'&&!ids.has(x.componentId)))fail('INVALID_IMPACT')
+            try{validateConsumptionImpact(verification,[...ids])}catch{fail('INVALID_IMPACT')}
             let affected
             try{affected=affectedComponents(JSON.parse(baseline.document).components,[...ids])}catch{fail('INVALID_IMPACT')}
             const reasons=new Map(proof.impacts.map(x=>[x.componentId,x.reason]))
@@ -1639,9 +1640,9 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             const results=proof.componentResults
             if(!Array.isArray(results)||results.length!==baseline.components.length||new Set(results.map(x=>x?.componentId)).size!==results.length||!baseline.components.every(c=>results.some(x=>x?.componentId===c.id&&['PASS','FAIL'].includes(x.status))))fail('INVALID_VERIFICATION_INPUT')
             let comparison
-            try{comparison=compareConsumption({expected:proof.expected,actual:proof.actual,keys:proof.keys,componentResults:results})}catch{fail('INVALID_VERIFICATION_INPUT')}
+            try{comparison=compareAgreementConsumption(baseline,proof)}catch{fail('INVALID_VERIFICATION_INPUT')}
             const revision=db.prepare('SELECT coalesce(max(revision),0)+1 AS n FROM consumption_verification WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
-            const doc={revision,agreementHash:row.content_hash,subjectHash,componentStateHash:hash(currentComponents),evidenceRef:proof.evidenceRef,inputHash:hash([proof.expected,proof.actual,proof.keys,results]),componentResults:results,...comparison,...(productReleases.length?{productReleases}:{}),authorized:false}
+            const doc={revision,agreementHash:row.content_hash,subjectHash,componentStateHash:hash(currentComponents),evidenceRef:proof.evidenceRef,inputHash:hash(baseline.formalAgreement?[proof.scenarios,results]:[proof.expected,proof.actual,proof.keys,results]),componentResults:results,...comparison,...(productReleases.length?{productReleases}:{}),authorized:false}
             db.prepare('INSERT INTO consumption_verification VALUES(?,?,?,?)').run(d.tenantId,d.demandId,revision,JSON.stringify(doc))
             event(d,comparison.consumptionStatus==='FAIL'?'counterexample.reported':'consumption.verified',r,{revision,agreementHash:row.content_hash,consumptionStatus:comparison.consumptionStatus,componentStatus:comparison.componentStatus})
             return doc
