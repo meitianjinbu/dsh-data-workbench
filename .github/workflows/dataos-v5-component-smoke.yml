@@ -32,7 +32,7 @@ jobs:
           node --test workbench/ux-spike/resource-address.test.mjs workbench/ux-spike/port-projection.test.mjs workbench/ux-spike/draft-service.test.mjs workbench/ux-spike/native-registration.test.mjs
   graph:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,7 +75,8 @@ jobs:
           }
           createRoot(document.getElementById('root')).render(<App/>);
           EOF
-          cp -R "$GITHUB_WORKSPACE/workbench" .
+          mkdir -p workbench
+          cp -R "$GITHUB_WORKSPACE/workbench/requirements" "$GITHUB_WORKSPACE/workbench/ux-spike" workbench/
           npm install --save-exact ajv@8 ajv-formats@3
           node workbench/ux-spike/build-workspace-fixture.mjs "$PWD/workspace-fixture.json"
           cp workbench/ux-spike/workspace.jsx workbench/ux-spike/workspace.css workbench/ux-spike/workspace.spec.mjs .
@@ -90,7 +91,8 @@ jobs:
           EOF
           npm audit --json > audit.json || { status=$?; test "$status" -eq 1; }
           npx vite build
-          npx playwright install --with-deps chromium
+          ./node_modules/.bin/playwright install --with-deps chromium
+          echo 'Browser installation finished'
           cat > graph.spec.mjs <<'EOF'
           import {test,expect} from '@playwright/test';
           test('real graph selection and layout leave document unchanged',async({page})=>{
@@ -111,9 +113,14 @@ jobs:
           EOF
           cat > playwright.config.mjs <<'EOF'
           import {defineConfig} from '@playwright/test';
-          export default defineConfig({testDir:'.',webServer:{command:'npx vite preview --host 127.0.0.1 --port 4173 --strictPort',url:'http://127.0.0.1:4173',timeout:30000},use:{browserName:'chromium',viewport:{width:1280,height:800}},reporter:'list'});
+          export default defineConfig({testDir:'./browser-tests',testMatch:'*.spec.mjs',workers:1,timeout:30000,globalTimeout:180000,webServer:{command:'npx vite preview --host 127.0.0.1 --port 4173 --strictPort',url:'http://127.0.0.1:4173',timeout:30000},use:{browserName:'chromium',viewport:{width:1280,height:800}},reporter:'list'});
           EOF
-          npx playwright test graph.spec.mjs workspace.spec.mjs
+          mkdir -p browser-tests
+          mv graph.spec.mjs workspace.spec.mjs browser-tests/
+          echo 'Discovering browser tests'
+          timeout 30s ./node_modules/.bin/playwright test --list
+          echo 'Running browser tests'
+          timeout 240s env DEBUG=pw:webserver ./node_modules/.bin/playwright test
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -124,5 +131,6 @@ jobs:
             ${{ runner.temp }}/dataos-spike/audit.json
             ${{ runner.temp }}/dataos-spike/contract-workspace.png
             ${{ runner.temp }}/dataos-spike/product-workspace.png
+            ${{ runner.temp }}/dataos-spike/draft-workspace.png
             ${{ runner.temp }}/dataos-spike/test-results/
           if-no-files-found: warn
