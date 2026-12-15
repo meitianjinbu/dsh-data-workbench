@@ -8,7 +8,7 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const text = value => typeof value === 'string' && value.trim().length > 0
 const fail = code => { throw new ReviewGatewayError(code) }
 
-export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata, authorizeProductChange, authorizeNativeRelease, authorizeReservedNativeRelease, authorizeNativeChangeCancellation, resolveQualitySource, executeQualityRule } = {}) {
+export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata, authorizeCandidateMetadata, authorizeProductChange, authorizeNativeRelease, authorizeReservedNativeRelease, authorizeNativeChangeCancellation, resolveQualitySource, executeQualityRule } = {}) {
   if (typeof authenticate !== 'function') fail('ADAPTER_REQUIRED')
   const store = createSqliteDemandStore(path)
   async function identity(context, role) {
@@ -110,6 +110,13 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       return store.getNativeActiveHead(await identity(context,'DATA_OWNER'),r.productRef)
     },
     // Project-scoped metadata only. Host policy is injected, never supplied by AI.
+    async discoverDemandProductCandidates(context,request){
+      requestFields(request,['demandId'])
+      const r=structuredClone(request),p=await identity(context,'DATA_BP')
+      const d=store.get(p,r.demandId)
+      if(d.bpId!==p.actorId)fail('FORBIDDEN')
+      return store.discoverNativeProductCandidates(p,{projectId:d.projectId,demandId:d.demandId,query:r.query,limit:r.limit},authorizeCandidateMetadata,authorizeProductMetadata)
+    },
     async discoverDemandProducts(context,request){
       requestFields(request,['demandId'])
       const r=structuredClone(request),p=await identity(context,'DATA_BP')
