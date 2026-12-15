@@ -35,7 +35,24 @@ try {
       mode:string
     }}).workbenchLocal
     if(!local||local.mode!=='LOCAL_FIXTURE')throw new Error('Trusted local fixture service not mounted')
-    if(phase==='bp-investigate'){
+    if(phase==='bp-product-reuse'){
+      const demandId='local-demand'
+      if(!tools.includes('product_discover')||!tools.includes('product_port_resolve'))throw Error('Product metadata tools unavailable')
+      if(tools.some(name=>['publishNativeRelease','publishReservedNativeRelease','registerNativeRevision','baselineAgreement'].includes(name)))throw Error('Host authority exposed to model')
+      await local.claim({demandId,expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
+      const calls:string[]=[]
+      const turn=await runFixtureTurn(ctx,{task:'Investigate local-demand and assess whether a published CRM renewal data product can satisfy the monthly Sales review. Save a provisional proposal only.',onEvent(_id,event){
+        if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
+      }})
+      if(!turn.output||calls.at(-1)!=='agreement_save_draft')throw Error('Product reuse turn incomplete: '+JSON.stringify(calls))
+      const draft=JSON.parse(turn.output)
+      const persisted=await local.getAgreementDraft({demandId,revision:draft.revision})
+      await local.bindDemandSession({demandId,sessionId:turn.sessionId})
+      process.stdout.write('WORKBENCH_PRODUCT_REUSE '+JSON.stringify({calls,draft,persisted,sessionId:turn.sessionId,usage:turn.usage})+'\n')
+    }else if(phase==='bp-product-reopen'){
+      const draft=await local.getAgreementDraft({demandId:'local-demand',revision:1})
+      process.stdout.write('WORKBENCH_PRODUCT_REOPEN '+JSON.stringify({draft})+'\n')
+    }else if(phase==='bp-investigate'){
       const demandId='local-demand'
       await local.claim({demandId,expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
       const preflight=async(name:string,args:object)=>{
