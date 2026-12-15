@@ -35,7 +35,63 @@ try {
       mode:string
     }}).workbenchLocal
     if(!local||local.mode!=='LOCAL_FIXTURE')throw new Error('Trusted local fixture service not mounted')
-    if(phase==='bp-source-investigate'||phase==='bp-source-reopen'){
+    if(['bp-native-propose','bp-native-approve','bp-native-continue','bp-native-reopen'].includes(phase)){
+      const demandId='local-demand',proposalId='new-account-proposal'
+      const config=JSON.parse(await readFile(subjectPatch,'utf8'))
+      const path=config.flatMap((x:any)=>x.insert??[]).find((x:any)=>x.id==='workbench-local-fixture')?.config?.databasePath
+      if(typeof path!=='string')throw Error('Missing fixture database path')
+      const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project']}
+      const owner={tenantId:'local-fixture',actorId:'local-owner',roles:['DATA_OWNER'],projectIds:['local-project'],domainIds:['sales']}
+      // Trusted test host, not a model tool. Separate actors and subject-bound proofs.
+      const gateway=createSqliteReviewGateway({path,authenticate:actor=>actor===bp||actor===owner?actor:null,
+        authorizeNativeProposalReview:({principal,subjectHash}:any)=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,authorizationId:'fixture-bp-review'}),
+        authorizeNativeProposalApproval:({principal,subjectHash,reviewHash}:any)=>({actorId:principal.actorId,subjectHash,reviewHash,humanConfirmed:true,authorizationId:'fixture-owner-approval'})})
+      const missing=async(fn:()=>Promise<unknown>)=>{
+        try{await fn()}catch(error){if((error as {code?:string}).code==='NOT_FOUND')return 'NOT_FOUND';throw error}
+        throw Error('Expected NOT_FOUND')
+      }
+      const emit=(record:object)=>process.stdout.write('WORKBENCH_NATIVE_PROPOSAL '+phase+' '+JSON.stringify(record)+'\\n')
+      const ref={demandId,proposalId}
+      try{
+        if(tools.some(n=>['reviewNativeProposal','approveNativeProposal','native_proposal_review','native_proposal_approve','registerNativeRevision','publishNativeRelease'].includes(n)))throw Error('Human authority exposed to Agent')
+        if(phase==='bp-native-propose'){
+          await local.claim({demandId,expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
+          const calls:string[]=[]
+          const turn=await runFixtureTurn(ctx,{task:'Investigate the empty product registry and save an unregistered ODCS/ODPS proposal. Stop for human review.',onEvent(_id,event){
+            if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
+          }})
+          if(!turn.output||calls.at(-1)!=='native_proposal_save')throw Error('Proposal turn incomplete: '+JSON.stringify(calls))
+          const proposal=JSON.parse(turn.output)
+          const saved=await gateway.getNativeProposal(bp,ref)
+          if(JSON.stringify(saved.proposal)!==JSON.stringify(proposal)||saved.review!==null||saved.approval!==null)throw Error('Proposal persistence or human boundary mismatch')
+          const beforeRegistration=await missing(()=>gateway.getNativeRevision(owner,{ref:proposal.subject.product.ref}))
+          const beforeApproval=await missing(()=>gateway.getAgreementDraft(bp,{demandId,revision:1}))
+          emit({calls,proposal,beforeRegistration,beforeApproval})
+        }else if(phase==='bp-native-approve'){
+          const {proposal}=await gateway.getNativeProposal(bp,ref)
+          const command=async(id:string)=>({...ref,commandId:id,idempotencyKey:id,subjectHash:proposal.subjectHash,expectedRevision:(await gateway.loadDemandState(bp,{demandId})).demand.revision})
+          const review=await gateway.reviewNativeProposal(bp,await command('new-product-bp-review'))
+          const approval=await gateway.approveNativeProposal(owner,{...await command('new-product-owner-approval'),reviewHash:review.reviewHash})
+          const registered=await gateway.getNativeRevision(owner,{ref:approval.productRef})
+          if(JSON.stringify(registered.ref)!==JSON.stringify(approval.productRef))throw Error('Registered reference mismatch')
+          const noRelease=await missing(()=>gateway.getNativeRelease(owner,{productRef:approval.productRef}))
+          emit({proposal,review,approval,noRelease})
+        }else if(phase==='bp-native-continue'){
+          const calls:string[]=[]
+          const turn=await runFixtureTurn(ctx,{task:'Read the persisted human registration decision and prepare a provisional delivery Agreement using the exact approved references.',onEvent(_id,event){
+            if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
+          }})
+          if(!turn.output||calls.at(-1)!=='agreement_save_draft')throw Error('Agreement turn incomplete: '+JSON.stringify(calls))
+          const draft=JSON.parse(turn.output)
+          const persisted=await local.getAgreementDraft({demandId,revision:draft.revision})
+          emit({calls,draft,persisted})
+        }else{
+          const {proposal,approval}=await gateway.getNativeProposal(bp,ref)
+          const draft=await local.getAgreementDraft({demandId,revision:1})
+          emit({proposal,approval,draft})
+        }
+      }finally{gateway.close()}
+    }else if(phase==='bp-source-investigate'||phase==='bp-source-reopen'){
       const demandId='local-demand'
       if(phase==='bp-source-investigate'){
         await local.claim({demandId,expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
