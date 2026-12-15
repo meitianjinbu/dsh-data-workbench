@@ -46,7 +46,17 @@ try {
         if(!turn.output||calls.at(-1)!=='demand_load_state')throw Error('Source investigation incomplete: '+JSON.stringify(calls))
         await local.bindDemandSession({demandId,sessionId:turn.sessionId})
         const state=JSON.parse(turn.output)
-        process.stdout.write('WORKBENCH_SOURCE_INVESTIGATION '+JSON.stringify({calls,evidence:state.evidence,sessionId:turn.sessionId})+'\n')
+        const projected=state.issues?.find((issue:any)=>issue.id==='source-quote')?.evidence
+        const config=JSON.parse(await readFile(subjectPatch,'utf8'))
+        const path=config.flatMap((x:any)=>x.insert??[]).find((x:any)=>x.id==='workbench-local-fixture')?.config?.databasePath
+        if(typeof path!=='string')throw Error('Missing fixture database path')
+        const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project']}
+        const gateway=createSqliteReviewGateway({path,authenticate:actor=>actor===bp?bp:null})
+        try{
+          const evidence=await gateway.listIssueEvidence(bp,{demandId,issueId:'source-quote'})
+          if(!Array.isArray(projected)||projected.length!==1||evidence.length!==1||projected[0].contentHash!==evidence[0].contentHash||projected[0].evidenceId!==evidence[0].evidenceId||projected[0].outcome!==evidence[0].outcome)throw Error('Agent projection does not match persisted source evidence')
+          process.stdout.write('WORKBENCH_SOURCE_INVESTIGATION '+JSON.stringify({calls,evidence,sessionId:turn.sessionId})+'\n')
+        }finally{gateway.close()}
       }else{
         const config=JSON.parse(await readFile(subjectPatch,'utf8'))
         const path=config.flatMap((x:any)=>x.insert??[]).find((x:any)=>x.id==='workbench-local-fixture')?.config?.databasePath
