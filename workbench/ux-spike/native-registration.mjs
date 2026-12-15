@@ -1,4 +1,16 @@
 import {assetTabDefinition,parseAssetAddress} from './asset-address.mjs';
+// Same canonical JSON algorithm as the Host nativeDocumentHash; Web Crypto
+// avoids bundling Node crypto or domain validators into the client.
+function canonical(x){
+ if(Array.isArray(x))return '['+x.map(canonical).join(',')+']';
+ if(x!==null&&typeof x==='object')return '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}';
+ if(x===null||typeof x==='string'||typeof x==='boolean'||(typeof x==='number'&&Number.isFinite(x)))return JSON.stringify(x);
+ throw Error('INVALID_RESOURCE_DOCUMENT');
+}
+async function contentHash(document){
+ const bytes=await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonical(document)));
+ return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+}
 
 // Experimental composition seam. Host reader must enforce current authorization
 // on every frame and emit revocation; registration itself grants no access.
@@ -14,11 +26,14 @@ export function registerProfessionalWorkspace(ctx,{readAuthorized,ProductBody,Co
     for await(const frame of readAuthorized(ref,{signal})){
      if(signal.aborted)return;
      if(frame?.status!=='authorized'){yield {ok:true,value:{status:'unavailable'}};return;}
-     const d=frame.document;
-     if(!d||d.id!==ref.id||d.version!==ref.version||frame.contentHash!==ref.contentHash||d.kind!==(ref.kind==='product'?'DataProduct':'DataContract')){
+     const d=structuredClone(frame.document);
+     const ports=structuredClone(frame.ports??[]);
+     if(!d||d.id!==ref.id||d.version!==ref.version||frame.contentHash!==ref.contentHash||await contentHash(d)!==ref.contentHash||d.kind!==(ref.kind==='product'?'DataProduct':'DataContract')){
       yield {ok:true,value:{status:'unavailable'}};return;
      }
-     yield {ok:true,value:{status:'available',document:d,ports:frame.ports??[]}};
+     if(signal.aborted)return;
+     if(!Array.isArray(ports)){yield {ok:true,value:{status:'unavailable'}};return;}
+     yield {ok:true,value:{status:'available',document:d,ports}};
     }
     if(!signal.aborted)yield {ok:true,value:{status:'unavailable'}};
    }catch{
