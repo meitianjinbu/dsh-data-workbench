@@ -1021,7 +1021,23 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             if(unreadyDependencies(baseline.components,component.id,componentState(d)).length)fail('DEPENDENCY_NOT_READY')
             let nativeDelivery
             try{nativeDelivery=deriveNativeDelivery(baseline.nativeContracts,baseline.components,component.id,d.tenantId)}catch{fail('INVALID_NATIVE_CONTRACTS')}
-            const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:row.content_hash,component,packages:baseline.packages.filter(x=>x.componentId===component.id),...(nativeDelivery?{nativeDelivery}:{})}
+            const nativeProductDelivery=[]
+            for(const change of baseline.resolvedProductChanges??[]){
+              const bindings=change.bindings.filter(b=>b.componentId===component.id)
+              if(!bindings.length)continue
+              readPublishedDocument(d.tenantId,change.productRef)
+              if(change.action!=='REUSE'){
+                const reservation=db.prepare('SELECT demand_id,document FROM native_change_reservation WHERE tenant_id=? AND native_id=?').get(d.tenantId,change.productRef.id)
+                if(!reservation||reservation.demand_id!==d.demandId||JSON.parse(reservation.document).agreementHash!==row.content_hash)fail('PRODUCT_CHANGE_RESERVED')
+              }
+              const outputContractRefs=bindings.map(b=>{
+                readPublishedDocument(d.tenantId,b.contractRef)
+                const port=change.ports?.outputPorts.find(o=>o.portId===b.portId)
+                return {portId:b.portId,contractRef:b.contractRef,consumptionRefs:b.consumptionRefs,...(port?{inputContractRefs:port.inputContractRefs}:{})}
+              })
+              nativeProductDelivery.push({action:change.action,productRef:change.productRef,componentId:component.id,componentRevision:component.revision,outputContractRefs,status:change.action==='REUSE'?'PUBLISHED':'CANDIDATE',...(change.releaseHash?{releaseHash:change.releaseHash}:{}),dataAccessGranted:false})
+            }
+            const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:row.content_hash,component,packages:baseline.packages.filter(x=>x.componentId===component.id),...(nativeDelivery?{nativeDelivery}:{}),...(nativeProductDelivery.length?{nativeProductDelivery}:{})}
             const subjectHash=hash(subject)
             if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
             const proof=authorize(structuredClone({principal:p,subject,subjectHash}))
