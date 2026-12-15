@@ -435,7 +435,7 @@ it('native draft tools persist provisional intent and agreement, ignoring model 
  await ctx.plugin(NativeToolRegistry)
  const {createNativeGatewayAdapter}=await import('../../../workbench/requirements/src/native-gateway-adapter.ts')
  const adapter=createNativeGatewayAdapter(gateway,actor=>actor.actorId===current.actorId?current:null)
- expect(Object.keys(adapter).sort()).toEqual(['advanceIssue','discoverDemandProductCandidates','discoverDemandProducts','resolveDemandProductPort','getDomainArtifact','loadDemandState','loadInitialIntake','readDemandSourceFragment','reportIssue','requestCollaboration','saveAgreementDraft','saveDomainArtifact','saveIntentDraft','verifyIssue'].sort())
+ expect(Object.keys(adapter).sort()).toEqual(['advanceIssue','discoverDemandProductCandidates','discoverDemandProducts','resolveDemandProductPort','getDomainArtifact','loadDemandState','loadInitialIntake','readDemandSourceFragment','saveNativeProposal','getNativeProposal','reportIssue','requestCollaboration','saveAgreementDraft','saveDomainArtifact','saveIntentDraft','verifyIssue'].sort())
  await ctx.plugin(createRequirementAnalysisPlugin({connector:{async search(){return []}},resolvePrincipal:()=>current,...adapter}))
  const invoke=async(name:string,request:unknown)=>(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('draft-'+name),name,arguments:JSON.stringify({demandId:'d1',requestJson:JSON.stringify(request)})}],signal:new AbortController().signal})).results[0]?.result
  const first=await invoke('intent_save_draft',{commandId:'i1',idempotencyKey:'i1',expectedRevision:2,demandId:'evil',authorized:true,intent:{goal:'Export',consumptionRequirements:[{scenario:'Review'}]}})
@@ -503,5 +503,47 @@ it('native source fragment tool reads through assigned demand gateway, ignores m
   expect(JSON.parse(result.value)).toMatchObject({demandId:'d1',text:'CRM account',locator:'utf16:0:11',assurance:'RETRIEVED_NOT_VERIFIED',authorized:false})
   current={...bp,actorId:'other'}
   expect((await invoke())?.isError).toBe(true)
+ }finally{await ctx.fiber.dispose();gateway.close()}
+})
+
+it('native proposal tools cannot approve or register a product; trusted host reviews exact candidate',async()=>{
+ const ctx=new Context()
+ const {createSqliteReviewGateway}=await import('../../../workbench/requirements/src/sqlite-gateway.mjs')
+ const {createNativeGatewayAdapter}=await import('../../../workbench/requirements/src/native-gateway-adapter.ts')
+ const business={tenantId:'t1',actorId:'b',roles:['BUSINESS'],projectIds:['p1']}
+ const bp={...business,actorId:'bp',roles:['DATA_BP']}
+ const owner={...business,actorId:'owner',roles:['DATA_OWNER'],domainIds:['sales']}
+ const gateway=createSqliteReviewGateway({path:':memory:',authenticate:actor=>actor,
+  authorizeNativeProposalReview:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,authorizationId:'bp-review'}),
+  authorizeNativeProposalApproval:({principal,subjectHash,reviewHash})=>({actorId:principal.actorId,subjectHash,reviewHash,humanConfirmed:true,authorizationId:'owner-approval'})})
+ let current=bp
+ try{
+  await gateway.submitDemand(business,{demandId:'d1',projectId:'p1',title:'New product',commandId:'s',idempotencyKey:'s',intake:{message:'Monthly accounts',sourceRefs:[],attachments:[]}})
+  await gateway.advanceDemand(bp,{demandId:'d1',next:'ANALYZING',expectedRevision:1,commandId:'c',idempotencyKey:'c'})
+  const intent=await gateway.saveIntentDraft(bp,{demandId:'d1',expectedRevision:2,commandId:'i',idempotencyKey:'i',intent:{goal:'Monthly accounts',consumptionRequirements:[{scenario:'Review'}]}})
+  await ctx.plugin(PersistedSessionDataService)
+  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeToolRegistry)
+  await ctx.plugin(createRequirementAnalysisPlugin({connector:{async search(){return []}},resolvePrincipal:()=>current,...createNativeGatewayAdapter(gateway,()=>current)}))
+  const contract={apiVersion:'v3.2.0',kind:'DataContract',id:'accounts',version:'1.0.0',domain:'sales',description:{purpose:'Monthly accounts'}}
+  const product={apiVersion:'v1.1.0',kind:'DataProduct',id:'sales-accounts',version:'1.0.0',domain:'sales',description:{purpose:'Monthly accounts'},team:{name:'sales'},outputPorts:[{id:'monthly',name:'monthly',contractId:'accounts',version:'1.0.0'}]}
+  const call=async(name:string,request:unknown)=>(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('proposal-'+name),name,arguments:JSON.stringify({demandId:'d1',requestJson:JSON.stringify(request)})}],signal:new AbortController().signal})).results[0]?.result
+  const result=await call('native_proposal_save',{proposalId:'new',commandId:'p',idempotencyKey:'p',expectedRevision:3,intentRevision:1,intentHash:intent.contentHash,domainId:'sales',product,contracts:[contract],authorized:true,demandId:'evil'})
+  if(result?.isError||typeof result?.value!=='string')throw Error('proposal failed: '+JSON.stringify(result))
+  const proposal=JSON.parse(result.value)
+  expect(proposal).toMatchObject({status:'PROPOSED',authorized:false,subject:{demandId:'d1'}})
+  await expect(gateway.getNativeRevision(owner,{ref:proposal.subject.product.ref})).rejects.toThrow('NOT_FOUND')
+  expect(ctx.tools.getAll().map(t=>t.name)).not.toContain('approveNativeProposal')
+  expect(ctx.tools.getAll().map(t=>t.name)).not.toContain('reviewNativeProposal')
+  expect(ctx.tools.getAll().map(t=>t.name)).not.toContain('registerNativeRevision')
+  const review=await gateway.reviewNativeProposal(bp,{demandId:'d1',proposalId:'new',subjectHash:proposal.subjectHash,expectedRevision:4,commandId:'r',idempotencyKey:'r'})
+  await gateway.approveNativeProposal(owner,{demandId:'d1',proposalId:'new',subjectHash:proposal.subjectHash,reviewHash:review.reviewHash,expectedRevision:5,commandId:'a',idempotencyKey:'a'})
+  const read=await call('native_proposal_get',{proposalId:'new'})
+  if(read?.isError||typeof read?.value!=='string')throw Error('proposal read failed')
+  expect(JSON.parse(read.value)).toMatchObject({approval:{status:'REGISTERED',authorized:false,productRef:proposal.subject.product.ref}})
+  current=business
+  expect((await call('native_proposal_get',{proposalId:'new'}))?.isError).toBe(true)
  }finally{await ctx.fiber.dispose();gateway.close()}
 })
