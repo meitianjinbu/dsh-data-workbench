@@ -1,3 +1,5 @@
+import {resolveProductPorts} from './native-port-resolution.mjs'
+import {assessDatasetProfile} from './contract-profile.mjs'
 import {compareConsumption} from './consumption-verification.mjs'
 import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
 import {validateDomainArtifact,resolveAgreementReferences} from './domain-artifacts.mjs'
@@ -267,6 +269,21 @@ CREATE TRIGGER native_revision_no_delete BEFORE DELETE ON native_revision BEGIN 
 CREATE TRIGGER native_revision_no_replace BEFORE INSERT ON native_revision WHEN EXISTS(SELECT 1 FROM native_revision WHERE tenant_id=NEW.tenant_id AND kind=NEW.kind AND native_id=NEW.native_id AND version=NEW.version) BEGIN SELECT RAISE(ABORT,'immutable native revision'); END;
 PRAGMA user_version=19;
 `;
+const migration20 = `
+CREATE TABLE native_release (
+ tenant_id TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'DataProduct' CHECK(kind='DataProduct'),
+ native_id TEXT NOT NULL, version TEXT NOT NULL, document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,native_id,version),
+ FOREIGN KEY(tenant_id,kind,native_id,version) REFERENCES native_revision(tenant_id,kind,native_id,version),
+ CHECK(json_extract(document,'$.productRef.id') IS native_id),
+ CHECK(json_extract(document,'$.productRef.version') IS version),
+ CHECK(json_extract(document,'$.status') IS 'PUBLISHED')
+) STRICT;
+CREATE TRIGGER native_release_no_update BEFORE UPDATE ON native_release BEGIN SELECT RAISE(ABORT,'immutable native release'); END;
+CREATE TRIGGER native_release_no_delete BEFORE DELETE ON native_release BEGIN SELECT RAISE(ABORT,'immutable native release'); END;
+CREATE TRIGGER native_release_no_replace BEFORE INSERT ON native_release WHEN EXISTS(SELECT 1 FROM native_release WHERE tenant_id=NEW.tenant_id AND native_id=NEW.native_id AND version=NEW.version) BEGIN SELECT RAISE(ABORT,'immutable native release'); END;
+PRAGMA user_version=20;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -305,7 +322,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18 && version !== 19) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18 && version !== 19 && version !== 20) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
@@ -324,6 +341,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if (version < 17) db.exec(migration17)
       if (version < 18) db.exec(migration18)
       if (version < 19) db.exec(migration19)
+      if (version < 20) db.exec(migration20)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -489,8 +507,73 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if(result.ref.contentHash!==row.content_hash||ref.contentHash!==row.content_hash)fail('NATIVE_HASH_MISMATCH')
       return result
     }
+    const releaseRecord=(p,ref)=>{
+      const product=readNative(p,ref)
+      if(product.ref.kind!=='DataProduct')fail('INVALID_INPUT')
+      const row=db.prepare('SELECT document FROM native_release WHERE tenant_id=? AND native_id=? AND version=?').get(p.tenantId,ref.id,ref.version)
+      return row?JSON.parse(row.document):null
+    }
+    const releaseSubject=(p,r)=>{
+      const product=readNative(p,r?.productRef)
+      if(product.ref.kind!=='DataProduct')fail('INVALID_INPUT')
+      const read=(id,version)=>{
+        const row=db.prepare("SELECT domain_id,content_hash FROM native_revision WHERE tenant_id=? AND kind='DataContract' AND native_id=? AND version=?").get(p.tenantId,id,version)
+        if(!row)return null
+        return readNative(p,{kind:'DataContract',domainId:row.domain_id,id,version,contentHash:row.content_hash})
+      }
+      let ports
+      try{ports=resolveProductPorts(product,p.tenantId,read)}catch(e){if(e.code==='FORBIDDEN')throw e;fail('NATIVE_PORT_REFERENCE_UNRESOLVED')}
+      const profiles=[],blockers=[]
+      // First publication profile is deliberately limited to continuous datasets.
+      // Other publication types require an explicitly supported policy, not a caller bypass.
+      for(const output of ports.outputPorts){
+        const declared=product.document.outputPorts.find(x=>x.id===output.portId)
+        if(declared.deprecated===true)continue
+        if(output.contractRef.domainId!==product.ref.domainId)blockers.push('OUTPUT_DOMAIN_MISMATCH')
+        const contract=readNative(p,output.contractRef)
+        const profile=assessDatasetProfile({product:product.document,contract:contract.document,portId:output.portId,lifecycle:'CONTINUOUS',stage:'PUBLISH'})
+        profiles.push({portId:output.portId,...profile})
+        if(!profile.eligible)blockers.push('PROFILE_INCOMPLETE')
+      }
+      // An upstream candidate is not a released dependency.
+      const releases=db.prepare('SELECT document FROM native_release WHERE tenant_id=?').all(p.tenantId).map(x=>JSON.parse(x.document))
+      const upstreamReleases=[]
+      for(const input of ports.inputPorts){
+        if(product.document.inputPorts.find(x=>x.id===input.portId).deprecated===true)continue
+        const upstream=releases.filter(x=>x.ports.outputPorts.some(o=>nativeDocumentHash(o.contractRef)===nativeDocumentHash(input.contractRef))&&x.profiles.some(q=>q.eligible&&x.ports.outputPorts.some(o=>o.portId===q.portId&&nativeDocumentHash(o.contractRef)===nativeDocumentHash(input.contractRef))))
+        if(upstream.length!==1)blockers.push('UPSTREAM_RELEASE_UNRESOLVED')
+        else upstreamReleases.push({portId:input.portId,productRef:upstream[0].productRef,subjectHash:upstream[0].subjectHash})
+      }
+      const subject={tenantId:p.tenantId,productRef:product.ref,ports,profiles,upstreamReleases}
+      return {subject,subjectHash:nativeDocumentHash(subject),eligible:blockers.length===0,blockers,authorized:false}
+    }
     return {
       ...domain,
+      prepareNativeRelease(p,r){return transaction(()=>releaseSubject(p,r))},
+      publishNativeRelease(p,r,authorize){return transaction(()=>{
+        if(!text(r?.subjectHash))fail('INVALID_INPUT')
+        const existing=releaseRecord(p,r.productRef)
+        if(existing){
+          if(existing.subjectHash!==r.subjectHash)fail('STALE_CONFIRMATION')
+          return existing
+        }
+        const prepared=releaseSubject(p,r)
+        if(prepared.subjectHash!==r.subjectHash)fail('STALE_CONFIRMATION')
+        if(!prepared.eligible)fail('NATIVE_RELEASE_GATE_REQUIRED')
+        if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
+        const proof=authorize(structuredClone({principal:p,...prepared}))
+        const verification=proof?.verification
+        const expected=prepared.subject.profiles.map(x=>x.portId).sort()
+        if(!proof||proof.actorId!==p.actorId||proof.subjectHash!==prepared.subjectHash||proof.humanConfirmed!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId)||verification?.subjectHash!==prepared.subjectHash||verification.independent!==true||verification.status!=='PASS'||!text(verification.evidenceRef)||!Array.isArray(verification.portIds)||nativeDocumentHash([...verification.portIds].sort())!==nativeDocumentHash(expected))fail('FORBIDDEN')
+        const doc={...prepared.subject,subjectHash:prepared.subjectHash,authorizationId:proof.authorizationId,actorId:p.actorId,verification:{subjectHash:verification.subjectHash,independent:true,status:'PASS',evidenceRef:verification.evidenceRef,portIds:expected},status:'PUBLISHED',authorized:true}
+        db.prepare("INSERT INTO native_release(tenant_id,native_id,version,document) VALUES(?,?,?,?)").run(p.tenantId,doc.productRef.id,doc.productRef.version,JSON.stringify(doc))
+        return doc
+      })},
+      getNativeRelease(p,ref){return transaction(()=>{
+        const result=releaseRecord(p,ref)
+        if(!result)fail('NOT_FOUND')
+        return result
+      })},
       // Host-owned candidate registry. No Agent tool or publication authority.
       registerNativeRevision(p,r){return transaction(()=>{
         nativeOwner(p,r?.domainId)
