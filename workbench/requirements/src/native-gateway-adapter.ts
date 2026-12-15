@@ -9,7 +9,9 @@ export function createNativeGatewayAdapter(gateway: Gateway, resolveContext: (ac
     const context=await resolveContext(actor,signal)
     signal.throwIfAborted()
     if(context==null)throw Error('FORBIDDEN')
-    return gateway[method](context,request,signal)
+    const handler=gateway[method]
+    if(typeof handler!=='function')throw Error('GATEWAY_METHOD_UNAVAILABLE')
+    return handler.call(gateway,context,request,signal)
   }
   const command=(method:string)=>(actor:TrustedPrincipal,request:Record<string,unknown>,signal:AbortSignal)=>invoke(method,actor,request,signal)
   const read=(method:string)=>async(actor:TrustedPrincipal,demandId:string,signal:AbortSignal)=>{
