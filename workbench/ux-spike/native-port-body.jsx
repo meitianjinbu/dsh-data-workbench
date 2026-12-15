@@ -27,7 +27,7 @@ function PortInspector({view,navigation,scope}){
  <nav aria-label="契约视图">{tabs.map(([id,label])=><button key={id} aria-pressed={section===id} onClick={()=>setSection(id)}>{label}</button>)}</nav>
  {section==='structure'&&<><label>查找字段<input value={filter} onChange={e=>setFilter(e.target.value)}/></label><table><thead><tr><th>对象 / 字段</th><th>类型</th><th>说明</th></tr></thead><tbody>{visible.map(x=><tr key={x.pointer} data-focused={focus===x.pointer}><td style={{paddingInlineStart:8+x.depth*16}}>{x.object} / {x.name}{focus===x.pointer?'（定位）':''}</td><td>{x.field.logicalType??'—'}</td><td>{x.field.description??'—'}</td></tr>)}</tbody></table>{!visible.length&&<p>没有匹配字段</p>}</>}
  {section==='graph'&&<PortGraph view={view} onContract={()=>setSection('structure')}/>}
- {section==='review'&&<LocalReview key={view.contractRef.contentHash} base={doc} scope={scope}/>}
+ <div hidden={section!=='review'}><LocalReview key={view.contractRef.contentHash} base={doc} scope={scope}/></div>
  {section==='quality'&&<RuleList entries={quality}/>}
  {section==='sla'&&<RuleList entries={sla}/>}
  {section==='context'&&(doc.context===undefined?<p>未声明 Context</p>:<pre>{JSON.stringify(doc.context,null,2)}</pre>)}
@@ -50,5 +50,5 @@ function LocalReview({base,scope}){
  function review(){
   try{setCandidate(createCandidate(base,JSON.parse(text),scope));setError('');setAccepted(null)}catch(e){setCandidate(null);setError(e.message)}
  }
- return <section aria-label="本地候选审阅"><p>本地草稿，不保存、不发布、不授予权限。离开此视图将丢弃本地草稿。</p><label>候选 JSON<textarea rows={18} value={text} onChange={e=>{setText(e.target.value);setCandidate(null);setAccepted(null)}}/></label><button onClick={review}>比较候选</button>{error&&<p role="alert">{error}</p>}{candidate&&<><p>{candidate.changes.length} 项结构差异，尚未进行标准或语义验证。</p><ul>{candidate.changes.map(x=><li key={x.path}><code>{x.path}</code> · {x.kind}<pre>{JSON.stringify({before:x.before,after:x.after},null,2)}</pre></li>)}</ul><button onClick={()=>{try{setAccepted(acceptCandidate(candidate,base,scope));setCandidate(null)}catch(e){setError(e.message)}}}>接受为本地候选</button></>}{accepted&&<><p role="status">本地候选已接受，未提交至 Host。</p><button onClick={()=>{setText(JSON.stringify(undoCandidate(accepted),null,2));setAccepted(null)}}>撤销</button></>}</section>;
+ return <section aria-label="本地候选审阅"><p>本地草稿，不保存、不发布、不授予权限。同一授权资源内切换视图保留草稿；关闭资源或撤权时清除。</p><label>候选 JSON<textarea rows={18} value={text} onChange={e=>{setText(e.target.value);setCandidate(null);setAccepted(null)}}/></label><button onClick={review}>比较候选</button>{error&&<p role="alert">{error}</p>}{candidate&&<><p>{candidate.changes.length} 项结构差异，尚未进行标准或语义验证。</p><ul>{candidate.changes.map(x=><li key={x.path}><code>{x.path}</code> · {x.kind}<pre>{JSON.stringify({before:x.before,after:x.after},null,2)}</pre></li>)}</ul><button onClick={()=>{try{setAccepted(acceptCandidate(candidate,base,scope));setCandidate(null)}catch(e){setError(e.message)}}}>接受为本地候选</button></>}{accepted&&<><p role="status">本地候选已接受，未提交至 Host。</p><button onClick={()=>{setText(JSON.stringify(undoCandidate(accepted),null,2));setAccepted(null)}}>撤销</button></>}</section>;
 }
