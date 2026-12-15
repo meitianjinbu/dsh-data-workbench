@@ -7,7 +7,7 @@
  * execution is exposed. Identity claims in request payloads are ignored.
  */
 import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
-import {validateNativeContracts,nativeDocumentHash} from './native-contracts.mjs'
+import {validateNativeContracts,nativeDocumentHash,prepareNativeRevision} from './native-contracts.mjs'
 import {validateDomainArtifact,resolveAgreementReferences} from './domain-artifacts.mjs'
 import {validateFormalAgreement} from './formal-delivery.mjs'
 import {resolveSupportingReferences} from './supporting-references.mjs'
@@ -68,12 +68,23 @@ export function createReviewGateway({authenticate,runTransaction,verifier,author
    await db.query("SELECT set_config('workbench.actor_id',$1,true) AS value",[principal.actorId])
    await db.query("SELECT set_config('workbench.actor_role',$1,true) AS value",[role])
    await db.query("SELECT set_config('workbench.project_ids',$1,true) AS value",[JSON.stringify(Array.isArray(principal.projectIds)&&principal.projectIds.every(validText)?principal.projectIds:[])])
+   if(role==='DATA_OWNER')await db.query("SELECT set_config('workbench.domain_ids',$1,true) AS value",[JSON.stringify(Array.isArray(principal.domainIds)&&principal.domainIds.every(validText)?principal.domainIds:[])])
    const result=await db.query(statement,boundParameters)
    if(!Array.isArray(result?.rows)||!result.rows.length||!object(result.rows[0].payload))fail('INVALID_DB_RESPONSE')
    const payload=structuredClone(result.rows[0].payload)
    if(validateResponse)validateResponse(payload,principal,boundParameters)
    return payload
   })
+ }
+ function ownerDomain(principal,domainId){
+  roleFor(principal,'DATA_OWNER')
+  if(!validText(domainId)||!Array.isArray(principal.domainIds)||!principal.domainIds.every(validText)||!principal.domainIds.includes(domainId))fail('FORBIDDEN')
+ }
+ function checkNativeResponse(payload,principal,ref){
+  let expected
+  try{expected=prepareNativeRevision(payload.document,principal.tenantId,ref.domainId)}catch{fail('INVALID_NATIVE_DOCUMENT')}
+  if(nativeDocumentHash(expected.ref)!==nativeDocumentHash(ref)||!object(payload.ref)||nativeDocumentHash(payload.ref)!==nativeDocumentHash(ref))fail('NATIVE_HASH_MISMATCH')
+  if(nativeDocumentHash(payload)!==nativeDocumentHash(expected))fail('INVALID_DB_RESPONSE')
  }
  const decisionSnapshot=async(context,demandId,issueId,decisionId=null,pinnedPrincipal)=>{
   const raw=await invoke(context,'DATA_BP','SELECT workbench.issue_review_snapshot($1,$2,$3) AS payload',[demandId,issueId,decisionId],(p,principal)=>{
@@ -102,6 +113,27 @@ export function createReviewGateway({authenticate,runTransaction,verifier,author
   if(p.replayed&&!object(p.response))fail('INVALID_DB_RESPONSE')
  },pinnedPrincipal)
  return {
+  async registerNativeRevision(context,request){
+   validCommand(request,['domainId'])
+   const r=structuredClone(request)
+   return invoke(context,'DATA_OWNER','SELECT workbench.register_native_revision($1,$2::jsonb,$3) AS payload',principal=>{
+    ownerDomain(principal,r.domainId)
+    let prepared
+    try{prepared=prepareNativeRevision(r.document,principal.tenantId,r.domainId)}catch{fail('INVALID_NATIVE_DOCUMENT')}
+    return [r.domainId,prepared.document,prepared.ref.contentHash]
+   },(payload,principal,params)=>{
+    checkNativeResponse(payload,principal,prepareNativeRevision(params[1],principal.tenantId,params[0]).ref)
+   })
+  },
+  async getNativeRevision(context,request){
+   if(!object(request?.ref))fail('INVALID_INPUT')
+   const {ref}=structuredClone(request)
+   if(!['DataProduct','DataContract'].includes(ref.kind)||![ref.domainId,ref.id,ref.version,ref.contentHash].every(validText)||!/^[a-f0-9]{64}$/.test(ref.contentHash))fail('INVALID_INPUT')
+   return invoke(context,'DATA_OWNER','SELECT workbench.get_native_revision($1::jsonb) AS payload',principal=>{
+    ownerDomain(principal,ref.domainId)
+    return [{kind:ref.kind,domainId:ref.domainId,id:ref.id,version:ref.version,contentHash:ref.contentHash}]
+   },(payload,principal,params)=>checkNativeResponse(payload,principal,params[0]))
+  },
   async prepareIssueDecision(context,r){
    validCommand(r,['demandId','issueId'])
    const {subject,subjectHash}=await decisionSnapshot(context,r.demandId,r.issueId)
