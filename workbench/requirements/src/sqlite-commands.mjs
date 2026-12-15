@@ -902,6 +902,46 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     }
     return {
       ...domain,
+      // Discover current actionable proposals, not registered or superseded history.
+      listNativeProposalTasks(p,r={}) {
+        ensure()
+        if(!text(p?.tenantId)||!text(p?.actorId)||!Array.isArray(p.roles)||!Array.isArray(p.projectIds)||!p.projectIds.every(text))fail('FORBIDDEN')
+        const bp=p.roles.includes('DATA_BP'),owner=p.roles.includes('DATA_OWNER')
+        if(bp===owner||owner&&(!Array.isArray(p.domainIds)||!p.domainIds.every(text)))fail('FORBIDDEN')
+        if(!r||typeof r!=='object'||Array.isArray(r)||Object.keys(r).some(k=>!['after','limit'].includes(k)))fail('INVALID_INPUT')
+        const limit=r.limit??20,after=r.after??['','']
+        if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Array.isArray(after)||after.length!==2||!after.every(x=>typeof x==='string'&&x.length<=1024))fail('INVALID_INPUT')
+        const rows=db.prepare(`SELECT n.demand_id,n.proposal_id,n.document,d.revision,
+          rv.document AS review FROM native_proposal n
+          JOIN demand d ON d.tenant_id=n.tenant_id AND d.demand_id=n.demand_id
+          LEFT JOIN native_proposal_decision rv ON rv.tenant_id=n.tenant_id AND rv.demand_id=n.demand_id AND rv.proposal_id=n.proposal_id AND rv.stage='BP_REVIEW'
+          LEFT JOIN native_proposal_decision ap ON ap.tenant_id=n.tenant_id AND ap.demand_id=n.demand_id AND ap.proposal_id=n.proposal_id AND ap.stage='OWNER_APPROVAL'
+          JOIN intent_revision i ON i.tenant_id=n.tenant_id AND i.demand_id=n.demand_id
+            AND i.revision=(SELECT max(j.revision) FROM intent_revision j WHERE j.tenant_id=n.tenant_id AND j.demand_id=n.demand_id)
+          WHERE n.tenant_id=? AND (n.demand_id,n.proposal_id)>(?,?)
+          AND json_extract(d.document,'$.status')='ANALYZING'
+          AND json_extract(d.document,'$.projectId') IN (SELECT value FROM json_each(?))
+          AND i.revision=json_extract(n.document,'$.subject.intentRevision')
+          AND i.content_hash=json_extract(n.document,'$.subject.intentHash')
+          AND ap.document IS NULL
+          AND ((?=1 AND json_extract(d.document,'$.bpId')=? AND rv.document IS NULL)
+            OR (?=1 AND rv.document IS NOT NULL
+              AND json_extract(n.document,'$.subject.domainId') IN (SELECT value FROM json_each(?))
+              AND json_extract(rv.document,'$.actorId')=json_extract(d.document,'$.bpId')))
+          ORDER BY n.demand_id,n.proposal_id LIMIT ?`).all(p.tenantId,...after,JSON.stringify(p.projectIds),Number(bp),p.actorId,Number(owner),JSON.stringify(owner?p.domainIds:[]),limit+1)
+        const items=rows.slice(0,limit).map(row=>{
+          const proposal=JSON.parse(row.document),review=row.review===null?null:JSON.parse(row.review)
+          const subject=proposal.subject
+          if(nativeDocumentHash(subject)!==proposal.subjectHash||subject.tenantId!==p.tenantId||subject.demandId!==row.demand_id||subject.proposalId!==row.proposal_id||!p.projectIds.includes(subject.projectId))fail('NATIVE_HASH_MISMATCH')
+          if(review){
+            const {reviewHash,...body}=review
+            if(nativeDocumentHash(body)!==reviewHash||review.subjectHash!==proposal.subjectHash)fail('NATIVE_HASH_MISMATCH')
+          }
+          return {demandId:row.demand_id,proposalId:row.proposal_id,projectId:subject.projectId,domainId:subject.domainId,productRef:subject.product.ref,subjectHash:proposal.subjectHash,...(review?{reviewHash:review.reviewHash}:{}),expectedRevision:row.revision,action:bp?'REVIEW':'APPROVE'}
+        })
+        const last=items.at(-1)
+        return {items,nextCursor:rows.length>limit?[last.demandId,last.proposalId]:null}
+      },
       // Read-only task inbox. Unassigned drafts expose only claim metadata.
       listDemandTasks(p,r={}) {
         ensure()
