@@ -26,7 +26,7 @@ jobs:
           npm init -y
           npm install --save-exact ajv@8 ajv-formats@3 yaml@2
           node workbench/ux-spike/standard-smoke.mjs
-          node --test workbench/ux-spike/resource-address.test.mjs
+          node --test workbench/ux-spike/resource-address.test.mjs workbench/ux-spike/port-projection.test.mjs
   graph:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
