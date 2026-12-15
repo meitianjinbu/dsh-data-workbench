@@ -60,14 +60,14 @@ csReview=function(){
 };
 const recoveryStudioOriginal=views.contractStudio;
 views.contractStudio=function(){
- const html=recoveryStudioOriginal();
+ const html=recoveryStudioOriginal().replace('夹具，非真实标准校验','原生结构校验 · 模拟业务').replace('仅夹具规则检查，不是官方 Schema 校验','原生 Schema 与独立业务夹具分别检查');
  if(csView!=='validate'&&csView!=='validation'&&csView!=='check')return html;
  const e=csCheck?.native;
  const evidence=e&&recoveryEvidenceCurrent(csCheck)
    ? [['ODPS 原生结构',e.odps.valid],['ODCS 原生结构',e.odcs.valid],['声明引用',e.references],['业务规则（夹具）',e.semantic]]
        .map(([label,pass])=>'<div class="cs-inline"><strong>'+label+'</strong>'+tag(pass?'PASS':'FAIL')+'</div>').join('')
    : '<div class="cs-detail" role="status">'+esc(csMessage||'当前候选尚无校验证据')+'</div>';
- return html.replace('运行夹具检查','运行夹具检查')+ '<section class="card" aria-label="原生校验证据">'+evidence+'<small>仅候选校验，不代表正式授权或消费验收。</small></section>';
+ return html.replace('</main>','<section class="cs-detail" aria-label="原生校验证据">'+evidence+'<small>仅候选校验，不代表正式授权或消费验收。</small></section></main>');
 };
 
 const recoveryRenderWithComponents=render;
