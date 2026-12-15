@@ -445,6 +445,8 @@ it('G09 native mock investigation produces complete candidate artifacts and nati
     expect(delivered.baseline.resolvedSupportingReferences.map((x:{ref:{kind:string;id:string}})=>x.ref.id).sort()).toEqual(['formal-grain-review','grain-corrected'])
     expect(delivered.baseline.nativeContracts).toEqual((candidate as {nativeContracts:unknown}).nativeContracts)
     expect(delivered.handoff).toMatchObject({authorized:true,status:'HANDED_OFF',developmentInput:{componentId:'dataset',target:'DATA',evidenceRefs:[{kind:'Evidence',id:'grain-corrected',revision:1}],decisionRefs:[{kind:'Decision',id:'formal-grain-review',revision:1}]}})
+    const binding=delivered.baseline.nativeContracts.bindings[0]
+    expect(delivered.handoff.nativeDelivery).toEqual({version:1,componentId:'dataset',componentRevision:1,productRef:{id:binding.productId,version:binding.productVersion,contentHash:binding.productHash},outputContractRefs:[{portId:binding.portId,id:binding.contractId,version:binding.contractVersion,contentHash:binding.contractHash}]})
     candidate={baseline:delivered.baseline,handoff:delivered.handoff,review:delivered.review}
    }else if(phase==='bp-delivery-reopen'){
     const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_DELIVERY_REOPEN '))
