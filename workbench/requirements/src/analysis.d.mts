@@ -1,4 +1,5 @@
-export interface AnalysisPrincipal {tenantId:string;actorId:string;roles:string[]}
+export interface AnalysisPrincipal {readonly tenantId:string;readonly actorId:string;readonly roles:readonly string[];readonly projectIds?:readonly string[]}
+export declare function authenticatedPrincipal(principal:unknown,tenantId?:string):AnalysisPrincipal
 export interface SourceHit {
  id:string
  kind:'HISTORY'|'ASSET'|'SEMANTIC'|'LINEAGE'|'EXPERIENCE'
@@ -10,11 +11,11 @@ export interface SourceHit {
  score?:number
 }
 export interface SourceConnector{
- search(input:{kind:string;tenantId:string;demandId:string;query:string;
- sourceRefs:Array<{id:string;version:string;locator:string}>;limit:number}):Promise<SourceHit[]>
+ search(input:{kind:string;tenantId:string;principal:AnalysisPrincipal;demandId:string;query:string;
+ sourceRefs:Array<{id:string;version:string;locator:string}>;limit:number;signal?:AbortSignal|undefined}):Promise<SourceHit[]>
 }
 export interface AnalysisSession {
- analyze(input:{principal:AnalysisPrincipal;demandId:string;intake:unknown;tenantId?:string}):Promise<{
+ analyze(input:{principal:AnalysisPrincipal;demandId:string;intake:unknown;tenantId?:string;signal?:AbortSignal}):Promise<{
  tenantId:string;authorized:false;id:string;revision:number;subjectHash:string;
  evidence:Array<{sourceId:string;kind:string;revision:number;locator:string;summary:string}>
  }>
