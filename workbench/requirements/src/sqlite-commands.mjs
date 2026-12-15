@@ -2,7 +2,7 @@ import {compareConsumption} from './consumption-verification.mjs'
 import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
 import {validateDomainArtifact,resolveAgreementReferences} from './domain-artifacts.mjs'
 import {resolveSupportingReferences} from './supporting-references.mjs'
-import {validateNativeContracts,nativeDocumentHash,deriveNativeDelivery} from './native-contracts.mjs'
+import {validateNativeContracts,nativeDocumentHash,deriveNativeDelivery,prepareNativeRevision} from './native-contracts.mjs'
 import {validateFormalAgreement,deriveDevelopmentInput} from './formal-delivery.mjs'
 import {affectedComponents,unreadyDependencies} from './component-impact.mjs'
 import {checkEvidenceObligations} from './obligation-check.mjs'
@@ -250,6 +250,23 @@ CREATE TRIGGER domain_artifact_no_delete BEFORE DELETE ON domain_artifact_revisi
 CREATE TRIGGER domain_artifact_no_replace BEFORE INSERT ON domain_artifact_revision WHEN EXISTS(SELECT 1 FROM domain_artifact_revision WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND kind=NEW.kind AND artifact_id=NEW.artifact_id AND revision=NEW.revision) BEGIN SELECT RAISE(ABORT,'immutable artifact'); END;
 PRAGMA user_version=18;
 `;
+const migration19 = `
+CREATE TABLE native_revision (
+ tenant_id TEXT NOT NULL, domain_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('DataProduct','DataContract')),
+ native_id TEXT NOT NULL, version TEXT NOT NULL, content_hash TEXT NOT NULL CHECK(length(content_hash)=64),
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,kind,native_id,version),
+ CHECK(json_extract(document,'$.kind') IS kind),
+ CHECK(json_extract(document,'$.id') IS native_id),
+ CHECK(json_extract(document,'$.version') IS version),
+ CHECK(json_type(document,'$.tenant') IS NULL OR json_extract(document,'$.tenant') IS tenant_id),
+ CHECK(json_type(document,'$.domain') IS NULL OR json_extract(document,'$.domain') IS domain_id)
+) STRICT;
+CREATE TRIGGER native_revision_no_update BEFORE UPDATE ON native_revision BEGIN SELECT RAISE(ABORT,'immutable native revision'); END;
+CREATE TRIGGER native_revision_no_delete BEFORE DELETE ON native_revision BEGIN SELECT RAISE(ABORT,'immutable native revision'); END;
+CREATE TRIGGER native_revision_no_replace BEFORE INSERT ON native_revision WHEN EXISTS(SELECT 1 FROM native_revision WHERE tenant_id=NEW.tenant_id AND kind=NEW.kind AND native_id=NEW.native_id AND version=NEW.version) BEGIN SELECT RAISE(ABORT,'immutable native revision'); END;
+PRAGMA user_version=19;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -288,7 +305,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18 && version !== 19) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
@@ -306,6 +323,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if (version < 16) db.exec(migration16)
       if (version < 17) db.exec(migration17)
       if (version < 18) db.exec(migration18)
+      if (version < 19) db.exec(migration19)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -458,8 +476,39 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,draft,contentHash:row.content_hash,issues,requests,...(resolvedArtifacts?{resolvedArtifacts}:{}),...(resolvedSupportingReferences?{resolvedSupportingReferences}:{})}
         return {subject,subjectHash:hash(subject),blockers,authorized:false}
     }
+    const nativeOwner=(p,domainId)=>{
+      if(!text(p?.tenantId)||!text(p?.actorId)||!text(domainId)||!Array.isArray(p.roles)||!p.roles.includes('DATA_OWNER')||!Array.isArray(p.domainIds)||!p.domainIds.includes(domainId))fail('FORBIDDEN')
+    }
+    const readNative=(p,ref)=>{
+      nativeOwner(p,ref?.domainId)
+      if(!['DataProduct','DataContract'].includes(ref.kind)||!text(ref.id)||!text(ref.version)||!text(ref.contentHash))fail('INVALID_INPUT')
+      const row=db.prepare('SELECT * FROM native_revision WHERE tenant_id=? AND kind=? AND native_id=? AND version=?').get(p.tenantId,ref.kind,ref.id,ref.version)
+      if(!row||row.domain_id!==ref.domainId)fail('NOT_FOUND')
+      let result
+      try{result=prepareNativeRevision(JSON.parse(row.document),p.tenantId,row.domain_id)}catch{fail('INVALID_NATIVE_DOCUMENT')}
+      if(result.ref.contentHash!==row.content_hash||ref.contentHash!==row.content_hash)fail('NATIVE_HASH_MISMATCH')
+      return result
+    }
     return {
       ...domain,
+      // Host-owned candidate registry. No Agent tool or publication authority.
+      registerNativeRevision(p,r){return transaction(()=>{
+        nativeOwner(p,r?.domainId)
+        let result
+        try{result=prepareNativeRevision(r.document,p.tenantId,r.domainId)}catch{fail('INVALID_NATIVE_DOCUMENT')}
+        const ref=result.ref
+        const existing=db.prepare('SELECT domain_id,content_hash FROM native_revision WHERE tenant_id=? AND kind=? AND native_id=? AND version=?').get(p.tenantId,ref.kind,ref.id,ref.version)
+        // A native identity cannot be moved between domains by registering a new version.
+        const foreign=db.prepare('SELECT 1 FROM native_revision WHERE tenant_id=? AND kind=? AND native_id=? AND domain_id<>? LIMIT 1').get(p.tenantId,ref.kind,ref.id,r.domainId)
+        if(foreign)fail('FORBIDDEN')
+        if(existing){
+          if(existing.content_hash!==ref.contentHash)fail('NATIVE_VERSION_CONFLICT')
+          return readNative(p,ref)
+        }
+        db.prepare('INSERT INTO native_revision VALUES(?,?,?,?,?,?,?)').run(p.tenantId,r.domainId,ref.kind,ref.id,ref.version,ref.contentHash,JSON.stringify(result.document))
+        return result
+      })},
+      getNativeRevision(p,ref){return transaction(()=>readNative(p,ref))},
       saveDomainArtifact(p,r){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
