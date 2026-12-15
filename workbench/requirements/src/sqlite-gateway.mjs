@@ -4,6 +4,7 @@ import { ReviewGatewayError } from './review-gateway.mjs'
 import {executeContractQuality} from './contract-execution.mjs'
 import {nativeDocumentHash} from './native-contracts.mjs'
 import {readIntakeFragment} from './source-provenance.mjs'
+import {prepareLocalIntake,projectLocalIntake,loadLocalIntakeMaterial} from './local-source-material.mjs'
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const text = value => typeof value === 'string' && value.trim().length > 0
@@ -31,7 +32,7 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
     const d=store.get(p,r.demandId)
     if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
     const intake=store.getInitialIntake(p,r.demandId)
-    const result=await readIntakeFragment({principal:p,demandId:r.demandId,intake,request:r,load:loadSourceMaterial,signal})
+    const result=await readIntakeFragment({principal:p,demandId:r.demandId,intake,request:r,load:args=>loadLocalIntakeMaterial(args,intake,loadSourceMaterial),signal})
     if(store.get(p,r.demandId).bpId!==p.actorId)fail('FORBIDDEN')
     return result
   }
@@ -186,7 +187,7 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       if (!object(request.intake) || !text(request.intake.message) ||
           !Array.isArray(request.intake.sourceRefs) || !Array.isArray(request.intake.attachments)) fail('INVALID_INTAKE')
       const command = envelope(request, { title: request.title, projectId: request.projectId ?? null,
-        intake: structuredClone(request.intake) })
+        intake: prepareLocalIntake(request.intake,request.materials) })
       return store.submit(await identity(context,'BUSINESS'), command)
     },
     async advanceDemand(context, request) {
@@ -242,7 +243,7 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
     async getInitialIntake(context, request) {
       requestFields(request,['demandId'])
       const id = request.demandId
-      return store.getInitialIntake(await identity(context),id)
+      return projectLocalIntake(store.getInitialIntake(await identity(context),id))
     },
     async fulfillDemand(context,request){
       requestFields(request,['demandId','agreementHash','commandId','idempotencyKey'])
