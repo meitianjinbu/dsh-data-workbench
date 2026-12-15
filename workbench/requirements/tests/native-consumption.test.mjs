@@ -104,6 +104,16 @@ test('N02 N03 CREATE and EXTEND require exact delegated change authority and exc
   const baseline=s.baselineAgreement(bp,a.req,permit,allow,delegate);
   assert.equal(baseline.resolvedProductChanges[0].productRef.version,'2.0.0');
   assert.equal(baseline.resolvedProductChanges[0].status,'CANDIDATE');
+  const component=baseline.components[0];
+  const handoff=s.handoffComponent(bp,{demandId:'extend-a',componentId:component.id,agreementHash:baseline.contentHash,expectedRevision:6,commandId:'handoff-a',idempotencyKey:'handoff-a'},({principal,subjectHash,subject})=>{
+   assert.equal(subject.nativeProductDelivery[0].productRef.version,'2.0.0');
+   assert.equal(subject.nativeProductDelivery[0].outputContractRefs[0].contractRef.id,contract.id);
+   return {actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'handoff',ownerRole:'DATA_OWNER'};
+  });
+  assert.deepEqual(handoff.nativeProductDelivery,s.listComponentHandoffs(bp,'extend-a')[0].nativeProductDelivery);
+  assert.equal(handoff.nativeProductDelivery[0].status,'CANDIDATE');
+  assert.equal(handoff.nativeProductDelivery[0].dataAccessGranted,false);
+
   assert.throws(()=>s.baselineAgreement(bp,b.req,permit,allow,delegate));
   assert.equal(s.get(bp,'extend-b').revision,5);
   assert.throws(()=>s.getNativeRelease(owner,target),e=>e.code==='NOT_FOUND');
