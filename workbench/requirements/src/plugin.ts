@@ -56,7 +56,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     // Explicit test composition only, never seed enterprise or default local stores.
     if(config.syntheticProducts===true&&config.syntheticContext!==true)throw Error('INVALID_SYNTHETIC_PRODUCT_COMPOSITION')
     const products=role==='DATA_BP'&&config.syntheticProducts===true?await import('./fixture-native-products.mjs'):undefined
-    if(products)products.seedFixtureNativeProducts(config.databasePath)
+    if(products)await products.seedFixtureNativeProducts(config.databasePath)
     const gateway = createSqliteReviewGateway({
       path: config.databasePath,
       authenticate: (context: unknown) => context === hostCapability ? principal : null,
