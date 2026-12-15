@@ -379,6 +379,19 @@ CREATE TRIGGER native_proposal_decision_no_delete BEFORE DELETE ON native_propos
 CREATE TRIGGER native_proposal_decision_no_replace BEFORE INSERT ON native_proposal_decision WHEN EXISTS(SELECT 1 FROM native_proposal_decision WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND proposal_id=NEW.proposal_id AND stage=NEW.stage) BEGIN SELECT RAISE(ABORT,'immutable proposal decision'); END;
 PRAGMA user_version=25;
 `;
+const migration26 = `
+CREATE TABLE responsibility_review (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,component_id TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),event_ref TEXT NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,demand_id,component_id,revision),
+ UNIQUE(tenant_id,demand_id,component_id,event_ref),
+ FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id)
+) STRICT;
+CREATE TRIGGER responsibility_review_no_update BEFORE UPDATE ON responsibility_review BEGIN SELECT RAISE(ABORT,'immutable responsibility review'); END;
+CREATE TRIGGER responsibility_review_no_delete BEFORE DELETE ON responsibility_review BEGIN SELECT RAISE(ABORT,'immutable responsibility review'); END;
+CREATE TRIGGER responsibility_review_no_replace BEFORE INSERT ON responsibility_review WHEN EXISTS(SELECT 1 FROM responsibility_review WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND component_id=NEW.component_id AND (revision=NEW.revision OR event_ref=NEW.event_ref)) BEGIN SELECT RAISE(ABORT,'immutable responsibility review'); END;
+PRAGMA user_version=26;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -417,7 +430,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18 && version !== 19 && version !== 20 && version !== 21 && version !== 22 && version !== 23 && version !== 24 && version !== 25) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18 && version !== 19 && version !== 20 && version !== 21 && version !== 22 && version !== 23 && version !== 24 && version !== 25 && version !== 26) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
@@ -442,6 +455,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if (version < 23) db.exec(migration23)
       if (version < 24) db.exec(migration24)
       if (version < 25) db.exec(migration25)
+      if (version < 26) db.exec(migration26)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -497,6 +511,32 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       domain.get(p,q.demandId)
       if(q.targetActorId!==p.actorId||!p.roles.includes(q.targetRole))fail('FORBIDDEN')
       return q
+    }
+    const latestResponsibility=(d,componentId)=>{
+      const row=db.prepare('SELECT document FROM responsibility_review WHERE tenant_id=? AND demand_id=? AND component_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,d.demandId,componentId)
+      return row?JSON.parse(row.document):null
+    }
+    const responsibilitySubject=(p,d,r,resolve)=>{
+      if(!p.roles?.includes('DATA_OWNER')||!p.projectIds?.includes(d.projectId))fail('FORBIDDEN')
+      if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+      if(!['HANDED_OFF','FULFILLED','CLOSED'].includes(d.status))fail('INVALID_TRANSITION')
+      if(!['KEEP','TRANSFER','REVIEW_REQUIRED'].includes(r.decision)||!text(r.reason)||r.reason.length>2048||!text(r.eventRef)||r.eventRef.length>1024)fail('INVALID_INPUT')
+      if(r.decision==='TRANSFER'?!text(r.newOwnerRef):r.newOwnerRef!==undefined)fail('INVALID_INPUT')
+      const row=db.prepare('SELECT document,content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId)
+      if(!row||row.content_hash!==r.agreementHash)fail('STALE_CONFIRMATION')
+      const component=JSON.parse(row.document).components.find(c=>c.id===r.componentId)
+      if(!component)fail('NOT_FOUND')
+      if(component.lifecycle==='ONE_OFF'||component.workScope==='ONE_TIME'||!text(component.ownerRef))fail('INVALID_TRANSITION')
+      const previous=latestResponsibility(d,component.id)
+      const currentOwnerRef=previous?.ownerRef??component.ownerRef
+      const base={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:r.agreementHash,requesterId:d.requesterId,component,currentOwnerRef,previous,eventRef:r.eventRef,decision:r.decision,reason:r.reason,...(r.decision==='TRANSFER'?{newOwnerRef:r.newOwnerRef}:{})}
+      if(typeof resolve!=='function')fail('CAPABILITY_UNAVAILABLE')
+      const organization=resolve(structuredClone({principal:p,subject:base}))
+      if(organization?.decision!=='ALLOW'||organization.tenantId!==d.tenantId||organization.projectId!==d.projectId||organization.actorId!==p.actorId||organization.ownerRef!==currentOwnerRef||organization.eventRef!==r.eventRef||organization.eventType!=='REQUESTER_DEPARTED'||organization.departedActorId!==d.requesterId||!text(organization.evidenceRef)||!['DIRECT','INDIRECT','NONE_OBSERVED','UNKNOWN'].includes(organization.usage))fail('FORBIDDEN')
+      if(['DIRECT','INDIRECT'].includes(organization.usage)&&!text(organization.usageEvidenceRef))fail('FORBIDDEN')
+      if(r.decision==='TRANSFER'&&(!Array.isArray(organization.eligibleOwnerRefs)||!organization.eligibleOwnerRefs.includes(r.newOwnerRef)||r.newOwnerRef===currentOwnerRef))fail('FORBIDDEN')
+      const subject={...base,organization:{eventType:organization.eventType,evidenceRef:organization.evidenceRef,usage:organization.usage,...(organization.usageEvidenceRef?{usageEvidenceRef:organization.usageEvidenceRef}:{})}}
+      return {subject,subjectHash:hash(subject),authorized:false}
     }
     const componentState=(d)=>{
       const initial=db.prepare('SELECT document FROM component_handoff WHERE tenant_id=? AND demand_id=? ORDER BY component_id').all(d.tenantId,d.demandId).map(x=>JSON.parse(x.document))
@@ -1472,6 +1512,30 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(!row)fail('NOT_FOUND')
         return JSON.parse(row.document)
       },
+      prepareResponsibilityReview(p,r,resolve){return transaction(()=>{
+        const d=storage.getDemand(p.tenantId,r.demandId)
+        if(!d)fail('NOT_FOUND')
+        return responsibilitySubject(p,d,r,resolve)
+      })},
+      recordResponsibilityReview(p,r,resolve,authorize){return transaction(()=>{
+        const d=storage.getDemand(p.tenantId,r.demandId)
+        if(!d)fail('NOT_FOUND')
+        if(!p.roles?.includes('DATA_OWNER')||!p.projectIds?.includes(d.projectId))fail('FORBIDDEN')
+        return receipt(p,r,'responsibility-review',d.demandId,()=>{
+          const prepared=responsibilitySubject(p,d,r,resolve)
+          if(prepared.subjectHash!==r.subjectHash)fail('STALE_CONFIRMATION')
+          if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
+          const proof=authorize(structuredClone({principal:p,...prepared}))
+          if(proof?.subjectHash!==prepared.subjectHash||proof.actorId!==p.actorId||proof.humanConfirmed!==true||!text(proof.authorizationId)||!text(proof.evidenceRef))fail('FORBIDDEN')
+          const {subject,subjectHash}=prepared
+          const revision=(subject.previous?.revision??0)+1
+          const doc={revision,componentId:r.componentId,eventRef:r.eventRef,agreementHash:r.agreementHash,subjectHash,actorId:p.actorId,authorizationId:proof.authorizationId,evidenceRef:proof.evidenceRef,organization:subject.organization,previousOwnerRef:subject.currentOwnerRef,ownerRef:r.newOwnerRef??subject.currentOwnerRef,decision:r.decision,reason:r.reason,valueAssessment:'NOT_ASSESSED',retirementAuthorized:false}
+          if(db.prepare('SELECT 1 FROM responsibility_review WHERE tenant_id=? AND demand_id=? AND component_id=? AND event_ref=?').get(d.tenantId,d.demandId,r.componentId,r.eventRef))fail('ALREADY_EXISTS')
+          db.prepare('INSERT INTO responsibility_review VALUES(?,?,?,?,?,?)').run(d.tenantId,d.demandId,r.componentId,revision,r.eventRef,JSON.stringify(doc))
+          event(d,'responsibility.reviewed',r,{componentId:r.componentId,revision,decision:r.decision,subjectHash})
+          return doc
+        })
+      })},
       getDeliveryWork(p,id){return transaction(()=>{
         const d=domain.get(p,id)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
@@ -1486,7 +1550,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           try{releases=releasedChanges(d,baseline,row.content_hash)}catch(error){if(error.code!=='PRODUCT_RELEASE_REQUIRED')throw error;releaseBlocked=true}
         }
         const verificationCurrent=!!verification&&verification.agreementHash===row.content_hash&&verification.componentStateHash===hash(states)&&(!releases.length||nativeDocumentHash(releases)===nativeDocumentHash(verification.productReleases??[]))
-        return {...projectDeliveryWork({demand:d,baseline,agreementHash:row.content_hash,states,verification,verificationCurrent,releaseBlocked,cancelled}),responsibility:projectResponsibilityReview(baseline)}
+        return {...projectDeliveryWork({demand:d,baseline,agreementHash:row.content_hash,states,verification,verificationCurrent,releaseBlocked,cancelled}),responsibility:{...projectResponsibilityReview(baseline),items:projectResponsibilityReview(baseline).items.map(item=>{const review=latestResponsibility(d,item.componentId);return review?{...item,ownerRef:review.ownerRef,lastReview:review}:item})}}
       })},
       getComponentState(p,id){return transaction(()=>{
         const d=domain.get(p,id)

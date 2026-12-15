@@ -10,7 +10,7 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const text = value => typeof value === 'string' && value.trim().length > 0
 const fail = code => { throw new ReviewGatewayError(code) }
 
-export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata, authorizeCandidateMetadata, authorizeProductChange, authorizeNativeRelease, authorizeReservedNativeRelease, authorizeNativeChangeCancellation, resolveQualitySource, executeQualityRule, loadSourceMaterial, authorizeNativeProposalReview, authorizeNativeProposalApproval } = {}) {
+export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata, authorizeCandidateMetadata, authorizeProductChange, authorizeNativeRelease, authorizeReservedNativeRelease, authorizeNativeChangeCancellation, resolveQualitySource, executeQualityRule, loadSourceMaterial, authorizeNativeProposalReview, authorizeNativeProposalApproval, resolveResponsibility, authorizeResponsibilityReview } = {}) {
   if (typeof authenticate !== 'function') fail('ADAPTER_REQUIRED')
   const store = createSqliteDemandStore(path)
   async function identity(context, role) {
@@ -282,6 +282,16 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       const r=structuredClone(request)
       if(!["expectedRevision"].every(k=>Number.isSafeInteger(r[k])&&r[k]>0))fail('INVALID_INPUT')
       return store.prepareReviewedResolution(await identity(context,'DATA_BP'),r)
+    },
+    async prepareResponsibilityReview(context,request){
+      requestFields(request,['demandId','componentId','agreementHash','eventRef','decision','reason'])
+      if(!Number.isSafeInteger(request.expectedRevision)||request.expectedRevision<1)fail('INVALID_INPUT')
+      return store.prepareResponsibilityReview(await identity(context,'DATA_OWNER'),structuredClone(request),resolveResponsibility)
+    },
+    async recordResponsibilityReview(context,request){
+      requestFields(request,['demandId','componentId','agreementHash','eventRef','decision','reason','subjectHash','commandId','idempotencyKey'])
+      if(!Number.isSafeInteger(request.expectedRevision)||request.expectedRevision<1)fail('INVALID_INPUT')
+      return store.recordResponsibilityReview(await identity(context,'DATA_OWNER'),structuredClone(request),resolveResponsibility,authorizeResponsibilityReview)
     },
     async getDeliveryWork(context,request){
       requestFields(request,['demandId'])

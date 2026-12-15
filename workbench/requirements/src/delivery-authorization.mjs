@@ -30,7 +30,7 @@ export function createDeliveryAuthorization({principal,providers={}}){
    return {...structuredClone(independent),...(method==='resolveReviewedIssue'?{decisionId:input.decisionId,reviewHash:input.reviewHash}:{}),subjectHash:input.subjectHash,actorId:bound.actorId,humanConfirmed:true,authorizationId:active.authorizationId}
   }
  }
- for(const key of ['verifyConsumption','assessImpact','resolveQualitySource','executeQualityRule','authorizeNativeRelease','authorizeReservedNativeRelease','authorizeNativeChangeCancellation']){
+ for(const key of ['verifyConsumption','assessImpact','resolveQualitySource','executeQualityRule','authorizeNativeRelease','authorizeReservedNativeRelease','authorizeNativeChangeCancellation','resolveResponsibility','authorizeResponsibilityReview']){
   if(typeof providers[key]==='function')gatewayOptions[key]=providers[key]
  }
  return Object.freeze({gatewayOptions:Object.freeze(gatewayOptions),async run(method,request,execute){
