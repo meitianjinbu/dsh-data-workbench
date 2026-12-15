@@ -435,7 +435,7 @@ it('native draft tools persist provisional intent and agreement, ignoring model 
  await ctx.plugin(NativeToolRegistry)
  const {createNativeGatewayAdapter}=await import('../../../workbench/requirements/src/native-gateway-adapter.ts')
  const adapter=createNativeGatewayAdapter(gateway,actor=>actor.actorId===current.actorId?current:null)
- expect(Object.keys(adapter).sort()).toEqual(['advanceIssue','discoverDemandProductCandidates','discoverDemandProducts','resolveDemandProductPort','getDomainArtifact','loadDemandState','loadInitialIntake','reportIssue','requestCollaboration','saveAgreementDraft','saveDomainArtifact','saveIntentDraft','verifyIssue'].sort())
+ expect(Object.keys(adapter).sort()).toEqual(['advanceIssue','discoverDemandProductCandidates','discoverDemandProducts','resolveDemandProductPort','getDomainArtifact','loadDemandState','loadInitialIntake','readDemandSourceFragment','reportIssue','requestCollaboration','saveAgreementDraft','saveDomainArtifact','saveIntentDraft','verifyIssue'].sort())
  await ctx.plugin(createRequirementAnalysisPlugin({connector:{async search(){return []}},resolvePrincipal:()=>current,...adapter}))
  const invoke=async(name:string,request:unknown)=>(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('draft-'+name),name,arguments:JSON.stringify({demandId:'d1',requestJson:JSON.stringify(request)})}],signal:new AbortController().signal})).results[0]?.result
  const first=await invoke('intent_save_draft',{commandId:'i1',idempotencyKey:'i1',expectedRevision:2,demandId:'evil',authorized:true,intent:{goal:'Export',consumptionRequirements:[{scenario:'Review'}]}})
@@ -475,4 +475,33 @@ it('native gateway adapter denies missing host context and cancellation before d
  const cancelled=createNativeGatewayAdapter(gateway,()=>{controller.abort();return {}})
  await expect(cancelled.saveIntentDraft(actor,{},controller.signal)).rejects.toThrow()
  expect(calls).toBe(0)
+})
+
+it('native source fragment tool reads through assigned demand gateway, ignores model quote and refuses other BP',async()=>{
+ const ctx=new Context()
+ const {createHash}=await import('node:crypto')
+ const {createSqliteReviewGateway}=await import('../../../workbench/requirements/src/sqlite-gateway.mjs')
+ const {createNativeGatewayAdapter}=await import('../../../workbench/requirements/src/native-gateway-adapter.ts')
+ const business={tenantId:'t1',actorId:'b',roles:['BUSINESS'],projectIds:['p1']}
+ const bp={...business,actorId:'bp',roles:['DATA_BP']}
+ let current=bp
+ const bytes=Buffer.from('CRM account scope')
+ const ref={id:'chat',version:'1',locator:'fixture:chat',kind:'CHAT',contentHash:createHash('sha256').update(bytes).digest('hex')}
+ const gateway=createSqliteReviewGateway({path:':memory:',authenticate:actor=>actor,loadSourceMaterial:async({principal,demandId,ref})=>({access:'ALLOW',tenantId:principal.tenantId,demandId,sourceId:ref.id,version:ref.version,locator:ref.locator,mediaType:'text/plain',bytes})})
+ try{
+  await gateway.submitDemand(business,{demandId:'d1',projectId:'p1',title:'Renewal',commandId:'s',idempotencyKey:'s',intake:{message:'Renewal',sourceRefs:[],attachments:[ref]}})
+  await gateway.advanceDemand(bp,{demandId:'d1',next:'ANALYZING',expectedRevision:1,commandId:'c',idempotencyKey:'c'})
+  await ctx.plugin(PersistedSessionDataService)
+  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeToolRegistry)
+  await ctx.plugin(createRequirementAnalysisPlugin({connector:{async search(){return []}},resolvePrincipal:()=>current,...createNativeGatewayAdapter(gateway,()=>current)}))
+  const invoke=async()=>(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('source-read'),name:'source_fragment_read',arguments:JSON.stringify({demandId:'d1',requestJson:JSON.stringify({sourceId:'chat',version:'1',start:0,end:11,quote:'fake',authorized:true,demandId:'other'})})}],signal:new AbortController().signal})).results[0]?.result
+  const result=await invoke()
+  if(result?.isError||typeof result?.value!=='string')throw Error('source read failed')
+  expect(JSON.parse(result.value)).toMatchObject({demandId:'d1',text:'CRM account',locator:'utf16:0:11',assurance:'RETRIEVED_NOT_VERIFIED',authorized:false})
+  current={...bp,actorId:'other'}
+  expect((await invoke())?.isError).toBe(true)
+ }finally{await ctx.fiber.dispose();gateway.close()}
 })
