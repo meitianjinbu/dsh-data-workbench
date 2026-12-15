@@ -52,7 +52,38 @@ class WorkbenchMockAdapter extends LlmAdapter {
       let name:string|undefined
       let args:object={}
       const demandId='local-demand'
-      if(process.env.WORKBENCH_INVESTIGATION==='1'){
+      if(process.env.WORKBENCH_PRODUCT_REUSE==='1'){
+        const sequence=['demand_load_state','intent_save_draft','product_discover','product_port_resolve','agreement_save_draft']
+        const step=toolResult?sequence.findIndex(n=>'bp-'+n===toolResult.toolCallId)+1:0
+        if(toolResult&&(step===0||toolResult.isError))throw Error('Unexpected product reuse tool result: '+result)
+        const prior=(name:string)=>{
+          const message=options.messages.findLast(m=>m.role==='tool'&&m.toolCallId==='bp-'+name)
+          if(!message||message.role!=='tool'||message.isError)throw Error('Missing product result: '+name)
+          return JSON.parse(message.content.filter(b=>b.type==='text').map(b=>b.text).join(''))
+        }
+        const command=(id:string,expectedRevision:number,fields:object)=>({demandId,requestJson:JSON.stringify({commandId:id,idempotencyKey:id,expectedRevision,...fields})})
+        if(step===0){name='demand_load_state';args={demandId}}
+        if(step===1){
+          name='intent_save_draft';args=command('product-intent',value.demand.revision,{intent:{goal:'Monthly distinct CRM renewal customer count, exclude cancelled contracts',consumptionRequirements:[{scenario:'Monthly Sales review'}]}})
+        }
+        if(step===2){
+          name='product_discover';args={demandId,requestJson:JSON.stringify({query:'renewal'})}
+        }
+        if(step===3){
+          if(value.authorized!==false||value.dataAccessGranted!==false||!Array.isArray(value.result)||value.result.length!==1)throw Error('Expected one authorized metadata candidate')
+          const p=value.result[0]
+          name='product_port_resolve';args={demandId,requestJson:JSON.stringify({productRef:p.productRef,releaseHash:p.releaseHash,portId:p.outputPorts[0].portId})}
+        }
+        if(step===4){
+          const p=value.result
+          if(value.authorized!==false||value.dataAccessGranted!==false||p?.contract?.schema?.[0]?.dataGranularityDescription!=='One CRM account per month'||!p.contract.description?.purpose?.includes('exclude cancelled contracts'))throw Error('Product does not match fixture intent')
+          const intent=prior('intent_save_draft')
+          const component={id:'reuse-renewal',revision:1,type:'METRIC',action:'REUSE',workScope:'NONE',consumptionRefs:['monthly'],gapRefs:[],specification:{type:'METRIC',semanticRef:p.contractRef.id,grain:'CRM account per month',calculation:'distinct renewed CRM accounts',exceptions:'exclude cancelled contracts'},dependsOn:[],ownerRef:'fixture:owner',obligationIds:['verify-count'],lifecycle:'CONTINUOUS',exitCondition:'owner retires product'}
+          const productChangeSet={version:1,changes:[{action:'REUSE',baseProductRef:p.productRef,baseReleaseHash:p.releaseHash,targetProductRef:p.productRef,bindings:[{componentId:component.id,componentRevision:1,portId:p.portId,consumptionRefs:component.consumptionRefs}]}]}
+          name='agreement_save_draft';args=command('product-draft',prior('demand_load_state').demand.revision+1,{intentRevision:intent.revision,intentHash:intent.contentHash,components:[component],productChangeSet})
+        }
+        if(step===5&&(value.authorized!==false||value.packages?.length!==0||value.productChangeSet?.changes?.[0]?.action!=='REUSE'))throw Error('Invalid reuse draft')
+      }else if(process.env.WORKBENCH_INVESTIGATION==='1'){
         const explicit=process.env.WORKBENCH_EXPLICIT_SCOPE==='1'
         const formal=explicit&&process.env.WORKBENCH_FORMAL_AGENT==='1'
         const sequence=['demand_load_intake','demand_load_state','intent_save_draft','semantic_resolve','catalog_search','data_profile','issue_report','verification_execute','issue_advance','data_trial','verification_execute:corrected',...(explicit?['demand_load_state:final',...(formal?['domain_artifact_save:intent','domain_artifact_save:semantic','domain_artifact_save:assessment','domain_artifact_save:proposal','domain_artifact_get','agreement_save_draft']:[])]:['issue_report:scope','collaboration_request'])]
