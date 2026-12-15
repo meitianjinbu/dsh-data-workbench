@@ -53,7 +53,29 @@ class WorkbenchMockAdapter extends LlmAdapter {
       let args:object={}
       const demandId='local-demand'
       const changeAction=process.env.WORKBENCH_PRODUCT_CHANGE
-      if(changeAction==='CREATE'||changeAction==='EXTEND'){
+      if(process.env.WORKBENCH_SOURCE_PROVENANCE==='1'){
+        const sequence=['demand_load_intake','source_fragment_read','intent_save_draft','issue_report','verification_execute','demand_load_state']
+        const step=toolResult?sequence.findIndex(n=>'bp-'+n===toolResult.toolCallId)+1:0
+        if(toolResult&&(step===0||toolResult.isError))throw Error('Unexpected provenance result: '+result)
+        const prior=(n:string)=>{
+          const message=options.messages.findLast(m=>m.role==='tool'&&m.toolCallId==='bp-'+n)
+          if(!message||message.role!=='tool'||message.isError)throw Error('Missing provenance result: '+n)
+          return JSON.parse(message.content.filter(b=>b.type==='text').map(b=>b.text).join(''))
+        }
+        const command=(id:string,expectedRevision:number,fields:object)=>({demandId,requestJson:JSON.stringify({commandId:id,idempotencyKey:id,expectedRevision,...fields})})
+        name=sequence[step]
+        if(name==='demand_load_intake'||name==='demand_load_state')args={demandId}
+        if(name==='source_fragment_read'){
+          const ref=value.attachments[0]
+          args={demandId,requestJson:JSON.stringify({sourceId:ref.id,version:ref.version,start:0,end:11})}
+        }
+        if(name==='intent_save_draft')args=command('source-intent',2,{intent:{goal:'Monthly renewal review',consumptionRequirements:[{scenario:'Sales review'}]}})
+        if(name==='issue_report')args=command('source-issue',3,{issueId:'source-quote',question:'What does the original chat say?',intentRevision:value.revision,intentHash:value.contentHash})
+        if(name==='verification_execute'){
+          const fragment=prior('source_fragment_read')
+          args=command('source-evidence',4,{issueId:'source-quote',evidenceId:'source-evidence',candidate:{sourceId:fragment.sourceId,revision:Number(fragment.version),locator:fragment.locator,assurance:fragment.assurance,rule:JSON.stringify({type:'INTAKE_EXACT_QUOTE',version:fragment.version,contentHash:fragment.contentHash,quote:fragment.text})}})
+        }
+      }else if(changeAction==='CREATE'||changeAction==='EXTEND'){
         const extend=changeAction==='EXTEND'
         const sequence=['demand_load_state','intent_save_draft','product_discover',...(extend?['product_port_resolve']:[]),'product_candidate_discover','agreement_save_draft']
         const step=toolResult?sequence.findIndex(n=>'bp-'+n===toolResult.toolCallId)+1:0
