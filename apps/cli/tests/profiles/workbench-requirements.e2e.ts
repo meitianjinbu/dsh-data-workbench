@@ -474,3 +474,28 @@ it('G09 native mock investigation produces complete candidate artifacts and nati
   }
  }finally{await rm(dir,{recursive:true,force:true})}
 },840000)
+
+it('N01 native Mock LLM discovers a released product and persists a reuse proposal across processes',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-product-reuse-'))
+ try{
+  let candidate:unknown
+  for(const phase of ['submit','bp-product-reuse','bp-product-reopen']){
+   const patch=join(dir,phase+'.patch.yml')
+   await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db'),role:phase==='submit'?'BUSINESS':'DATA_BP',syntheticContext:true,syntheticProducts:true}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
+   const {stdout}=await runLoaderSmoke({label:'workbench-product-'+phase,tempDirPrefix:'workbench-product-run-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_PRODUCT_REUSE:'1',WORKBENCH_EXPLICIT_SCOPE:'1'}})
+   if(phase==='submit')continue
+   const prefix=phase==='bp-product-reuse'?'WORKBENCH_PRODUCT_REUSE ':'WORKBENCH_PRODUCT_REOPEN '
+   const line=stdout.split('\n').find(v=>v.startsWith(prefix))
+   expect(line).toBeDefined()
+   const record=JSON.parse(line!.slice(prefix.length))
+   if(phase==='bp-product-reuse'){
+    expect(record.calls).toEqual(['demand_load_state','intent_save_draft','product_discover','product_port_resolve','agreement_save_draft'])
+    expect(record.draft).toMatchObject({authorized:false,status:'DRAFT',packages:[],productChangeSet:{version:1,changes:[{action:'REUSE',targetProductRef:{id:'fixture-renewal-product',version:'1.0.0'}}]}})
+    expect(record.draft).not.toHaveProperty('nativeContracts')
+    expect(record.persisted).toEqual(record.draft)
+    expect(record.sessionId).toEqual(expect.any(String))
+    candidate=record.draft
+   }else expect(record.draft).toEqual(candidate)
+  }
+ }finally{await rm(dir,{recursive:true,force:true})}
+},300000)
