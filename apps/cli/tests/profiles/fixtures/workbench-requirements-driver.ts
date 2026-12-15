@@ -76,6 +76,47 @@ try {
         artifacts.push(JSON.parse(result.value))
       }
       process.stdout.write('WORKBENCH_FORMAL_REOPEN '+JSON.stringify({draft,artifacts})+'\n')
+    }else if(phase==='bp-formal-deliver'||phase==='bp-delivery-reopen'){
+      // Test-only trusted human host; never expose these authorizers as agent tools.
+      const config=JSON.parse(await readFile(subjectPatch,'utf8'))
+      const path=config.flatMap((x:any)=>x.insert??[]).find((x:any)=>x.id==='workbench-local-fixture')?.config?.databasePath
+      if(typeof path!=='string')throw Error('Missing fixture database path')
+      const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project']}
+      const gateway=createSqliteReviewGateway({path,authenticate:actor=>actor===bp?bp:null,
+        authorizeResolution:({principal,subjectHash,decisionId,reviewHash}:any)=>({actorId:principal.actorId,subjectHash,decisionId,reviewHash,humanConfirmed:true,sourcesCurrent:true,authorizationId:'fixture-resolution'}),
+        authorizeBaseline:({principal,subjectHash}:any)=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,referencesResolved:true,authorizationId:'fixture-baseline'}),
+        authorizeHandoff:({principal,subjectHash}:any)=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'fixture-handoff',ownerRole:'DATA_OWNER',developmentContext:{bindings:[],deferredIssueIds:[],evidenceRefs:[{kind:'Evidence',id:'grain-corrected',revision:1}]}})
+      })
+      const demandId='local-demand',issueId='grain'
+      try{
+        if(phase==='bp-formal-deliver'){
+          const state=await gateway.loadDemandState(bp,{demandId})
+          let revision=state.demand.revision
+          const command=(key:string,extra:object={})=>({demandId,issueId,commandId:key,idempotencyKey:key,expectedRevision:revision,...extra})
+          const draft=await gateway.getAgreementDraft(bp,{demandId,revision:1})
+          if(draft.authorized!==false||state.issues[0]?.status!=='INVESTIGATING')throw Error('Unexpected candidate state')
+          await gateway.advanceIssue(bp,command('formal-verify',{expectedIssueRevision:state.issues[0].revision,next:'VERIFYING',reason:'Review independent rule results'}));revision++
+          const evidence=await gateway.listIssueEvidence(bp,{demandId,issueId})
+          const failed=evidence.find((x:any)=>x.evidenceId==='grain-check'),passed=evidence.find((x:any)=>x.evidenceId==='grain-corrected')
+          if(failed?.outcome!=='FAIL'||passed?.outcome!=='PASS')throw Error('Missing actual counterevidence')
+          await gateway.saveIssueObligations(bp,command('formal-obligation',{obligations:[{id:'account-grain',sourceId:passed.sourceId,sourceRevision:passed.revision,method:passed.method,rule:passed.rule}]}));revision++
+          const subject=await gateway.prepareIssueDecision(bp,{demandId,issueId})
+          const decisionId='formal-grain-review'
+          const review=await gateway.recordIssueReview(bp,command(decisionId,{decisionId,subjectHash:subject.subjectHash,choice:'ACCEPT',reason:'Reject raw physical rows; select independently verified active account grain',counterevidenceDispositions:[{rejectedEvidenceId:failed.evidenceId,rejectedEvidenceHash:failed.contentHash,replacementEvidenceId:passed.evidenceId,replacementEvidenceHash:passed.contentHash,reason:'Physical rows overcount CRM accounts'}]}));revision++
+          const issue=await gateway.resolveReviewedIssue(bp,command('formal-resolve',{decisionId}));revision++
+          const next=await gateway.saveAgreementDraft(bp,command('formal-draft-reviewed',{intentRevision:draft.intentRevision,intentHash:draft.intentHash,components:draft.components,nativeContracts:draft.nativeContracts,formalAgreement:{...draft.formalAgreement,revision:2,decisionRefs:[{kind:'Decision',id:decisionId,revision:1}]}}));revision++
+          await gateway.advanceDemand(bp,command('formal-ready',{next:'READY_FOR_REVIEW'}));revision++
+          const preflight=await gateway.prepareAgreementBaseline(bp,{demandId,draftRevision:next.revision})
+          const baseline=await gateway.baselineAgreement(bp,command('formal-baseline',{draftRevision:next.revision,subjectHash:preflight.subjectHash}));revision++
+          const handoff=await gateway.handoffComponent(bp,command('formal-handoff',{componentId:'dataset',agreementHash:baseline.contentHash}))
+          process.stdout.write('WORKBENCH_FORMAL_DELIVERY '+JSON.stringify({issue,review,baseline,handoff})+'\n')
+        }else{
+          const baseline=await gateway.getAgreementBaseline(bp,{demandId})
+          const handoffs=await gateway.listComponentHandoffs(bp,{demandId})
+          const review=await gateway.getIssueReview(bp,{demandId,decisionId:'formal-grain-review'})
+          process.stdout.write('WORKBENCH_DELIVERY_REOPEN '+JSON.stringify({baseline,handoff:handoffs[0],review})+'\n')
+        }
+      }finally{gateway.close()}
     }else if(phase==='bp-verify-answer'){
       const before=await local.getAgreementDraft({demandId:'local-demand',revision:1})
       const after=await local.getAgreementDraft({demandId:'local-demand',revision:2})
