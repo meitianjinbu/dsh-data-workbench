@@ -1,0 +1,3 @@
+- insert:
+    - id: data-workbench-requirement-diagnostics
+      name: '__REPO_ROOT__/workbench/requirements/src/plugin.ts'

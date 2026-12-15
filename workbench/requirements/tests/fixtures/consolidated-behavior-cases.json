@@ -1,0 +1,537 @@
+{
+  "version": 1,
+  "sourceBlob": "d6a1cd34860d831fb9e26048a939e25a443fec41",
+  "qualification": "draft test design; no acceptance change; PG runtime and real LLM deferred",
+  "cases": [
+    {
+      "id": "T01",
+      "owner": "R1",
+      "original": "Natural language, no technical required fields",
+      "input": "自然语言提交，无技术字段",
+      "expected": "创建需求且保留原文",
+      "negative": "空输入拒绝，不要求表名",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T02",
+      "owner": "R2",
+      "original": "Chat and screenshot facts traceable to originals",
+      "input": "聊天与截图含冲突事实",
+      "expected": "每个事实定位原始片段及hash",
+      "negative": "伪造定位或无权限材料不得引用",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T03",
+      "owner": "R2",
+      "original": "Reject inappropriate high-ranked source with evidence",
+      "input": "高排名错误粒度源与低排名正确源",
+      "expected": "拒绝高排名源并保留证据",
+      "negative": "仅排名不得判定适用",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T04",
+      "owner": "R2",
+      "original": "Contract revisions, duplicate and cancelled states",
+      "input": "合同重复版本及取消",
+      "expected": "最新有效合同 C02,C03",
+      "negative": "物理行数4不得作为合同数",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T05",
+      "owner": "R2",
+      "original": "CRM and finance identity distinction",
+      "input": "CRM客户与财务主体不同",
+      "expected": "有效CRM账户 A02",
+      "negative": "不得将合同数2当客户数1",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T06",
+      "owner": "R2",
+      "original": "Preserve legitimate negative reversal",
+      "input": "P01=10000,R01=-3000,N01=-2000",
+      "expected": "保留关联冲销，候选7000，N01未决",
+      "negative": "正数过滤10000或无条件5000不得授权",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T07",
+      "owner": "R2",
+      "original": "Independent sample reveals incorrect grain",
+      "input": "错误行粒度后修正合同粒度",
+      "expected": "RAW_ROWS FAIL，LATEST_ACTIVE_CONTRACTS PASS，保留两证据",
+      "negative": "错规则证据不可复用",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T08",
+      "owner": "R3",
+      "original": "Only indispensable business questions",
+      "input": "明确CRM范围及另一个含歧义需求",
+      "expected": "明确范围零重复业务提问；歧义仅问必要业务选择",
+      "negative": "SQL/表/关联键不得问业务",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T09",
+      "owner": "R4",
+      "original": "Measurable freshness and failure tolerance",
+      "input": "约定15分钟新鲜度及失败容忍",
+      "expected": "边界15分钟通过，16分钟失败",
+      "negative": "模糊及时不得基线",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T10",
+      "owner": "R4",
+      "original": "Reject delivery without evidence or authority",
+      "input": "缺证据、无权签署、过期证据",
+      "expected": "全部拒绝且无基线写入",
+      "negative": "模型PASS不能授权",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T11",
+      "owner": "R3",
+      "original": "Stale confirmation, duplicates, cross-tenant denial",
+      "input": "确认后变更hash、重放、异租户",
+      "expected": "旧确认拒绝；同请求幂等",
+      "negative": "异租户不可读写",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T12",
+      "owner": "R5",
+      "original": "Cross-month counterexample invalidates only related dependencies",
+      "input": "跨月反例影响指标A及下游BI",
+      "expected": "仅A及其依赖失效",
+      "negative": "独立指标B不失效",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T13",
+      "owner": "R4",
+      "original": "Reuse without development",
+      "input": "已有能力满足全部需求",
+      "expected": "REUSE/NONE，无开发包",
+      "negative": "不得强制CREATE",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T14",
+      "owner": "R5",
+      "original": "Requester leaves, organizational owner reviews",
+      "input": "请求人离职、组织owner有效",
+      "expected": "组织owner可审核",
+      "negative": "离职者不可授权",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T15",
+      "owner": "R3",
+      "original": "Human wait, restart and bounded execution",
+      "input": "等待业务回答后关闭进程重启",
+      "expected": "恢复同请求及版本，等待时无无限调用",
+      "negative": "不得自动回答或签署",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T16",
+      "owner": "R4",
+      "original": "BI-only work package",
+      "input": "现有数据满足BI需求",
+      "expected": "仅BI开发包",
+      "negative": "不得新增DATA包",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T17",
+      "owner": "R4",
+      "original": "Application-only work package",
+      "input": "现有服务满足应用需求",
+      "expected": "仅APPLICATION包",
+      "negative": "不得新增DATA包",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T18",
+      "owner": "R4",
+      "original": "Data plus BI dependencies and packages",
+      "input": "新数据及BI依赖",
+      "expected": "两个包，BI依赖指定数据接口版本",
+      "negative": "循环或悬空依赖拒绝",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T19",
+      "owner": "R4",
+      "original": "API protocol and verification",
+      "input": "API协议、请求响应、认证、错误及兼容",
+      "expected": "符合约定的请求成功，错误返回约定状态",
+      "negative": "未授权及破坏兼容拒绝",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T20",
+      "owner": "R4",
+      "original": "Push deduplication, retry, compensation",
+      "input": "同一推送事件重复、失败、重试耗尽",
+      "expected": "仅一次逻辑交付，按约定重试及补偿",
+      "negative": "重复副作用或静默丢失失败",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T21",
+      "owner": "R4",
+      "original": "Temporary export without recurring review",
+      "input": "一次性导出",
+      "expected": "FULFILLMENT，完成即退出",
+      "negative": "不得强制周期复审",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T22",
+      "owner": "R4",
+      "original": "Direct reuse, no development package",
+      "input": "直接复用已验证产品",
+      "expected": "零开发包，保留消费验收",
+      "negative": "不得跳过消费验收",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T23",
+      "owner": "R4",
+      "original": "Shared metric consistency across components",
+      "input": "两个组件引用同指标",
+      "expected": "同一语义版本及hash",
+      "negative": "冲突口径拒绝",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T24",
+      "owner": "R5",
+      "original": "Wrong dashboard filter fails whole consumption",
+      "input": "数据正确但BI过滤错误",
+      "expected": "组件PASS，消费FAIL",
+      "negative": "不得以组件通过替代消费",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T25",
+      "owner": "R5",
+      "original": "Upstream change invalidates locally",
+      "input": "上游版本变化",
+      "expected": "只失效实际依赖的组件及义务",
+      "negative": "无关组件不重做",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T26",
+      "owner": "R5",
+      "original": "Indirect consumption is not inherently valueless",
+      "input": "间接消费经应用产生业务价值",
+      "expected": "保留消费链及价值证据",
+      "negative": "不得因无直接表查询判无价值",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "T27",
+      "owner": "R5",
+      "original": "Responsibility review when requester leaves",
+      "input": "离职触发责任复审",
+      "expected": "组织责任人收到复审，历史不变",
+      "negative": "无权用户不得接管",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "DB01",
+      "owner": "R1",
+      "original": "Local SQLite zero external database startup",
+      "input": "空目录SQLite启动，无外部DB",
+      "expected": "可创建并读取需求",
+      "negative": "不可用目录明确失败",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "DB02",
+      "owner": "R1",
+      "original": "Both database initialization/migrations",
+      "input": "空库及旧版本升级",
+      "expected": "SQLite迁移成功；PG实现静态检查，运行后验",
+      "negative": "未知未来版本拒绝",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "DB03",
+      "owner": "R1",
+      "original": "Original input and attachments",
+      "input": "原始材料及附件重启",
+      "expected": "字节hash及来源不变",
+      "negative": "非法材料无部分写入",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "DB04",
+      "owner": "R1",
+      "original": "State/outbox rollback",
+      "input": "注入outbox写失败",
+      "expected": "状态、receipt、outbox全部回滚",
+      "negative": "无成功返回",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "DB05",
+      "owner": "R1",
+      "original": "Idempotency",
+      "input": "同幂等键同请求及不同请求",
+      "expected": "同请求同结果；不同请求冲突",
+      "negative": "不得重复事件",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "DB06",
+      "owner": "R1",
+      "original": "CAS revision",
+      "input": "两个并发相同预期revision",
+      "expected": "仅一个提交成功",
+      "negative": "旧revision无副作用",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "DB07",
+      "owner": "R1",
+      "original": "Tenant and service isolation",
+      "input": "跨租户/项目/服务角色",
+      "expected": "拒绝读写及枚举",
+      "negative": "不得依赖模型权限判断",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "DB08",
+      "owner": "R4",
+      "original": "Immutable baseline",
+      "input": "确认基线后尝试覆盖",
+      "expected": "历史内容hash不变",
+      "negative": "拒绝原地覆盖",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "DB09",
+      "owner": "R1",
+      "original": "Restart recovery",
+      "input": "关闭并重开SQLite",
+      "expected": "状态、证据、决策、契约、事件一致",
+      "negative": "不得依赖内存",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "DB10",
+      "owner": "R1",
+      "original": "Shared driver contract suite",
+      "input": "同一驱动行为套件",
+      "expected": "SQLite执行；PG实现同接口，运行后验",
+      "negative": "不得因驱动不同改变业务语义",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "DB11",
+      "owner": "R1",
+      "original": "Migration history preserved",
+      "input": "旧库迁移及故障注入",
+      "expected": "旧数据保留，失败回滚版本",
+      "negative": "不得补造未知业务事实",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "DB12",
+      "owner": "R3",
+      "original": "DSH session correlation/recovery",
+      "input": "DSH会话绑定及中断恢复",
+      "expected": "同租户项目需求绑定，恢复未完成动作",
+      "negative": "伪造session拒绝",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "DB13",
+      "owner": "R1",
+      "original": "Failure never success",
+      "input": "数据库异常",
+      "expected": "明确失败且无成功receipt",
+      "negative": "不得吞异常",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "DB14",
+      "owner": "R5",
+      "original": "Idempotent event consumption",
+      "input": "事件重复投递及重启",
+      "expected": "单次业务效果",
+      "negative": "重复投递不重复失效",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "G01",
+      "owner": "R0",
+      "original": "Canonical specification available to every developer; exact bytes verified",
+      "input": "原始归档校验",
+      "expected": "若存在必须匹配固定SHA256；缺失仅按既有豁免",
+      "negative": "错误hash不得接受",
+      "phase": "archive-control",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "G02",
+      "owner": "R0",
+      "original": "Native System, Typert, Agent/Tool/Session, stop/resume and launcher qualification",
+      "input": "真实DSH Loader Agent Tool Session",
+      "expected": "启动、停止、恢复及持久化",
+      "negative": "不得以替身运行时替代",
+      "phase": "native-regression",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "G03",
+      "owner": "R1",
+      "original": "One business authority; no process-local collaboration authority; both DB contracts",
+      "input": "多进程共享业务状态",
+      "expected": "唯一持久权威",
+      "negative": "内存协作状态不得覆盖DB",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "G04",
+      "owner": "R1",
+      "original": "Versioned schema enforcement, typed artifacts, stable error contract",
+      "input": "V1.1/ODCS/ODPS实例与版本",
+      "expected": "各自dialect校验，稳定错误",
+      "negative": "错误类型、未知版本、缺字段拒绝",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "G05",
+      "owner": "R1",
+      "original": "Trusted project/actor/delegation scope and explicit assignment",
+      "input": "可信身份、项目及委派",
+      "expected": "显式授权才允许",
+      "negative": "请求体自报角色无效",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "G06",
+      "owner": "R2",
+      "original": "AI chooses investigation strategy; fixed keyword/search path is prototype only",
+      "input": "Mock LLM不同工具选择路径",
+      "expected": "真实DSH执行可变路径；真实自主性后验",
+      "negative": "固定关键词不能作为真实自主性证据",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "G07",
+      "owner": "R2",
+      "original": "Typed professional tools and independent verification; candidates distinct from evidence",
+      "input": "候选试算与独立验证",
+      "expected": "来源、方法、输入及证据绑定",
+      "negative": "模型自评不能作为独立证据",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "G08",
+      "owner": "R3",
+      "original": "Durable human wait/decision, no implicit signature",
+      "input": "持久等待及回答",
+      "expected": "回答不自动签署",
+      "negative": "无权确认拒绝",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "G09",
+      "owner": "R4",
+      "original": "Formal agreement, delivery dependencies and work packages",
+      "input": "正式聚合契约及组件依赖",
+      "expected": "精确版本hash、合法工作包",
+      "negative": "悬空、过期、循环拒绝",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "G10",
+      "owner": "R5",
+      "original": "Independent consumption and localized invalidation",
+      "input": "独立消费验证及局部失效",
+      "expected": "错误消费失败，影响范围准确",
+      "negative": "不得全局失效",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "G11",
+      "owner": "R1",
+      "original": "Accessible user operation path and business acceptance, measured proxy cost",
+      "input": "业务自然语言到交付操作旅程",
+      "expected": "记录业务提问、BP干预、耗时及token",
+      "negative": "无测量不得宣称效率提升",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "G12",
+      "owner": "R5",
+      "original": "Second structurally different case rejects renewal-specific overfit",
+      "input": "非续约场景：一次性导出/API",
+      "expected": "按新场景独立规则及消费验收",
+      "negative": "不得复用续约固定答案",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    }
+  ]
+}

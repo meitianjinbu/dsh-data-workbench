@@ -1,0 +1,24 @@
+# Consolidated test baseline — owner review candidate
+Date: 2026-12-14. Candidate anchored at ec580fa4c5b13e323e485619ab8833fb5b5f026a. NOT FROZEN, NOT ACCEPTED. Owner confirmation required by DELIVERY-CONTROLS.md.
+## Immutable inputs and executable assets
+- DELIVERY-STATE.json: original 53 obligations; owners/statuses unchanged; G01 archive-only waiver, G02 previously accepted.
+- tests/fixtures/v11-domain-schema.recovered.json and v11-field-coverage.json: recovered schema, not canonical ZIP bytes.
+- standards/manifest.json: pinned ODCS 3.2.0 and ODPS 1.1.0 sources/licenses; runtime validation not established.
+- tests/fixtures/consolidated-behavior-cases.json: 53 original cases, input/expected/negative.
+- tests/fixtures/native-contract-behavior-cases.json: CT01–24.
+- tests/fixtures/contract-lifecycle-oracles.json: LC01–08, grain, reversal, dependency oracles.
+- tests/fixtures/v11-delivery-scenarios.json: eight typed target components.
+- tests/standard-source-integrity.test.mjs and consolidated-test-coverage.test.mjs: source/coverage controls, not business acceptance.
+- tests/delivery-behavior-matrix.test.mjs: ten legacy derivation regressions.
+- tests/v11-delivery-target.test.mjs: eleven target tests.
+- tests/native-contract-storage-target.test.mjs: three native aggregate target tests.
+- apps/cli/tests/profiles/workbench-requirements.e2e.ts: explicit CRM scope target plus existing ambiguous scope and durable collaboration tests.
+- Existing SQLite, native profile, fixture, delivery and PostgreSQL suites remain required. Last directly inspected domain evidence: CI 49199266481 job 151352785418, 121/121 passed on 07f6455; not current candidate evidence. CI 49204777886 was in progress when inspected; no RED/GREEN claim.
+## Reviewable decisions
+Preserve single immutable formal baseline per demand; no same-demand successor feature expansion without separate lifecycle decision. Use additive nativeContracts envelope on existing draft/baseline API; exact product/contract IDs, versions and hashes, full component fields; canonical sorted-key JSON SHA-256 candidate; do not mutate official documents. Preserve old legacy bytes and avoid inventing absent facts. Full V1.1 schema remains authoritative; legacy compatibility is not permission to accept simplified payloads as V1.1. Use both official schema dialects with real validation, not handwritten partial checks. SQLite and real DSH with Mock LLM first; implement PostgreSQL, defer new PG runtime/parity and real-model evaluation without removing existing CI.
+## Development entry and workstreams
+A: shared store protocol, SQLite transaction/migration/reopen/auth, PG implementation; DB01–14 retain coverage. B: investigation source selection, signed reversals, customer identity, exact-rule evidence, explicit/ambiguous scope; T02–08 G06–07. C: durable BP/business collaboration, scope/decision authority, restart/expiry/idempotency; T08 T11 T15 DB12 G05 G08. D: V1.1 objects and typed delivery, native ODCS/ODPS, agreement and work packages; T09–10 T13 T16–23 G04 G09 DB08. E: independent consumption, localized invalidation, organizational responsibility, distinct non-renewal scenario; T12 T14 T24–27 DB14 G10–12. Integrate on authorized feature branch; no main merge or force push.
+## Unclosed test design/implementation obligations
+This candidate is not a claim that every behavioral test is executable. In particular: full official instance validation and version errors; CT07/08/10/19/20/22/23, full original Agreement and DevelopmentInputPackage fields, exact per-case executable mapping, migration from legacy baselines, independent native source rejection/reversal/identity paths, API/push execution and negative controls, second distinct scenario, organizational ownership review, real user-operation path and measurement, shared driver suite. CT16/LC08 same-demand successor deferred pending separate decision; no original requirement waived. Target tests may currently fail; inspect actual logs before claiming behavioral RED. During concentrated implementation complete missing executable cases before corresponding production changes (high-risk targeted observed RED/GREEN), preserve independent expectations. Full integration regression only after implementation and integration; existing mandatory CI unchanged.
+## Owner review
+Confirm this candidate and specifically authorize finishing remaining executable case details within cohesive workstreams before each corresponding implementation, rather than requiring a separate turn for every case. This adjusts sequencing only, not acceptance criteria. If strict all-executable-before-any-feature ordering is retained, the above gaps block freeze. Independent release signature, T/A/C, all 53 obligations and deferred qualifications remain mandatory. No scope acceptance or release authorization.

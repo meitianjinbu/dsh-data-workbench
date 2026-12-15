@@ -1,0 +1,292 @@
+{
+  "version": 1,
+  "qualification": "design only; no test execution",
+  "cases": [
+    {
+      "id": "CT01",
+      "obligations": [
+        "G04"
+      ],
+      "input": "ODCS 3.2.0 valid instance",
+      "expected": "valid",
+      "negative": "remove required id: reject",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT02",
+      "obligations": [
+        "G04"
+      ],
+      "input": "ODPS 1.1.0 valid instance",
+      "expected": "valid",
+      "negative": "remove kind: reject",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT03",
+      "obligations": [
+        "G09"
+      ],
+      "input": "output port contract binding",
+      "expected": "exact id/version/hash",
+      "negative": "wrong hash: reject",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT04",
+      "obligations": [
+        "T18",
+        "G09"
+      ],
+      "input": "data and BI ports",
+      "expected": "two component bindings",
+      "negative": "missing binding: reject",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT05",
+      "obligations": [
+        "G04"
+      ],
+      "input": "roundtrip native docs and original fields",
+      "expected": "deep equality",
+      "negative": "lost original field: reject",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT06",
+      "obligations": [
+        "DB08",
+        "T10"
+      ],
+      "input": "modify document after confirmation",
+      "expected": "new confirmation required",
+      "negative": "old digest: reject",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT07",
+      "obligations": [
+        "G07",
+        "T10"
+      ],
+      "input": "unverified claim",
+      "expected": "not verifiedStatements",
+      "negative": "model assertion: reject",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT08",
+      "obligations": [
+        "T09",
+        "T10"
+      ],
+      "input": "schema-valid wrong grain",
+      "expected": "business gate FAIL",
+      "negative": "schema PASS not authorization",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT09",
+      "obligations": [
+        "DB07",
+        "G05"
+      ],
+      "input": "foreign tenant contract",
+      "expected": "deny",
+      "negative": "no read/write leakage",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT10",
+      "obligations": [
+        "DB11",
+        "DB08"
+      ],
+      "input": "legacy baseline migration",
+      "expected": "preserve original hash",
+      "negative": "no invented standard facts",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT11",
+      "obligations": [
+        "T13",
+        "T16",
+        "T17",
+        "T18",
+        "T22",
+        "G09"
+      ],
+      "input": "mixed reuse/data/BI/application",
+      "expected": "packages only actual work",
+      "negative": "reuse package: reject",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT12",
+      "obligations": [
+        "T12",
+        "T25",
+        "G10"
+      ],
+      "input": "change one upstream contract",
+      "expected": "dependent components only",
+      "negative": "unrelated invalidation: fail",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT13",
+      "obligations": [
+        "G04"
+      ],
+      "input": "unsupported standard version",
+      "expected": "stable rejection",
+      "negative": "no silent downgrade",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT14",
+      "obligations": [
+        "DB09",
+        "DB08"
+      ],
+      "input": "restart after baseline",
+      "expected": "exact documents and bindings",
+      "negative": "missing document: fail",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT15",
+      "obligations": [
+        "DB08"
+      ],
+      "input": "overwrite baseline",
+      "expected": "deny",
+      "negative": "hash unchanged",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT16",
+      "obligations": [
+        "DB08",
+        "G09"
+      ],
+      "input": "successor baseline",
+      "expected": "conditional on approved lifecycle",
+      "negative": "no overwrite; unresolved lifecycle blocks implementation",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT17",
+      "obligations": [
+        "T11",
+        "T10"
+      ],
+      "input": "stale confirmation",
+      "expected": "deny",
+      "negative": "no implicit signature",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT18",
+      "obligations": [
+        "G09",
+        "T10"
+      ],
+      "input": "dangling port/contract",
+      "expected": "deny",
+      "negative": "no partial publication",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT19",
+      "obligations": [
+        "DB08",
+        "T10"
+      ],
+      "input": "same id/version different hash",
+      "expected": "conflict",
+      "negative": "no replacement",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT20",
+      "obligations": [
+        "T23"
+      ],
+      "input": "shared metric",
+      "expected": "same semantic revision",
+      "negative": "different expression: reject",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT21",
+      "obligations": [
+        "DB04",
+        "DB13"
+      ],
+      "input": "outbox failure on aggregate write",
+      "expected": "atomic rollback",
+      "negative": "no success receipt",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT22",
+      "obligations": [
+        "DB09",
+        "DB08"
+      ],
+      "input": "historical revision reopen",
+      "expected": "exact old hash",
+      "negative": "no latest substitution",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT23",
+      "obligations": [
+        "T25",
+        "T13"
+      ],
+      "input": "compatible upstream revision",
+      "expected": "reuse only with verified compatibility",
+      "negative": "unverified compatibility: deny",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    },
+    {
+      "id": "CT24",
+      "obligations": [
+        "T24",
+        "T07"
+      ],
+      "input": "wrong filter/grain",
+      "expected": "independent consumption FAIL",
+      "negative": "component PASS insufficient",
+      "phase": "sqlite-mock-first",
+      "status": "DESIGNED_NOT_EXECUTED"
+    }
+  ]
+}

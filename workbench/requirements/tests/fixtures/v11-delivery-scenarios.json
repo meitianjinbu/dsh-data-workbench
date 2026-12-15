@@ -1,0 +1,271 @@
+{
+  "version": 1,
+  "qualification": "synthetic examples, not enterprise facts; target behavior, not accepted implementation",
+  "cases": [
+    {
+      "component": {
+        "id": "component-0",
+        "revision": 1,
+        "type": "DATASET",
+        "action": "CREATE",
+        "workScope": "DATA",
+        "consumptionRefs": [
+          "consumption-0"
+        ],
+        "gapRefs": [
+          "gap-0"
+        ],
+        "specification": {
+          "type": "DATASET",
+          "grain": "one row per active contract per month",
+          "schemaRef": "fixture:renewal-schema:1",
+          "sourceBindings": "contract-history:1",
+          "calculation": "latest active revision per contract",
+          "quality": "unique contractId and month",
+          "access": "authorized sales domain",
+          "freshness": "15 minutes"
+        },
+        "dependsOn": [],
+        "ownerRef": "fixture:domain-owner",
+        "obligationIds": [
+          "obligation-0"
+        ],
+        "lifecycle": "CONTINUOUS",
+        "exitCondition": "owner retires capability"
+      },
+      "expectedKind": "DEVELOPMENT_INPUT"
+    },
+    {
+      "component": {
+        "id": "component-1",
+        "revision": 1,
+        "type": "METRIC",
+        "action": "REUSE",
+        "workScope": "NONE",
+        "consumptionRefs": [
+          "consumption-1"
+        ],
+        "gapRefs": [],
+        "specification": {
+          "type": "METRIC",
+          "semanticRef": "fixture:renewal-metric:1",
+          "grain": "CRM account per month",
+          "calculation": "distinct eligible renewed accountId",
+          "exceptions": "exclude cancelled contracts"
+        },
+        "dependsOn": [],
+        "ownerRef": "fixture:domain-owner",
+        "obligationIds": [
+          "obligation-1"
+        ],
+        "lifecycle": "CONTINUOUS",
+        "exitCondition": "owner retires capability"
+      },
+      "expectedKind": null
+    },
+    {
+      "component": {
+        "id": "component-2",
+        "revision": 1,
+        "type": "API",
+        "action": "EXTEND",
+        "workScope": "SERVICE",
+        "consumptionRefs": [
+          "consumption-2"
+        ],
+        "gapRefs": [
+          "gap-2"
+        ],
+        "specification": {
+          "type": "API",
+          "protocol": "HTTPS JSON",
+          "request": "GET /renewals?month=2026-01",
+          "response": "200 with account count",
+          "auth": "project scoped service token",
+          "errors": "403 for unauthorized access",
+          "performance": "p95 <= 500 ms in fixture",
+          "compatibility": "existing v1 fields retained"
+        },
+        "dependsOn": [],
+        "ownerRef": "fixture:domain-owner",
+        "obligationIds": [
+          "obligation-2"
+        ],
+        "lifecycle": "CONTINUOUS",
+        "exitCondition": "owner retires capability"
+      },
+      "expectedKind": "DEVELOPMENT_INPUT"
+    },
+    {
+      "component": {
+        "id": "component-3",
+        "revision": 1,
+        "type": "PUSH_SERVICE",
+        "action": "CREATE",
+        "workScope": "SERVICE",
+        "consumptionRefs": [
+          "consumption-3"
+        ],
+        "gapRefs": [
+          "gap-3"
+        ],
+        "specification": {
+          "type": "PUSH_SERVICE",
+          "trigger": "monthly snapshot committed",
+          "recipient": "authorized sales queue",
+          "message": "month and renewal count",
+          "deduplication": "eventId",
+          "retry": "three attempts",
+          "compensation": "dead letter and operator review"
+        },
+        "dependsOn": [],
+        "ownerRef": "fixture:domain-owner",
+        "obligationIds": [
+          "obligation-3"
+        ],
+        "lifecycle": "CONTINUOUS",
+        "exitCondition": "owner retires capability"
+      },
+      "expectedKind": "DEVELOPMENT_INPUT"
+    },
+    {
+      "component": {
+        "id": "component-4",
+        "revision": 1,
+        "type": "BI_DASHBOARD",
+        "action": "CREATE",
+        "workScope": "BI",
+        "consumptionRefs": [
+          "consumption-4"
+        ],
+        "gapRefs": [
+          "gap-4"
+        ],
+        "specification": {
+          "type": "BI_DASHBOARD",
+          "semanticRefs": "fixture:renewal-metric:1",
+          "layout": "monthly trend",
+          "filters": "month and sales region",
+          "drilldown": "authorized account summary",
+          "refresh": "15 minutes",
+          "access": "sales project scope",
+          "failureDisplay": "show unavailable rather than zero"
+        },
+        "dependsOn": [],
+        "ownerRef": "fixture:domain-owner",
+        "obligationIds": [
+          "obligation-4"
+        ],
+        "lifecycle": "CONTINUOUS",
+        "exitCondition": "owner retires capability"
+      },
+      "expectedKind": "DEVELOPMENT_INPUT"
+    },
+    {
+      "component": {
+        "id": "component-5",
+        "revision": 1,
+        "type": "APPLICATION_FEATURE",
+        "action": "EXTEND",
+        "workScope": "APPLICATION",
+        "consumptionRefs": [
+          "consumption-5"
+        ],
+        "gapRefs": [
+          "gap-5"
+        ],
+        "specification": {
+          "type": "APPLICATION_FEATURE",
+          "behavior": "show renewal account count",
+          "interaction": "select month",
+          "states": "loading ready unavailable",
+          "dataDependencies": "fixture:renewal-api:1",
+          "failureHandling": "show error and retry",
+          "access": "project scoped"
+        },
+        "dependsOn": [],
+        "ownerRef": "fixture:domain-owner",
+        "obligationIds": [
+          "obligation-5"
+        ],
+        "lifecycle": "CONTINUOUS",
+        "exitCondition": "owner retires capability"
+      },
+      "expectedKind": "DEVELOPMENT_INPUT"
+    },
+    {
+      "component": {
+        "id": "component-6",
+        "revision": 1,
+        "type": "DATA_EXPORT",
+        "action": "CREATE",
+        "workScope": "FULFILLMENT",
+        "consumptionRefs": [
+          "consumption-6"
+        ],
+        "gapRefs": [
+          "gap-6"
+        ],
+        "specification": {
+          "type": "DATA_EXPORT",
+          "scope": "authorized January accounts",
+          "snapshot": "2026-01-31",
+          "format": "CSV UTF-8",
+          "access": "named recipient",
+          "retention": "seven days"
+        },
+        "dependsOn": [],
+        "ownerRef": "fixture:domain-owner",
+        "obligationIds": [
+          "obligation-6"
+        ],
+        "lifecycle": "ONE_OFF",
+        "exitCondition": "recipient confirms snapshot"
+      },
+      "expectedKind": "NON_DEVELOPMENT_WORK"
+    },
+    {
+      "component": {
+        "id": "component-7",
+        "revision": 1,
+        "type": "AGENT_CAPABILITY",
+        "action": "CONFIGURE",
+        "workScope": "CONFIGURATION",
+        "consumptionRefs": [
+          "consumption-7"
+        ],
+        "gapRefs": [
+          "gap-7"
+        ],
+        "specification": {
+          "type": "AGENT_CAPABILITY",
+          "semanticRefs": "fixture:renewal-metric:1",
+          "invocation": "query by month",
+          "applicability": "authorized sales questions",
+          "evaluation": "compare against fixture counts",
+          "access": "gateway-enforced project scope"
+        },
+        "dependsOn": [],
+        "ownerRef": "fixture:domain-owner",
+        "obligationIds": [
+          "obligation-7"
+        ],
+        "lifecycle": "TIME_BOUND",
+        "exitCondition": "pilot expires"
+      },
+      "expectedKind": "NON_DEVELOPMENT_WORK"
+    }
+  ],
+  "negativeCases": [
+    "remove required field",
+    "mismatch component and specification type",
+    "unknown action",
+    "unknown workScope",
+    "reuse with DATA work scope",
+    "dependency cycle",
+    "dangling dependency",
+    "duplicate component id",
+    "drop lifecycle on roundtrip",
+    "drop owner or obligation binding"
+  ]
+}
