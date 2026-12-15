@@ -71,8 +71,8 @@ class WorkbenchMockAdapter extends LlmAdapter {
         if(name==='native_proposal_save'){
           if(!Array.isArray(value.result)||value.result.length!==0||value.authorized!==false)throw Error('Expected empty product registry')
           const intent=prior('intent_save_draft')
-          const contract={apiVersion:'v3.2.0',kind:'DataContract',id:'new-account-contract',version:'1.0.0',description:{purpose:'Monthly distinct active CRM renewal accounts'},schema:[{name:'accounts',physicalType:'table',dataGranularityDescription:'One CRM account per month',properties:[{name:'account_id',logicalType:'string'},{name:'month',logicalType:'date'}]}]}
-          const product={apiVersion:'v1.1.0',kind:'DataProduct',id:'new-account-product',version:'1.0.0',outputPorts:[{name:'accounts',id:'accounts-port',contractId:contract.id,version:contract.version}]}
+          const contract={apiVersion:'v3.2.0',kind:'DataContract',id:'new-account-contract',version:'1.0.0',domain:'sales',description:{purpose:'Monthly distinct active CRM renewal accounts'},schema:[{name:'accounts',dataGranularityDescription:'One CRM account per month',properties:[{name:'account_id',logicalType:'string'},{name:'month',logicalType:'string'}],quality:[{type:'sql',query:'SELECT COUNT(*) FROM duplicates',mustBe:0}]}],slaProperties:[{property:'freshness',value:15,unit:'min'}],servers:[{server:'fixture',type:'custom'}]}
+          const product={apiVersion:'v1.1.0',kind:'DataProduct',id:'new-account-product',version:'1.0.0',domain:'sales',description:{purpose:'Monthly CRM renewal account analysis'},team:{name:'sales-data'},outputPorts:[{name:'accounts',id:'accounts-port',contractId:contract.id,version:contract.version}]}
           args=command('new-product-proposal',prior('demand_load_state').demand.revision+1,{proposalId:'new-account-proposal',domainId:'sales',intentRevision:intent.revision,intentHash:intent.contentHash,product,contracts:[contract]})
         }
         if(name==='native_proposal_get')args={demandId,requestJson:JSON.stringify({proposalId:'new-account-proposal'})}
