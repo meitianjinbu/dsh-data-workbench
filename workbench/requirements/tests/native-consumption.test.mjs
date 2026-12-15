@@ -153,6 +153,23 @@ test('N02 N03 CREATE and EXTEND require exact delegated change authority and exc
   assert.deepEqual(s.getNativeRelease(owner,target),released);
   assert.deepEqual(s.publishReservedNativeRelease(owner,publish,()=>{throw Error('old replay must not authorize')}),released);
   assert.equal(thirdRelease.status,'PUBLISHED');
+  const fourth=s.registerNativeRevision(owner,{domainId:'sales',document:{...product,version:'4.0.0'}}).ref;
+  const cancelled=draft('extend-d','p1','EXTEND',fourth,thirdRelease);
+  const cancelledBaseline=s.baselineAgreement(bp,cancelled.req,permit,allow,delegate);
+  const cancelRequest={productRef:fourth,demandId:'extend-d',agreementHash:cancelledBaseline.contentHash,reason:'Business cancelled the change'};
+  const cancellation=s.prepareNativeChangeCancellation(owner,cancelRequest);
+  const cancelCommand={...cancelRequest,subjectHash:cancellation.subjectHash};
+  const cancelProof=({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,workStopped:true,authorizationId:'fixture-cancel'});
+  assert.throws(()=>s.cancelNativeChange(owner,cancelCommand,x=>({...cancelProof(x),workStopped:false})),e=>e.code==='FORBIDDEN');
+  const revoked=s.cancelNativeChange(owner,cancelCommand,cancelProof);
+  assert.equal(revoked.status,'CANCELLED');
+  assert.deepEqual(s.cancelNativeChange(owner,cancelCommand,()=>{throw Error('replay must not authorize')}),revoked);
+  assert.equal(s.getNativeActiveHead(owner,fourth).productRef.version,'3.0.0');
+  assert.throws(()=>s.prepareReservedNativeRelease(owner,cancelRequest),e=>e.code==='NOT_FOUND');
+  assert.throws(()=>s.handoffComponent(bp,{demandId:'extend-d',componentId:component.id,agreementHash:cancelledBaseline.contentHash,expectedRevision:6,commandId:'cancelled-handoff',idempotencyKey:'cancelled-handoff'},()=>{throw Error('must not authorize')}),e=>e.code==='PRODUCT_CHANGE_CANCELLED');
+  const retry=draft('extend-e','p2','EXTEND',fourth,thirdRelease);
+  assert.equal(s.baselineAgreement(bp,retry.req,permit,allow,delegate).resolvedProductChanges[0].productRef.version,'4.0.0');
+
 
 
  }finally{s.close()}
