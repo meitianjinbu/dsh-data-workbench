@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createSqliteReviewGateway} from '../src/sqlite-gateway.mjs';
 import {createSqliteDemandStore} from '../src/sqlite-commands.mjs';
 const owner={tenantId:'a',actorId:'owner',roles:['DATA_OWNER'],domainIds:['sales']};
 const bp={tenantId:'a',actorId:'bp',roles:['DATA_BP'],projectIds:['p1','p2']};
@@ -152,4 +156,23 @@ test('N02 N03 CREATE and EXTEND require exact delegated change authority and exc
 
 
  }finally{s.close()}
+});
+
+test('agent product gateway derives project from assigned demand, not model input',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'native-product-gateway-')),path=join(dir,'db.sqlite');
+ const s=createSqliteDemandStore(path);
+ const release=setup(s);
+ const business={tenantId:'a',actorId:'requester',roles:['BUSINESS'],projectIds:['p1','p2']};
+ s.submit(business,{demandId:'d1',commandId:'s',idempotencyKey:'s',payload:{title:'Renewal',projectId:'p1',intake:{message:'Renewal',sourceRefs:[],attachments:[]}}});
+ s.advance(bp,{demandId:'d1',commandId:'a',idempotencyKey:'a',expectedRevision:1,payload:{next:'ANALYZING'}});
+ s.close();
+ const gateway=createSqliteReviewGateway({path,authenticate:ctx=>ctx,authorizeProductMetadata:x=>x.projectId==='p1'?allow(x):{decision:'DENY'}});
+ try{
+  const products=await gateway.discoverDemandProducts(bp,{demandId:'d1',projectId:'p2',query:'renewal'});
+  assert.equal(products.length,1);
+  const result=await gateway.resolveDemandProductPort(bp,{demandId:'d1',projectId:'p2',productRef:release.productRef,releaseHash:release.subjectHash,portId:'monthly'});
+  assert.deepEqual(result.contract,contract);
+  await assert.rejects(()=>gateway.discoverDemandProducts({...bp,actorId:'other'},{demandId:'d1'}),e=>e.code==='FORBIDDEN');
+  await assert.rejects(()=>gateway.discoverDemandProducts({...bp,projectIds:['p2']},{demandId:'d1'}),e=>e.code==='FORBIDDEN');
+ }finally{gateway.close();rmSync(dir,{recursive:true,force:true})}
 });
