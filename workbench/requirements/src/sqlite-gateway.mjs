@@ -6,7 +6,7 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const text = value => typeof value === 'string' && value.trim().length > 0
 const fail = code => { throw new ReviewGatewayError(code) }
 
-export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata, authorizeProductChange, authorizeNativeRelease, authorizeReservedNativeRelease } = {}) {
+export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata, authorizeProductChange, authorizeNativeRelease, authorizeReservedNativeRelease, authorizeNativeChangeCancellation } = {}) {
   if (typeof authenticate !== 'function') fail('ADAPTER_REQUIRED')
   const store = createSqliteDemandStore(path)
   async function identity(context, role) {
@@ -46,6 +46,18 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       if(!object(request.productRef))fail('INVALID_INPUT')
       const r=structuredClone(request)
       return store.publishNativeRelease(await identity(context,'DATA_OWNER'),{productRef:r.productRef,subjectHash:r.subjectHash},authorizeNativeRelease)
+    },
+    async prepareNativeChangeCancellation(context,request){
+      requestFields(request,['demandId','agreementHash','reason'])
+      if(!object(request.productRef))fail('INVALID_INPUT')
+      const r=structuredClone(request)
+      return store.prepareNativeChangeCancellation(await identity(context,'DATA_OWNER'),{productRef:r.productRef,demandId:r.demandId,agreementHash:r.agreementHash,reason:r.reason})
+    },
+    async cancelNativeChange(context,request){
+      requestFields(request,['demandId','agreementHash','reason','subjectHash'])
+      if(!object(request.productRef))fail('INVALID_INPUT')
+      const r=structuredClone(request)
+      return store.cancelNativeChange(await identity(context,'DATA_OWNER'),{productRef:r.productRef,demandId:r.demandId,agreementHash:r.agreementHash,reason:r.reason,subjectHash:r.subjectHash},authorizeNativeChangeCancellation)
     },
     async prepareReservedNativeRelease(context,request){
       requestFields(request,['demandId','agreementHash'])
