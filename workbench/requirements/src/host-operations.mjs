@@ -7,7 +7,7 @@ import {DemandCommandError} from './commands.mjs'
 const text=value=>typeof value==='string'&&value.trim().length>0
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)
 const fail=()=>{throw new DemandCommandError('INVALID_INPUT')}
-const common=['getDemand','loadDemandState','getInitialIntake','getCollaboration','getFulfillment']
+const common=['listDemandTasks','getDemand','loadDemandState','getInitialIntake','getCollaboration','getFulfillment']
 const operations=Object.freeze({
  BUSINESS:[...common,'answerCollaboration'],
  DATA_BP:[...common,'answerCollaboration','advanceDemand','getAgreementDraft','getAgreementBaseline','getNativeProposal','reviewNativeProposal','prepareIssueDecision','recordIssueReview','getIssueReview','inspectIssueResolution','inspectReviewedResolution','resolveReviewedIssue','saveIssueObligations','listIssueDrafts','listIssueEvidence','getDomainArtifact','prepareAgreementBaseline','baselineAgreement','getComponentState','handoffComponent','listComponentHandoffs','recordConsumptionVerification','listConsumptionVerifications','invalidateComponents','listComponentInvalidations','rehandoffComponent','fulfillDemand'],
