@@ -73,10 +73,10 @@ export function createReviewGateway({authenticate,runTransaction,verifier,author
    return payload
   })
  }
- const decisionSnapshot=async(context,demandId,issueId,decisionId=null)=>{
+ const decisionSnapshot=async(context,demandId,issueId,decisionId=null,pinnedPrincipal)=>{
   const raw=await invoke(context,'DATA_BP','SELECT workbench.issue_review_snapshot($1,$2,$3) AS payload',[demandId,issueId,decisionId],(p,principal)=>{
    if(!object(p.subject)||p.subject.tenantId!==principal.tenantId||p.subject.demandId!==demandId||p.subject.issue?.id!==issueId||!natural(p.subject.aggregateRevision)||!Array.isArray(p.subject.evidence)||!Array.isArray(p.subject.requests))fail('INVALID_DB_RESPONSE')
-  })
+  },pinnedPrincipal)
   const {subject,review}=raw
   const current={...subject,obligationCheck:subject.obligationSet?checkEvidenceObligations({obligations:subject.obligationSet.obligations,evidence:subject.evidence,intentRevision:subject.issue.intentRevision}):null}
   return {raw:subject,subject:current,subjectHash:nativeDocumentHash(current),review}
@@ -93,7 +93,12 @@ export function createReviewGateway({authenticate,runTransaction,verifier,author
   if(subject.evidence.some(e=>e.intentRevision===subject.issue.intentRevision&&e.outcome==='FAIL')&&!checkCounterevidenceReview({evidence:subject.evidence,intentRevision:subject.issue.intentRevision,obligations:subject.obligationSet?.obligations??[],dispositions:review.counterevidenceDispositions??[]}).allAddressed)blockers.push('NEGATIVE_EVIDENCE_REVIEW_REQUIRED')
   return {decisionId,issueId,blockers,reviewEligible:blockers.length===0,authorized:false,canResolve:false}
  }
- const reviewWrite=(context,r,operation,body,computed={})=>invoke(context,'DATA_BP','SELECT workbench.write_issue_review($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb) AS payload',[r.demandId,r.expectedRevision,r.commandId,r.idempotencyKey,operation,body,computed])
+ const reviewParams=(r,operation,body)=>[r.demandId,r.expectedRevision,r.commandId,r.idempotencyKey,operation,body]
+ const reviewWrite=(context,r,operation,body,computed={},pinnedPrincipal)=>invoke(context,'DATA_BP','SELECT workbench.write_issue_review($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb) AS payload',[...reviewParams(r,operation,body),computed],undefined,pinnedPrincipal)
+ const reviewReceipt=(context,r,operation,body,pinnedPrincipal)=>invoke(context,'DATA_BP','SELECT workbench.issue_review_receipt($1,$2,$3,$4,$5,$6::jsonb) AS payload',reviewParams(r,operation,body),p=>{
+  if(p.replayed!==true&&p.replayed!==false)fail('INVALID_DB_RESPONSE')
+  if(p.replayed&&!object(p.response))fail('INVALID_DB_RESPONSE')
+ },pinnedPrincipal)
  return {
   async prepareIssueDecision(context,r){
    validCommand(r,['demandId','issueId'])
@@ -115,11 +120,15 @@ export function createReviewGateway({authenticate,runTransaction,verifier,author
     if(!Array.isArray(r.counterevidenceDispositions))fail('INVALID_COUNTEREVIDENCE_REVIEW')
     body.counterevidenceDispositions=structuredClone(r.counterevidenceDispositions)
    }
-   const current=await decisionSnapshot(context,r.demandId,r.issueId)
+   const principal=structuredClone(verifyPrincipal(await authenticate(context)))
+   roleFor(principal,'DATA_BP')
+   const receipt=await reviewReceipt(context,r,'REVIEW',body,principal)
+   if(receipt.replayed)return receipt.response
+   const current=await decisionSnapshot(context,r.demandId,r.issueId,null,principal)
    if(current.subjectHash!==r.subjectHash||current.subject.aggregateRevision!==r.expectedRevision)fail('STALE_CONFIRMATION')
    const {subject}=current
    if(body.counterevidenceDispositions&&(r.choice!=='ACCEPT'||!checkCounterevidenceReview({evidence:subject.evidence,intentRevision:subject.issue.intentRevision,obligations:subject.obligationSet?.obligations??[],dispositions:body.counterevidenceDispositions}).allAddressed))fail('INVALID_COUNTEREVIDENCE_REVIEW')
-   return reviewWrite(context,r,'REVIEW',body,{raw:current.raw,subject})
+   return reviewWrite(context,r,'REVIEW',body,{raw:current.raw,subject},principal)
   },
   async inspectReviewedResolution(context,r){
    validCommand(r,['demandId','issueId','decisionId'])
@@ -128,17 +137,20 @@ export function createReviewGateway({authenticate,runTransaction,verifier,author
   async resolveReviewedIssue(context,r){
    validCommand(r,['demandId','issueId','decisionId','commandId','idempotencyKey'])
    if(!natural(r.expectedRevision))fail('INVALID_INPUT')
-   const current=await decisionSnapshot(context,r.demandId,r.issueId,r.decisionId)
+   const principal=structuredClone(verifyPrincipal(await authenticate(context)))
+   roleFor(principal,'DATA_BP')
+   const body={issueId:r.issueId,decisionId:r.decisionId}
+   const receipt=await reviewReceipt(context,r,'RESOLVE',body,principal)
+   if(receipt.replayed)return receipt.response
+   const current=await decisionSnapshot(context,r.demandId,r.issueId,r.decisionId,principal)
    if(current.subject.aggregateRevision!==r.expectedRevision)fail('REVISION_CONFLICT')
    if(!reviewEligibility(current,r.decisionId,r.issueId).reviewEligible)fail('ISSUE_GATE_REQUIRED')
    if(typeof authorizeResolution!=='function')fail('CAPABILITY_UNAVAILABLE')
-   const principal=structuredClone(verifyPrincipal(await authenticate(context)))
-   roleFor(principal,'DATA_BP')
    if(principal.tenantId!==current.subject.tenantId||principal.actorId!==current.review.actorId)fail('FORBIDDEN')
    const reviewHash=nativeDocumentHash(current.review)
    const proof=await authorizeResolution(structuredClone({principal,decisionId:r.decisionId,subject:current.subject,subjectHash:current.subjectHash,review:current.review,reviewHash}))
    if(!proof||proof.actorId!==principal.actorId||proof.decisionId!==r.decisionId||proof.subjectHash!==current.subjectHash||proof.reviewHash!==reviewHash||proof.humanConfirmed!==true||proof.sourcesCurrent!==true||!validText(proof.authorizationId))fail('FORBIDDEN')
-   return reviewWrite(context,r,'RESOLVE',{issueId:r.issueId,decisionId:r.decisionId},{raw:current.raw,review:current.review,subjectHash:current.subjectHash,reviewHash,authorizationId:proof.authorizationId})
+   return reviewWrite(context,r,'RESOLVE',body,{raw:current.raw,review:current.review,subjectHash:current.subjectHash,reviewHash,authorizationId:proof.authorizationId},principal)
   },
   async getIssueReview(context,r){
    validCommand(r,['demandId','decisionId'])
