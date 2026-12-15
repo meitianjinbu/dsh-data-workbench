@@ -113,7 +113,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     store.close()
     // Reconstruct the previous schema from the unchanged v1 tables.
     inspector = new DatabaseSync(path)
-    inspector.exec('DROP TABLE native_quality_evidence; DROP TABLE native_change_completion; DROP TABLE native_change_reservation; DROP TABLE native_release; DROP TABLE native_revision; DROP TABLE domain_artifact_revision; DROP TABLE demand_fulfillment; DROP TABLE component_rehandoff; DROP TABLE component_invalidation; DROP TABLE consumption_verification; DROP TABLE component_handoff; DROP TABLE agreement_baseline; DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
+    inspector.exec('DROP TABLE native_proposal_decision; DROP TABLE native_proposal; DROP TABLE native_quality_evidence; DROP TABLE native_change_completion; DROP TABLE native_change_reservation; DROP TABLE native_release; DROP TABLE native_revision; DROP TABLE domain_artifact_revision; DROP TABLE demand_fulfillment; DROP TABLE component_rehandoff; DROP TABLE component_invalidation; DROP TABLE consumption_verification; DROP TABLE component_handoff; DROP TABLE agreement_baseline; DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; DROP TABLE initial_intake; PRAGMA user_version=1;')
     inspector.close(); inspector = undefined
     store = createSqliteDemandStore(path)
     assert.deepEqual(store.submit(business,input),first)
@@ -121,7 +121,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     assert.equal(store.getInitialIntake(business,'d1'),null)
     store.close()
     inspector = new DatabaseSync(path)
-    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,24)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,25)
   } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -143,7 +143,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  const first=store.submit(business,rich)
  store.close()
  inspector=new DatabaseSync(path)
- inspector.exec('DROP TABLE native_quality_evidence; DROP TABLE native_change_completion; DROP TABLE native_change_reservation; DROP TABLE native_release; DROP TABLE native_revision; DROP TABLE domain_artifact_revision; DROP TABLE demand_fulfillment; DROP TABLE component_rehandoff; DROP TABLE component_invalidation; DROP TABLE consumption_verification; DROP TABLE component_handoff; DROP TABLE agreement_baseline; DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
+ inspector.exec('DROP TABLE native_proposal_decision; DROP TABLE native_proposal; DROP TABLE native_quality_evidence; DROP TABLE native_change_completion; DROP TABLE native_change_reservation; DROP TABLE native_release; DROP TABLE native_revision; DROP TABLE domain_artifact_revision; DROP TABLE demand_fulfillment; DROP TABLE component_rehandoff; DROP TABLE component_invalidation; DROP TABLE consumption_verification; DROP TABLE component_handoff; DROP TABLE agreement_baseline; DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
  inspector.close();inspector=undefined
  store=createSqliteDemandStore(path)
  assert.deepEqual(store.submit(business,rich),first)
@@ -151,7 +151,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  assert.equal(store.events(business,'d1').length,1)
  store.close()
  inspector=new DatabaseSync(path)
- assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,24)
+ assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,25)
  assert.equal(inspector.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('review_request','review_snapshot')").get().n,2)
  }finally{inspector?.close();store?.close();rmSync(dir,{recursive:true,force:true})}
 })
@@ -541,7 +541,7 @@ test('DB11 unsupported future schema fails closed without changing stored data',
     assert.equal(inspector.prepare('SELECT document FROM demand').get().document, before)
     assert.equal(inspector.prepare('SELECT count(*) AS n FROM command_receipt').get().n, 1)
     assert.equal(inspector.prepare('SELECT count(*) AS n FROM outbox_event').get().n, 1)
-    inspector.exec('PRAGMA user_version=24;')
+    inspector.exec('PRAGMA user_version=25;')
     inspector.close(); inspector = undefined
     store = createSqliteDemandStore(path)
     assert.deepEqual(store.submit(business, rich), original)
@@ -559,7 +559,7 @@ test('DB04/11/13 failed multi-step migration rolls back schema and preserves ori
     const original = store.submit(business, rich)
     store.close(); store = undefined
     inspector = new DatabaseSync(path)
-    inspector.exec('DROP TABLE native_quality_evidence; DROP TABLE native_change_completion; DROP TABLE native_change_reservation; DROP TABLE native_release; DROP TABLE native_revision; DROP TABLE domain_artifact_revision; DROP TABLE demand_fulfillment; DROP TABLE component_rehandoff; DROP TABLE component_invalidation; DROP TABLE consumption_verification; DROP TABLE component_handoff; DROP TABLE agreement_baseline; DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
+    inspector.exec('DROP TABLE native_proposal_decision; DROP TABLE native_proposal; DROP TABLE native_quality_evidence; DROP TABLE native_change_completion; DROP TABLE native_change_reservation; DROP TABLE native_release; DROP TABLE native_revision; DROP TABLE domain_artifact_revision; DROP TABLE demand_fulfillment; DROP TABLE component_rehandoff; DROP TABLE component_invalidation; DROP TABLE consumption_verification; DROP TABLE component_handoff; DROP TABLE agreement_baseline; DROP TABLE agreement_draft_revision; DROP TABLE issue_obligation_set; DROP TABLE issue_review_decision; DROP TABLE resume_receipt; DROP TABLE demand_session; DROP TABLE issue_evidence; DROP TABLE issue_draft; DROP TABLE intent_revision; DROP TABLE review_request; DROP TABLE review_snapshot; PRAGMA user_version=2;')
     // A conflicting v4 object forces failure after v3 DDL has executed.
     inspector.exec('CREATE TABLE intent_revision (sentinel TEXT); INSERT INTO intent_revision VALUES (\'preserve\');')
     const schemaBefore = inspector.prepare("SELECT name,sql FROM sqlite_schema ORDER BY name").all()
@@ -576,7 +576,7 @@ test('DB04/11/13 failed multi-step migration rolls back schema and preserves ori
     assert.equal(store.events(business, 'd1').length, 1)
     store.close(); store = undefined
     inspector = new DatabaseSync(path)
-    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version, 24)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version, 25)
     assert.deepEqual(inspector.prepare('PRAGMA foreign_key_check').all(), [])
   } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
