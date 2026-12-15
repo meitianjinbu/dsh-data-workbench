@@ -435,7 +435,7 @@ it('native draft tools persist provisional intent and agreement, ignoring model 
  await ctx.plugin(NativeToolRegistry)
  const {createNativeGatewayAdapter}=await import('../../../workbench/requirements/src/native-gateway-adapter.ts')
  const adapter=createNativeGatewayAdapter(gateway,actor=>actor.actorId===current.actorId?current:null)
- expect(Object.keys(adapter).sort()).toEqual(['advanceIssue','discoverDemandProducts','resolveDemandProductPort','getDomainArtifact','loadDemandState','loadInitialIntake','reportIssue','requestCollaboration','saveAgreementDraft','saveDomainArtifact','saveIntentDraft','verifyIssue'].sort())
+ expect(Object.keys(adapter).sort()).toEqual(['advanceIssue','discoverDemandProductCandidates','discoverDemandProducts','resolveDemandProductPort','getDomainArtifact','loadDemandState','loadInitialIntake','reportIssue','requestCollaboration','saveAgreementDraft','saveDomainArtifact','saveIntentDraft','verifyIssue'].sort())
  await ctx.plugin(createRequirementAnalysisPlugin({connector:{async search(){return []}},resolvePrincipal:()=>current,...adapter}))
  const invoke=async(name:string,request:unknown)=>(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('draft-'+name),name,arguments:JSON.stringify({demandId:'d1',requestJson:JSON.stringify(request)})}],signal:new AbortController().signal})).results[0]?.result
  const first=await invoke('intent_save_draft',{commandId:'i1',idempotencyKey:'i1',expectedRevision:2,demandId:'evil',authorized:true,intent:{goal:'Export',consumptionRequirements:[{scenario:'Review'}]}})
