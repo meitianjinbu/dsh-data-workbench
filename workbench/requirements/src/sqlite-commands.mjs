@@ -768,10 +768,8 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       return status
     }
     const requireQuality=(p,r,prepared,policy)=>{
-      // Internal pre-existing fixture store calls retain compatibility. The
-      // authenticated Host Gateway always supplies the strict policy.
-      if(!policy?.required)return undefined
-      const preparation=qualityPreparation(p,r,policy.resolveSource)
+      // All new releases require persisted execution evidence. There is no bypass flag.
+      const preparation=qualityPreparation(p,r,policy?.resolveSource)
       if(preparation.subjectHash!==prepared.subjectHash)fail('STALE_CONFIRMATION')
       const row=db.prepare('SELECT document FROM native_quality_evidence WHERE tenant_id=? AND subject_hash=? ORDER BY sequence DESC LIMIT 1').get(p.tenantId,prepared.subjectHash)
       if(!row)fail('QUALITY_EVIDENCE_REQUIRED')
@@ -936,12 +934,13 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(!prepared.eligible)fail('NATIVE_RELEASE_GATE_REQUIRED')
         if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
         const qualityEvidence=requireQuality(p,r,prepared,qualityPolicy)
-        const proof=authorize(structuredClone({principal:p,...prepared,...(qualityEvidence?{qualityEvidence}:{})}))
-        if(qualityEvidence&&proof?.qualityEvidenceHash!==qualityEvidence.batchHash)fail('FORBIDDEN')
+        const proof=authorize(structuredClone({principal:p,...prepared,qualityEvidence}))
+        if(proof?.qualityEvidenceHash!==qualityEvidence.batchHash)fail('FORBIDDEN')
         const v=proof?.verification,expected=prepared.subject.release.profiles.map(x=>x.portId).sort()
         if(!proof||proof.actorId!==p.actorId||proof.subjectHash!==prepared.subjectHash||proof.humanConfirmed!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId)||v?.subjectHash!==prepared.subjectHash||v.independent!==true||v.status!=='PASS'||!text(v.evidenceRef)||!Array.isArray(v.portIds)||nativeDocumentHash([...v.portIds].sort())!==nativeDocumentHash(expected))fail('FORBIDDEN')
+        if(requireQuality(p,r,prepared,qualityPolicy).batchHash!==qualityEvidence.batchHash)fail('QUALITY_EVIDENCE_STALE')
         const release=prepared.subject.release
-        const doc={...release,subjectHash:nativeDocumentHash(release),authorizationId:proof.authorizationId,actorId:p.actorId,verification:{subjectHash:v.subjectHash,independent:true,status:'PASS',evidenceRef:v.evidenceRef,portIds:expected,...(qualityEvidence?{qualityEvidenceHash:qualityEvidence.batchHash}:{})},status:'PUBLISHED',authorized:true}
+        const doc={...release,subjectHash:nativeDocumentHash(release),authorizationId:proof.authorizationId,actorId:p.actorId,verification:{subjectHash:v.subjectHash,independent:true,status:'PASS',evidenceRef:v.evidenceRef,portIds:expected,qualityEvidenceHash:qualityEvidence.batchHash},status:'PUBLISHED',authorized:true}
         db.prepare("INSERT INTO native_release(tenant_id,native_id,version,document) VALUES(?,?,?,?)").run(p.tenantId,doc.productRef.id,doc.productRef.version,JSON.stringify(doc))
         const completion={productRef:doc.productRef,demandId:r.demandId,agreementHash:r.agreementHash,approvalSubjectHash:prepared.subjectHash,releaseHash:doc.subjectHash,status:'COMPLETED'}
         const reservation=activeReservation(p.tenantId,doc.productRef.id)
@@ -969,12 +968,13 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(!prepared.eligible)fail('NATIVE_RELEASE_GATE_REQUIRED')
         if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
         const qualityEvidence=requireQuality(p,r,prepared,qualityPolicy)
-        const proof=authorize(structuredClone({principal:p,...prepared,...(qualityEvidence?{qualityEvidence}:{})}))
-        if(qualityEvidence&&proof?.qualityEvidenceHash!==qualityEvidence.batchHash)fail('FORBIDDEN')
+        const proof=authorize(structuredClone({principal:p,...prepared,qualityEvidence}))
+        if(proof?.qualityEvidenceHash!==qualityEvidence.batchHash)fail('FORBIDDEN')
         const verification=proof?.verification
         const expected=prepared.subject.profiles.map(x=>x.portId).sort()
         if(!proof||proof.actorId!==p.actorId||proof.subjectHash!==prepared.subjectHash||proof.humanConfirmed!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId)||verification?.subjectHash!==prepared.subjectHash||verification.independent!==true||verification.status!=='PASS'||!text(verification.evidenceRef)||!Array.isArray(verification.portIds)||nativeDocumentHash([...verification.portIds].sort())!==nativeDocumentHash(expected))fail('FORBIDDEN')
-        const doc={...prepared.subject,subjectHash:prepared.subjectHash,authorizationId:proof.authorizationId,actorId:p.actorId,verification:{subjectHash:verification.subjectHash,independent:true,status:'PASS',evidenceRef:verification.evidenceRef,portIds:expected,...(qualityEvidence?{qualityEvidenceHash:qualityEvidence.batchHash}:{})},status:'PUBLISHED',authorized:true}
+        if(requireQuality(p,r,prepared,qualityPolicy).batchHash!==qualityEvidence.batchHash)fail('QUALITY_EVIDENCE_STALE')
+        const doc={...prepared.subject,subjectHash:prepared.subjectHash,authorizationId:proof.authorizationId,actorId:p.actorId,verification:{subjectHash:verification.subjectHash,independent:true,status:'PASS',evidenceRef:verification.evidenceRef,portIds:expected,qualityEvidenceHash:qualityEvidence.batchHash},status:'PUBLISHED',authorized:true}
         db.prepare("INSERT INTO native_release(tenant_id,native_id,version,document) VALUES(?,?,?,?)").run(p.tenantId,doc.productRef.id,doc.productRef.version,JSON.stringify(doc))
         return doc
       })},
