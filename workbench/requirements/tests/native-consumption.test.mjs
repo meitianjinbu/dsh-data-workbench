@@ -119,5 +119,18 @@ test('N02 N03 CREATE and EXTEND require exact delegated change authority and exc
   assert.throws(()=>s.getNativeRelease(owner,target),e=>e.code==='NOT_FOUND');
   const fresh=draft('create','p1','CREATE',created);
   assert.equal(s.baselineAgreement(bp,fresh.req,permit,allow,delegate).resolvedProductChanges[0].action,'CREATE');
+  const prepared=s.prepareReservedNativeRelease(owner,{productRef:target,demandId:'extend-a',agreementHash:baseline.contentHash});
+  assert.equal(prepared.eligible,true);
+  const publish={productRef:target,demandId:'extend-a',agreementHash:baseline.contentHash,subjectHash:prepared.subjectHash};
+  const releasePermit=({principal,subjectHash,subject})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,sourcesCurrent:true,authorizationId:'release-owner',verification:{subjectHash,independent:true,status:'PASS',evidenceRef:'fixture:implementation-test',portIds:subject.release.profiles.map(p=>p.portId)}});
+  assert.throws(()=>s.publishReservedNativeRelease(owner,publish,x=>({...releasePermit(x),humanConfirmed:false})),e=>e.code==='FORBIDDEN');
+  const released=s.publishReservedNativeRelease(owner,publish,releasePermit);
+  assert.equal(released.status,'PUBLISHED');
+  assert.equal(released.productRef.version,'2.0.0');
+  assert.deepEqual(s.publishReservedNativeRelease(owner,publish,()=>{throw Error('replay must not authorize')}),released);
+  assert.equal(s.getNativeRelease(owner,target).subjectHash,released.subjectHash);
+  assert.deepEqual(s.getNativeRelease(owner,release.productRef),release);
+  assert.equal(s.getNativeActiveHead(owner,target).productRef.version,'2.0.0');
+
  }finally{s.close()}
 });
