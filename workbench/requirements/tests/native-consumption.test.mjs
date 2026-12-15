@@ -176,3 +176,29 @@ test('agent product gateway derives project from assigned demand, not model inpu
   await assert.rejects(()=>gateway.discoverDemandProducts({...bp,projectIds:['p2']},{demandId:'d1'}),e=>e.code==='FORBIDDEN');
  }finally{gateway.close();rmSync(dir,{recursive:true,force:true})}
 });
+
+test('host native registration and publication require authenticated domain owner and injected release authority',async()=>{
+ const proof=({principal,subjectHash,subject})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,sourcesCurrent:true,authorizationId:'host-release',verification:{subjectHash,independent:true,status:'PASS',evidenceRef:'fixture:host-proof',portIds:subject.profiles.map(p=>p.portId)}});
+ const g=createSqliteReviewGateway({path:':memory:',authenticate:ctx=>ctx,authorizeNativeRelease:proof});
+ try{
+  await assert.rejects(()=>g.registerNativeRevision(bp,{domainId:'sales',document:product,roles:['DATA_OWNER']}),e=>e.code==='FORBIDDEN');
+  await assert.rejects(()=>g.registerNativeRevision({...owner,domainIds:['finance']},{domainId:'sales',document:product}),e=>e.code==='FORBIDDEN');
+  await g.registerNativeRevision(owner,{domainId:'sales',document:contract});
+  const {ref}=await g.registerNativeRevision(owner,{domainId:'sales',document:product});
+  const prepared=await g.prepareNativeRelease(owner,{productRef:ref});
+  assert.equal(prepared.eligible,true);
+  await assert.rejects(()=>g.publishNativeRelease(owner,{productRef:ref,subjectHash:'wrong'}),e=>e.code==='STALE_CONFIRMATION');
+  const release=await g.publishNativeRelease(owner,{productRef:ref,subjectHash:prepared.subjectHash});
+  assert.equal(release.status,'PUBLISHED');
+  assert.deepEqual(await g.getNativeRelease(owner,{productRef:ref}),release);
+  await assert.rejects(()=>g.getNativeRelease({...owner,domainIds:[]},{productRef:ref}),e=>e.code==='FORBIDDEN');
+  await assert.rejects(()=>g.getNativeRelease({...owner,tenantId:'b'},{productRef:ref}),e=>e.code==='NOT_FOUND');
+ }finally{g.close()}
+ const noAuth=createSqliteReviewGateway({path:':memory:',authenticate:ctx=>ctx});
+ try{
+  await noAuth.registerNativeRevision(owner,{domainId:'sales',document:contract});
+  const {ref}=await noAuth.registerNativeRevision(owner,{domainId:'sales',document:product});
+  const p=await noAuth.prepareNativeRelease(owner,{productRef:ref});
+  await assert.rejects(()=>noAuth.publishNativeRelease(owner,{productRef:ref,subjectHash:p.subjectHash,authorization:{humanConfirmed:true}}),e=>e.code==='CAPABILITY_UNAVAILABLE');
+ }finally{noAuth.close()}
+});
