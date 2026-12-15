@@ -11,7 +11,7 @@ const common=['listDemandTasks','getDemand','loadDemandState','getInitialIntake'
 const operations=Object.freeze({
  BUSINESS:[...common,'answerCollaboration'],
  DATA_BP:[...common,'answerCollaboration','advanceDemand','getAgreementDraft','getAgreementBaseline','listNativeProposalTasks','getNativeProposal','reviewNativeProposal','prepareIssueDecision','recordIssueReview','getIssueReview','inspectIssueResolution','inspectReviewedResolution','resolveReviewedIssue','saveIssueObligations','listIssueDrafts','listIssueEvidence','getDomainArtifact','prepareAgreementBaseline','baselineAgreement','getComponentState','handoffComponent','listComponentHandoffs','recordConsumptionVerification','listConsumptionVerifications','invalidateComponents','listComponentInvalidations','rehandoffComponent','fulfillDemand'],
- DATA_OWNER:['getNativeProposal','approveNativeProposal','getNativeRevision','getNativeRelease','getNativeActiveHead','prepareNativeRelease','prepareReservedNativeRelease','getNativeQualityEvidence']
+ DATA_OWNER:['listNativeProposalTasks','getNativeProposal','approveNativeProposal','getNativeRevision','getNativeRelease','getNativeActiveHead','prepareNativeRelease','prepareReservedNativeRelease','getNativeQualityEvidence']
 })
 export function createHostOperations({gateway,context,role,projectId}={}){
  if(!object(gateway)||context==null||!Object.hasOwn(operations,role)||!text(projectId))fail()
