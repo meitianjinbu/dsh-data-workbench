@@ -84,13 +84,13 @@ test('N02 N03 CREATE and EXTEND require exact delegated change authority and exc
   const business={tenantId:'a',actorId:'requester',roles:['BUSINESS'],projectIds:['p1','p2']};
   const delegate=({principal,subject,subjectHash})=>({decision:'ALLOW',tenantId:principal.tenantId,actorId:principal.actorId,subjectHash,domainId:subject.targetProductRef.domainId,authorizationId:'fixture-domain-delegation'});
   const permit=({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,referencesResolved:true,authorizationId:'fixture'});
-  function draft(id,projectId,action,ref){
+  function draft(id,projectId,action,ref,base=release){
    const command=suffix=>({demandId:id,commandId:id+suffix,idempotencyKey:id+suffix});
    s.submit(business,{...command('submit'),payload:{title:'Renewal',projectId,intake:{message:'Monthly renewal',sourceRefs:[],attachments:[]}}});
    s.advance(bp,{...command('claim'),expectedRevision:1,payload:{next:'ANALYZING'}});
    const intent=s.saveIntentDraft(bp,{...command('intent'),expectedRevision:2,intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Monthly review'}]}});
    const component={...dataset,action};
-   const change={action,baseProductRef:action==='EXTEND'?release.productRef:null,baseReleaseHash:action==='EXTEND'?release.subjectHash:null,targetProductRef:ref,bindings:[{componentId:component.id,componentRevision:component.revision,portId:'monthly',consumptionRefs:component.consumptionRefs}]};
+   const change={action,baseProductRef:action==='EXTEND'?base.productRef:null,baseReleaseHash:action==='EXTEND'?base.subjectHash:null,targetProductRef:ref,bindings:[{componentId:component.id,componentRevision:component.revision,portId:'monthly',consumptionRefs:component.consumptionRefs}]};
    const input={...command('draft'),expectedRevision:3,intentRevision:1,intentHash:intent.contentHash,components:[component],productChangeSet:{version:1,changes:[change]}};
    assert.throws(()=>s.saveAgreementDraft(bp,input,allow),e=>e.code==='CAPABILITY_UNAVAILABLE');
    s.saveAgreementDraft(bp,input,allow,delegate);
@@ -119,6 +119,9 @@ test('N02 N03 CREATE and EXTEND require exact delegated change authority and exc
   assert.throws(()=>s.getNativeRelease(owner,target),e=>e.code==='NOT_FOUND');
   const fresh=draft('create','p1','CREATE',created);
   assert.equal(s.baselineAgreement(bp,fresh.req,permit,allow,delegate).resolvedProductChanges[0].action,'CREATE');
+  const consumptionReq={demandId:'extend-a',agreementHash:baseline.contentHash,expectedRevision:7,commandId:'consume-a',idempotencyKey:'consume-a'};
+  const verify=({subjectHash})=>({subjectHash,independent:true,sourcesCurrent:true,evidenceRef:'fixture:consumption',componentResults:[{componentId:component.id,status:'PASS'}],keys:['month'],expected:[{month:'2026-11',count:1}],actual:[{month:'2026-11',count:1}]});
+  assert.throws(()=>s.recordConsumptionVerification(bp,consumptionReq,verify),e=>e.code==='PRODUCT_RELEASE_REQUIRED');
   const prepared=s.prepareReservedNativeRelease(owner,{productRef:target,demandId:'extend-a',agreementHash:baseline.contentHash});
   assert.equal(prepared.eligible,true);
   const publish={productRef:target,demandId:'extend-a',agreementHash:baseline.contentHash,subjectHash:prepared.subjectHash};
@@ -131,6 +134,22 @@ test('N02 N03 CREATE and EXTEND require exact delegated change authority and exc
   assert.equal(s.getNativeRelease(owner,target).subjectHash,released.subjectHash);
   assert.deepEqual(s.getNativeRelease(owner,release.productRef),release);
   assert.equal(s.getNativeActiveHead(owner,target).productRef.version,'2.0.0');
+  const verified=s.recordConsumptionVerification(bp,consumptionReq,verify);
+  assert.equal(verified.consumptionStatus,'PASS');
+  const fulfilled=s.fulfillDemand(bp,{demandId:'extend-a',agreementHash:baseline.contentHash,expectedRevision:8,verificationRevision:verified.revision,commandId:'fulfill-a',idempotencyKey:'fulfill-a'},permit);
+  assert.equal(fulfilled.status,'FULFILLED');
+  const third=s.registerNativeRevision(owner,{domainId:'sales',document:{...product,version:'3.0.0'}}).ref;
+  assert.throws(()=>draft('stale-base','p1','EXTEND',third),e=>e.code==='STALE_CONFIRMATION');
+  const next=draft('extend-c','p2','EXTEND',third,released);
+  const nextBaseline=s.baselineAgreement(bp,next.req,permit,allow,delegate);
+  s.handoffComponent(bp,{demandId:'extend-c',componentId:component.id,agreementHash:nextBaseline.contentHash,expectedRevision:6,commandId:'handoff-c',idempotencyKey:'handoff-c'},({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'handoff',ownerRole:'DATA_OWNER'}));
+  const thirdPrepared=s.prepareReservedNativeRelease(owner,{productRef:third,demandId:'extend-c',agreementHash:nextBaseline.contentHash});
+  const thirdRelease=s.publishReservedNativeRelease(owner,{productRef:third,demandId:'extend-c',agreementHash:nextBaseline.contentHash,subjectHash:thirdPrepared.subjectHash},releasePermit);
+  assert.equal(s.getNativeActiveHead(owner,third).productRef.version,'3.0.0');
+  assert.deepEqual(s.getNativeRelease(owner,target),released);
+  assert.deepEqual(s.publishReservedNativeRelease(owner,publish,()=>{throw Error('old replay must not authorize')}),released);
+  assert.equal(thirdRelease.status,'PUBLISHED');
+
 
  }finally{s.close()}
 });
