@@ -8,7 +8,9 @@
  */
 import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
 import {validateNativeContracts,nativeDocumentHash} from './native-contracts.mjs'
-import {validateDomainArtifact} from './domain-artifacts.mjs'
+import {validateDomainArtifact,resolveAgreementReferences} from './domain-artifacts.mjs'
+import {validateFormalAgreement} from './formal-delivery.mjs'
+import {resolveSupportingReferences} from './supporting-references.mjs'
 import {verifyCandidate} from './evidence-verification.mjs'
 import {checkEvidenceObligations} from './obligation-check.mjs'
 import {checkCounterevidenceReview} from './counterevidence-review.mjs'
@@ -262,7 +264,12 @@ export function createReviewGateway({authenticate,runTransaction,verifier,author
     if(Object.hasOwn(request,'nativeContracts')){
      try{nativeContracts=validateNativeContracts(request.nativeContracts,components,principal.tenantId)}catch{fail('INVALID_NATIVE_CONTRACTS')}
     }
-    return [request.demandId,request.expectedRevision,request.commandId,request.idempotencyKey,{intentRevision:request.intentRevision,intentHash:request.intentHash,components,packages,...(nativeContracts?{nativeContracts}:{})}]
+    let formalAgreement
+    if(Object.hasOwn(request,'formalAgreement')){
+     try{formalAgreement=validateFormalAgreement(request.formalAgreement,{tenantId:principal.tenantId,demandId:request.demandId,revision:request.formalAgreement?.revision,components})}catch{fail('INVALID_FORMAL_AGREEMENT')}
+     if(formalAgreement.intentRef.revision!==request.intentRevision)fail('STALE_INTENT')
+    }
+    return [request.demandId,request.expectedRevision,request.commandId,request.idempotencyKey,{intentRevision:request.intentRevision,intentHash:request.intentHash,components,packages,...(nativeContracts?{nativeContracts}:{}),...(formalAgreement?{formalAgreement}:{})}]
    })
   },
   async getAgreementDraft(hostContext,request){
