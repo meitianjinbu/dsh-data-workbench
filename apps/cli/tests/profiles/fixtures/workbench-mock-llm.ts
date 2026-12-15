@@ -52,7 +52,49 @@ class WorkbenchMockAdapter extends LlmAdapter {
       let name:string|undefined
       let args:object={}
       const demandId='local-demand'
-      if(process.env.WORKBENCH_PRODUCT_REUSE==='1'){
+      const changeAction=process.env.WORKBENCH_PRODUCT_CHANGE
+      if(changeAction==='CREATE'||changeAction==='EXTEND'){
+        const extend=changeAction==='EXTEND'
+        const sequence=['demand_load_state','intent_save_draft','product_discover',...(extend?['product_port_resolve']:[]),'product_candidate_discover','agreement_save_draft']
+        const step=toolResult?sequence.findIndex(n=>'bp-'+n===toolResult.toolCallId)+1:0
+        if(toolResult&&(step===0||toolResult.isError))throw Error('Unexpected product change result: '+result)
+        const prior=(name:string)=>{
+          const message=options.messages.findLast(m=>m.role==='tool'&&m.toolCallId==='bp-'+name)
+          if(!message||message.role!=='tool'||message.isError)throw Error('Missing product change result: '+name)
+          return JSON.parse(message.content.filter(b=>b.type==='text').map(b=>b.text).join(''))
+        }
+        const command=(id:string,expectedRevision:number,fields:object)=>({demandId,requestJson:JSON.stringify({commandId:id,idempotencyKey:id,expectedRevision,...fields})})
+        const next=sequence[step]
+        if(next==='demand_load_state'){name=next;args={demandId}}
+        if(next==='intent_save_draft'){
+          name=next;args=command('product-intent',value.demand.revision,{intent:{goal:extend?'Daily distinct CRM renewal accounts excluding cancelled contracts':'Monthly finance signed renewal amount including linked reversals',consumptionRequirements:[{scenario:extend?'Daily Sales review':'Monthly Finance review'}]}})
+        }
+        if(next==='product_discover'){name=next;args={demandId,requestJson:JSON.stringify({query:extend?'renewal':'finance'})}}
+        if(next==='product_port_resolve'){
+          if(value.authorized!==false||value.dataAccessGranted!==false||value.result?.length!==1)throw Error('Expected one published CRM product')
+          const p=value.result[0]
+          name=next;args={demandId,requestJson:JSON.stringify({productRef:p.productRef,releaseHash:p.releaseHash,portId:p.outputPorts[0].portId})}
+        }
+        if(next==='product_candidate_discover'){
+          if(extend){
+            if(value.result?.contract?.schema?.[0]?.dataGranularityDescription!=='One CRM account per month')throw Error('Expected monthly source requiring daily extension')
+          }else if(!Array.isArray(value.result)||value.result.length!==0)throw Error('Expected no matching released finance product')
+          name=next;args={demandId,requestJson:JSON.stringify({query:extend?'Daily CRM':'finance'})}
+        }
+        if(next==='agreement_save_draft'){
+          if(value.authorized!==false||value.dataAccessGranted!==false||value.result?.length!==1)throw Error('Expected one delegated candidate')
+          const p=value.result[0],port=p.outputPorts[0],intent=prior('intent_save_draft')
+          if(p.action!==changeAction||p.status!=='CANDIDATE'||p.authorized!==false||p.dataAccessGranted!==false)throw Error('Candidate not provisional')
+          if(extend){
+            const base=prior('product_port_resolve').result
+            if(JSON.stringify(p.baseProductRef)!==JSON.stringify(base.productRef)||p.baseReleaseHash!==base.releaseHash)throw Error('Candidate base changed')
+          }else if(p.baseProductRef!==null||p.baseReleaseHash!==null)throw Error('CREATE cannot reference a base')
+          const component={id:'product-delivery',revision:1,type:'DATASET',action:changeAction,workScope:'DATA',consumptionRefs:['review'],gapRefs:['product-gap'],specification:{type:'DATASET',grain:extend?'One CRM account per day':'One finance account per month',schemaRef:port.contractRef.id+':'+port.contractRef.version,sourceBindings:extend?'contract-history:1':'finance-ledger:1',calculation:extend?'Distinct renewed CRM accounts excluding cancelled contracts':'Signed renewal amount including linked reversals',quality:'No duplicate account and period',access:'Authorized sales domain',freshness:'15 minutes'},dependsOn:[],ownerRef:'fixture:owner',obligationIds:['verify-product'],lifecycle:'CONTINUOUS',exitCondition:'owner retires product'}
+          const productChangeSet={version:1,changes:[{action:changeAction,baseProductRef:p.baseProductRef,baseReleaseHash:p.baseReleaseHash,targetProductRef:p.productRef,bindings:[{componentId:component.id,componentRevision:1,portId:port.portId,consumptionRefs:component.consumptionRefs}]}]}
+          name=next;args=command('product-draft',prior('demand_load_state').demand.revision+1,{intentRevision:intent.revision,intentHash:intent.contentHash,components:[component],productChangeSet})
+        }
+        if(!next&&(value.authorized!==false||value.packages?.length!==1||value.productChangeSet?.changes?.[0]?.action!==changeAction))throw Error('Invalid product change draft')
+      }else if(process.env.WORKBENCH_PRODUCT_REUSE==='1'){
         const sequence=['demand_load_state','intent_save_draft','product_discover','product_port_resolve','agreement_save_draft']
         const step=toolResult?sequence.findIndex(n=>'bp-'+n===toolResult.toolCallId)+1:0
         if(toolResult&&(step===0||toolResult.isError))throw Error('Unexpected product reuse tool result: '+result)
