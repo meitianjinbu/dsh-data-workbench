@@ -357,6 +357,27 @@ CREATE TRIGGER native_quality_evidence_no_delete BEFORE DELETE ON native_quality
 CREATE TRIGGER native_quality_evidence_no_replace BEFORE INSERT ON native_quality_evidence WHEN EXISTS(SELECT 1 FROM native_quality_evidence WHERE sequence=NEW.sequence) BEGIN SELECT RAISE(ABORT,'immutable quality evidence'); END;
 PRAGMA user_version=24;
 `;
+const migration25 = `
+CREATE TABLE native_proposal (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,proposal_id TEXT NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,demand_id,proposal_id),
+ FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id)
+) STRICT;
+CREATE TABLE native_proposal_decision (
+ tenant_id TEXT NOT NULL,demand_id TEXT NOT NULL,proposal_id TEXT NOT NULL,stage TEXT NOT NULL CHECK(stage IN ('BP_REVIEW','OWNER_APPROVAL')),
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,demand_id,proposal_id,stage),
+ FOREIGN KEY(tenant_id,demand_id,proposal_id) REFERENCES native_proposal(tenant_id,demand_id,proposal_id)
+) STRICT;
+CREATE TRIGGER native_proposal_no_update BEFORE UPDATE ON native_proposal BEGIN SELECT RAISE(ABORT,'immutable proposal'); END;
+CREATE TRIGGER native_proposal_no_delete BEFORE DELETE ON native_proposal BEGIN SELECT RAISE(ABORT,'immutable proposal'); END;
+CREATE TRIGGER native_proposal_no_replace BEFORE INSERT ON native_proposal WHEN EXISTS(SELECT 1 FROM native_proposal WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND proposal_id=NEW.proposal_id) BEGIN SELECT RAISE(ABORT,'immutable proposal'); END;
+CREATE TRIGGER native_proposal_decision_no_update BEFORE UPDATE ON native_proposal_decision BEGIN SELECT RAISE(ABORT,'immutable proposal decision'); END;
+CREATE TRIGGER native_proposal_decision_no_delete BEFORE DELETE ON native_proposal_decision BEGIN SELECT RAISE(ABORT,'immutable proposal decision'); END;
+CREATE TRIGGER native_proposal_decision_no_replace BEFORE INSERT ON native_proposal_decision WHEN EXISTS(SELECT 1 FROM native_proposal_decision WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND proposal_id=NEW.proposal_id AND stage=NEW.stage) BEGIN SELECT RAISE(ABORT,'immutable proposal decision'); END;
+PRAGMA user_version=25;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -395,7 +416,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18 && version !== 19 && version !== 20 && version !== 21 && version !== 22 && version !== 23 && version !== 24) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18 && version !== 19 && version !== 20 && version !== 21 && version !== 22 && version !== 23 && version !== 24 && version !== 25) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
@@ -419,6 +440,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if (version < 22) db.exec(migration22)
       if (version < 23) db.exec(migration23)
       if (version < 24) db.exec(migration24)
+      if (version < 25) db.exec(migration25)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -577,6 +599,42 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     }
     const nativeOwner=(p,domainId)=>{
       if(!text(p?.tenantId)||!text(p?.actorId)||!text(domainId)||!Array.isArray(p.roles)||!p.roles.includes('DATA_OWNER')||!Array.isArray(p.domainIds)||!p.domainIds.includes(domainId))fail('FORBIDDEN')
+    }
+    const proposalRead=(p,r,owner=false)=>{
+      const d=owner?storage.getDemand(p.tenantId,r.demandId):domain.get(p,r.demandId)
+      if(!d)fail('NOT_FOUND')
+      if(owner){
+        if(!p.roles?.includes('DATA_OWNER')||!p.projectIds?.includes(d.projectId))fail('FORBIDDEN')
+      }else if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+      const row=db.prepare('SELECT document FROM native_proposal WHERE tenant_id=? AND demand_id=? AND proposal_id=?').get(d.tenantId,d.demandId,r.proposalId)
+      if(!row)fail('NOT_FOUND')
+      const proposal=JSON.parse(row.document)
+      if(owner)nativeOwner(p,proposal.subject.domainId)
+      if(nativeDocumentHash(proposal.subject)!==proposal.subjectHash)fail('NATIVE_HASH_MISMATCH')
+      const decision=stage=>{
+        const row=db.prepare('SELECT document FROM native_proposal_decision WHERE tenant_id=? AND demand_id=? AND proposal_id=? AND stage=?').get(d.tenantId,d.demandId,r.proposalId,stage)
+        return row?JSON.parse(row.document):null
+      }
+      return {d,proposal,review:decision('BP_REVIEW'),approval:decision('OWNER_APPROVAL')}
+    }
+    const currentProposal=(d,proposal,r)=>{
+      if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+      if(d.status!=='ANALYZING')fail('INVALID_TRANSITION')
+      if(proposal.subjectHash!==r.subjectHash)fail('STALE_CONFIRMATION')
+      const intent=db.prepare('SELECT revision,content_hash FROM intent_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,d.demandId)
+      if(!intent||intent.revision!==proposal.subject.intentRevision||intent.content_hash!==proposal.subject.intentHash)fail('STALE_INTENT')
+    }
+    const registerNative=(p,result)=>{
+      const ref=result.ref
+      nativeOwner(p,ref.domainId)
+      const existing=db.prepare('SELECT domain_id,content_hash FROM native_revision WHERE tenant_id=? AND kind=? AND native_id=? AND version=?').get(p.tenantId,ref.kind,ref.id,ref.version)
+      if(db.prepare('SELECT 1 FROM native_revision WHERE tenant_id=? AND kind=? AND native_id=? AND domain_id<>? LIMIT 1').get(p.tenantId,ref.kind,ref.id,ref.domainId))fail('FORBIDDEN')
+      if(existing){
+        if(existing.content_hash!==ref.contentHash)fail('NATIVE_VERSION_CONFLICT')
+        return readNative(p,ref)
+      }
+      db.prepare('INSERT INTO native_revision VALUES(?,?,?,?,?,?,?)').run(p.tenantId,ref.domainId,ref.kind,ref.id,ref.version,ref.contentHash,JSON.stringify(result.document))
+      return result
     }
     const readNative=(p,ref)=>{
       nativeOwner(p,ref?.domainId)
@@ -1020,21 +1078,76 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         return result
       })},
       // Host-owned candidate registry. No Agent tool or publication authority.
+      saveNativeProposal(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        return receipt(p,r,'native-proposal',d.demandId,()=>{
+          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+          if(d.status!=='ANALYZING')fail('INVALID_TRANSITION')
+          if(!text(r.proposalId)||!text(r.domainId)||!Array.isArray(r.contracts)||!r.contracts.length||r.contracts.length>32)fail('INVALID_NATIVE_PROPOSAL')
+          const intent=db.prepare('SELECT revision,content_hash FROM intent_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,d.demandId)
+          if(!intent||intent.revision!==r.intentRevision||intent.content_hash!==r.intentHash)fail('STALE_INTENT')
+          let product,contracts,ports
+          try{
+            product=prepareNativeRevision(r.product,d.tenantId,r.domainId)
+            contracts=r.contracts.map(c=>prepareNativeRevision(c,d.tenantId,r.domainId))
+            if(product.ref.kind!=='DataProduct'||contracts.some(c=>c.ref.kind!=='DataContract'))throw Error('kind')
+            const keys=contracts.map(c=>JSON.stringify([c.ref.id,c.ref.version]))
+            if(new Set(keys).size!==keys.length)throw Error('duplicate')
+            ports=resolveProductPorts(product,d.tenantId,(id,version)=>contracts.find(c=>c.ref.id===id&&c.ref.version===version))
+            const bound=new Set([...ports.inputPorts,...ports.outputPorts].map(p=>JSON.stringify([p.contractRef.id,p.contractRef.version])))
+            if(keys.some(k=>!bound.has(k)))throw Error('unbound')
+          }catch{fail('INVALID_NATIVE_PROPOSAL')}
+          const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,proposalId:r.proposalId,domainId:r.domainId,intentRevision:r.intentRevision,intentHash:r.intentHash,product,contracts,ports}
+          const doc={subject,subjectHash:nativeDocumentHash(subject),status:'PROPOSED',authorized:false}
+          if(db.prepare('SELECT 1 FROM native_proposal WHERE tenant_id=? AND demand_id=? AND proposal_id=?').get(d.tenantId,d.demandId,r.proposalId))fail('ALREADY_EXISTS')
+          db.prepare('INSERT INTO native_proposal VALUES(?,?,?,?)').run(d.tenantId,d.demandId,r.proposalId,JSON.stringify(doc))
+          event(d,'native.proposal_saved',r,{proposalId:r.proposalId,subjectHash:doc.subjectHash})
+          return doc
+        })
+      })},
+      getNativeProposal(p,r){return transaction(()=>{
+        const {proposal,review,approval}=proposalRead(p,r,!p.roles.includes('DATA_BP'))
+        return {proposal,review,approval,authorized:false}
+      })},
+      reviewNativeProposal(p,r,authorize){return transaction(()=>{
+        const {d,proposal,review}=proposalRead(p,r)
+        return receipt(p,r,'native-proposal-review',d.demandId,()=>{
+          currentProposal(d,proposal,r)
+          if(review)fail('ALREADY_EXISTS')
+          if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
+          const proof=authorize(structuredClone({principal:p,subject:proposal.subject,subjectHash:proposal.subjectHash}))
+          if(proof?.actorId!==p.actorId||proof.subjectHash!==proposal.subjectHash||proof.humanConfirmed!==true||!text(proof.authorizationId))fail('FORBIDDEN')
+          const body={subjectHash:proposal.subjectHash,actorId:p.actorId,authorizationId:proof.authorizationId,status:'REVIEWED',authorized:false}
+          const doc={...body,reviewHash:nativeDocumentHash(body)}
+          db.prepare('INSERT INTO native_proposal_decision VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.proposalId,'BP_REVIEW',JSON.stringify(doc))
+          event(d,'native.proposal_reviewed',r,{proposalId:r.proposalId,reviewHash:doc.reviewHash})
+          return doc
+        })
+      })},
+      approveNativeProposal(p,r,authorize){return transaction(()=>{
+        const {d,proposal,review,approval}=proposalRead(p,r,true)
+        return receipt(p,r,'native-proposal-approval',d.demandId,()=>{
+          currentProposal(d,proposal,r)
+          if(approval)fail('ALREADY_EXISTS')
+          if(!review||review.reviewHash!==r.reviewHash||review.subjectHash!==proposal.subjectHash||review.actorId!==d.bpId)fail('STALE_CONFIRMATION')
+          const {reviewHash,...body}=review
+          if(nativeDocumentHash(body)!==reviewHash)fail('NATIVE_HASH_MISMATCH')
+          if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
+          const proof=authorize(structuredClone({principal:p,subject:proposal.subject,subjectHash:proposal.subjectHash,reviewHash}))
+          if(proof?.actorId!==p.actorId||proof.subjectHash!==proposal.subjectHash||proof.reviewHash!==reviewHash||proof.humanConfirmed!==true||!text(proof.authorizationId))fail('FORBIDDEN')
+          for(const record of [...proposal.subject.contracts,proposal.subject.product])registerNative(p,record)
+          const doc={subjectHash:proposal.subjectHash,reviewHash,actorId:p.actorId,authorizationId:proof.authorizationId,productRef:proposal.subject.product.ref,contractRefs:proposal.subject.contracts.map(c=>c.ref),status:'REGISTERED',authorized:false}
+          db.prepare('INSERT INTO native_proposal_decision VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.proposalId,'OWNER_APPROVAL',JSON.stringify(doc))
+          event(d,'native.proposal_registered',r,{proposalId:r.proposalId,productRef:doc.productRef})
+          return doc
+        })
+      })},
       registerNativeRevision(p,r){return transaction(()=>{
         nativeOwner(p,r?.domainId)
         let result
         try{result=prepareNativeRevision(r.document,p.tenantId,r.domainId)}catch{fail('INVALID_NATIVE_DOCUMENT')}
-        const ref=result.ref
-        const existing=db.prepare('SELECT domain_id,content_hash FROM native_revision WHERE tenant_id=? AND kind=? AND native_id=? AND version=?').get(p.tenantId,ref.kind,ref.id,ref.version)
-        // A native identity cannot be moved between domains by registering a new version.
-        const foreign=db.prepare('SELECT 1 FROM native_revision WHERE tenant_id=? AND kind=? AND native_id=? AND domain_id<>? LIMIT 1').get(p.tenantId,ref.kind,ref.id,r.domainId)
-        if(foreign)fail('FORBIDDEN')
-        if(existing){
-          if(existing.content_hash!==ref.contentHash)fail('NATIVE_VERSION_CONFLICT')
-          return readNative(p,ref)
-        }
-        db.prepare('INSERT INTO native_revision VALUES(?,?,?,?,?,?,?)').run(p.tenantId,r.domainId,ref.kind,ref.id,ref.version,ref.contentHash,JSON.stringify(result.document))
-        return result
+        return registerNative(p,result)
       })},
       getNativeRevision(p,ref){return transaction(()=>readNative(p,ref))},
       saveDomainArtifact(p,r){return transaction(()=>{
