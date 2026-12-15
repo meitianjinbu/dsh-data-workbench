@@ -32,6 +32,7 @@ interface LocalFixtureService {
 declare module '@deepseek-ai/cordis' {
   interface Context {
     workbenchLocal: LocalFixtureService
+    workbenchDeliveryProviders: Readonly<Record<string,(input:any)=>any>>
   }
 }
 
@@ -58,6 +59,8 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     const hostCapability = Object.freeze({})
     const {createHostConfirmation}=await import('./host-confirmation.mjs')
     const confirmation=createHostConfirmation(principal)
+    const {createDeliveryAuthorization}=await import('./delivery-authorization.mjs')
+    const deliveryAuthorization=createDeliveryAuthorization({principal,providers:ctx.get('workbenchDeliveryProviders')??{}})
     // Explicit test composition only, never seed enterprise or default local stores.
     if(config.syntheticProducts===true&&config.syntheticContext!==true)throw Error('INVALID_SYNTHETIC_PRODUCT_COMPOSITION')
     const products=role==='DATA_BP'&&config.syntheticProducts===true?await import('./fixture-native-products.mjs'):undefined
@@ -67,6 +70,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     const gateway = createSqliteReviewGateway({
       path: config.databasePath,
       authenticate: (context: unknown) => context === hostCapability ? principal : null,
+      ...deliveryAuthorization.gatewayOptions,
       authorizeNativeProposalReview:confirmation.authorizeNativeProposalReview,
       authorizeNativeProposalApproval:confirmation.authorizeNativeProposalApproval,
       ...(proposalPolicy?{authorizeProductMetadata:proposalPolicy.authorizeMetadata,authorizeProductChange:proposalPolicy.authorizeChange}:{}),
@@ -131,7 +135,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     const baseOperations=createHostOperations({gateway,context:hostCapability,role,projectId:'local-project'})
     const operations=Object.freeze({
       ...baseOperations,
-      ...(role==='DATA_BP'?{reviewNativeProposal:(request:unknown)=>confirmation.run('reviewNativeProposal',request,baseOperations.reviewNativeProposal)}:{}),
+      ...(role==='DATA_BP'?{reviewNativeProposal:(request:unknown)=>confirmation.run('reviewNativeProposal',request,baseOperations.reviewNativeProposal),...Object.fromEntries(['baselineAgreement','resolveReviewedIssue','handoffComponent','rehandoffComponent','fulfillDemand'].map(method=>[method,(request:unknown)=>deliveryAuthorization.run(method,request,baseOperations[method])]))}:{}),
       ...(role==='DATA_OWNER'?{approveNativeProposal:(request:unknown)=>confirmation.run('approveNativeProposal',request,baseOperations.approveNativeProposal)}:{}),
     })
     ctx.provide('workbenchLocal', Object.freeze({
