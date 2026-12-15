@@ -10,19 +10,21 @@ const owner={tenantId:'a',actorId:'owner',roles:['DATA_OWNER'],domainIds:['sales
 const bp={tenantId:'a',actorId:'bp',roles:['DATA_BP'],projectIds:['p1','p2']};
 const contract={apiVersion:'v3.2.0',kind:'DataContract',id:'renewal',version:'1.0.0',domain:'sales',description:{purpose:'Monthly account review'},schema:[{name:'renewal',dataGranularityDescription:'One account per month',properties:[{name:'account_id',logicalType:'string'}],quality:[{type:'sql',query:'SELECT COUNT(*) FROM duplicates',mustBe:0}]}],slaProperties:[{property:'freshness',value:15,unit:'min'}],servers:[{server:'fixture',type:'custom'}]};
 const product={apiVersion:'v1.1.0',kind:'DataProduct',id:'sales-renewal',version:'1.0.0',domain:'sales',description:{purpose:'Monthly renewal review'},team:{name:'sales-data'},outputPorts:[{id:'monthly',name:'monthly',contractId:'renewal',version:'1.0.0'}]};
-function setup(s){
+import {recordFixtureQuality,fixtureQualityPolicy} from '../src/fixture-quality-execution.mjs';
+async function setup(s){
  s.registerNativeRevision(owner,{domainId:'sales',document:contract});
  const ref=s.registerNativeRevision(owner,{domainId:'sales',document:product}).ref;
  const prepared=s.prepareNativeRelease(owner,{productRef:ref});
- const release=s.publishNativeRelease(owner,{productRef:ref,subjectHash:prepared.subjectHash},({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,sourcesCurrent:true,authorizationId:'approval',verification:{subjectHash,independent:true,status:'PASS',evidenceRef:'fixture:verification',portIds:['monthly']}}));
+ await recordFixtureQuality(s,owner,{productRef:ref});
+ const release=s.publishNativeRelease(owner,{productRef:ref,subjectHash:prepared.subjectHash},({principal,subjectHash,qualityEvidence})=>({qualityEvidenceHash:qualityEvidence.batchHash,actorId:principal.actorId,subjectHash,humanConfirmed:true,sourcesCurrent:true,authorizationId:'approval',verification:{subjectHash,independent:true,status:'PASS',evidenceRef:'fixture:verification',portIds:['monthly']}}),fixtureQualityPolicy);
  s.registerNativeRevision(owner,{domainId:'sales',document:{...product,version:'2.0.0'}});
  return release;
 }
 const allow=({principal,projectId,productRef,portId})=>({decision:'ALLOW',tenantId:principal.tenantId,actorId:principal.actorId,projectId,productRef,portId});
-test('N01 only released products are discoverable, two projects resolve same immutable reference',()=>{
+test('N01 only released products are discoverable, two projects resolve same immutable reference',async()=>{
  const s=createSqliteDemandStore(':memory:');
  try{
-  const release=setup(s);
+  const release=await setup(s);
   const a=s.discoverNativeProducts(bp,{projectId:'p1',query:'renewal'},allow);
   const b=s.discoverNativeProducts(bp,{projectId:'p2',query:'renewal'},allow);
   assert.equal(a.length,1);assert.deepEqual(a,b);
@@ -43,10 +45,10 @@ test('N01 only released products are discoverable, two projects resolve same imm
  }finally{s.close()}
 });
 
-test('N01 two demands baseline the same published product without creating data work; revoked metadata authorization blocks baseline',()=>{
+test('N01 two demands baseline the same published product without creating data work; revoked metadata authorization blocks baseline',async()=>{
  const s=createSqliteDemandStore(':memory:');
  try{
-  const release=setup(s);
+  const release=await setup(s);
   const component=JSON.parse(readFileSync(new URL('./fixtures/v11-delivery-scenarios.json',import.meta.url),'utf8')).cases[1].component;
   const business={tenantId:'a',actorId:'requester',roles:['BUSINESS'],projectIds:['p1','p2']};
   const plan={version:1,changes:[{action:'REUSE',baseProductRef:release.productRef,baseReleaseHash:release.subjectHash,targetProductRef:release.productRef,bindings:[{componentId:component.id,componentRevision:component.revision,portId:'monthly',consumptionRefs:component.consumptionRefs}]}]};
@@ -78,10 +80,10 @@ test('N01 two demands baseline the same published product without creating data 
  }finally{s.close()}
 });
 
-test('N02 N03 CREATE and EXTEND require exact delegated change authority and exclusive product reservation',()=>{
+test('N02 N03 CREATE and EXTEND require exact delegated change authority and exclusive product reservation',async()=>{
  const s=createSqliteDemandStore(':memory:');
  try{
-  const release=setup(s);
+  const release=await setup(s);
   const target=s.registerNativeRevision(owner,{domainId:'sales',document:{...product,version:'2.0.0'}}).ref;
   const created=s.registerNativeRevision(owner,{domainId:'sales',document:{...product,id:'new-renewal'}}).ref;
   const dataset=JSON.parse(readFileSync(new URL('./fixtures/v11-delivery-scenarios.json',import.meta.url),'utf8')).cases[0].component;
@@ -129,9 +131,10 @@ test('N02 N03 CREATE and EXTEND require exact delegated change authority and exc
   const prepared=s.prepareReservedNativeRelease(owner,{productRef:target,demandId:'extend-a',agreementHash:baseline.contentHash});
   assert.equal(prepared.eligible,true);
   const publish={productRef:target,demandId:'extend-a',agreementHash:baseline.contentHash,subjectHash:prepared.subjectHash};
-  const releasePermit=({principal,subjectHash,subject})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,sourcesCurrent:true,authorizationId:'release-owner',verification:{subjectHash,independent:true,status:'PASS',evidenceRef:'fixture:implementation-test',portIds:subject.release.profiles.map(p=>p.portId)}});
-  assert.throws(()=>s.publishReservedNativeRelease(owner,publish,x=>({...releasePermit(x),humanConfirmed:false})),e=>e.code==='FORBIDDEN');
-  const released=s.publishReservedNativeRelease(owner,publish,releasePermit);
+  await recordFixtureQuality(s,owner,publish);
+  const releasePermit=({principal,subjectHash,subject,qualityEvidence})=>({qualityEvidenceHash:qualityEvidence.batchHash,actorId:principal.actorId,subjectHash,humanConfirmed:true,sourcesCurrent:true,authorizationId:'release-owner',verification:{subjectHash,independent:true,status:'PASS',evidenceRef:'fixture:implementation-test',portIds:subject.release.profiles.map(p=>p.portId)}});
+  assert.throws(()=>s.publishReservedNativeRelease(owner,publish,x=>({...releasePermit(x),humanConfirmed:false}),fixtureQualityPolicy),e=>e.code==='FORBIDDEN');
+  const released=s.publishReservedNativeRelease(owner,publish,releasePermit,fixtureQualityPolicy);
   assert.equal(released.status,'PUBLISHED');
   assert.equal(released.productRef.version,'2.0.0');
   assert.deepEqual(s.publishReservedNativeRelease(owner,publish,()=>{throw Error('replay must not authorize')}),released);
@@ -148,7 +151,9 @@ test('N02 N03 CREATE and EXTEND require exact delegated change authority and exc
   const nextBaseline=s.baselineAgreement(bp,next.req,permit,allow,delegate);
   s.handoffComponent(bp,{demandId:'extend-c',componentId:component.id,agreementHash:nextBaseline.contentHash,expectedRevision:6,commandId:'handoff-c',idempotencyKey:'handoff-c'},({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'handoff',ownerRole:'DATA_OWNER'}));
   const thirdPrepared=s.prepareReservedNativeRelease(owner,{productRef:third,demandId:'extend-c',agreementHash:nextBaseline.contentHash});
-  const thirdRelease=s.publishReservedNativeRelease(owner,{productRef:third,demandId:'extend-c',agreementHash:nextBaseline.contentHash,subjectHash:thirdPrepared.subjectHash},releasePermit);
+  const thirdCommand={productRef:third,demandId:'extend-c',agreementHash:nextBaseline.contentHash,subjectHash:thirdPrepared.subjectHash};
+  await recordFixtureQuality(s,owner,thirdCommand);
+  const thirdRelease=s.publishReservedNativeRelease(owner,thirdCommand,releasePermit,fixtureQualityPolicy);
   assert.equal(s.getNativeActiveHead(owner,third).productRef.version,'3.0.0');
   assert.deepEqual(s.getNativeRelease(owner,target),released);
   assert.deepEqual(s.publishReservedNativeRelease(owner,publish,()=>{throw Error('old replay must not authorize')}),released);
@@ -178,7 +183,7 @@ test('N02 N03 CREATE and EXTEND require exact delegated change authority and exc
 test('agent product gateway derives project from assigned demand, not model input',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'native-product-gateway-')),path=join(dir,'db.sqlite');
  const s=createSqliteDemandStore(path);
- const release=setup(s);
+ const release=await setup(s);
  const business={tenantId:'a',actorId:'requester',roles:['BUSINESS'],projectIds:['p1','p2']};
  s.submit(business,{demandId:'d1',commandId:'s',idempotencyKey:'s',payload:{title:'Renewal',projectId:'p1',intake:{message:'Renewal',sourceRefs:[],attachments:[]}}});
  s.advance(bp,{demandId:'d1',commandId:'a',idempotencyKey:'a',expectedRevision:1,payload:{next:'ANALYZING'}});
