@@ -10,6 +10,8 @@ import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
 import {validateNativeContracts,nativeDocumentHash} from './native-contracts.mjs'
 import {validateDomainArtifact} from './domain-artifacts.mjs'
 import {verifyCandidate} from './evidence-verification.mjs'
+import {checkEvidenceObligations} from './obligation-check.mjs'
+import {checkCounterevidenceReview} from './counterevidence-review.mjs'
 const validText = x => typeof x === 'string' && x.trim().length > 0
 const object = x => x !== null && typeof x === 'object' && !Array.isArray(x)
 const natural = x => Number.isSafeInteger(x) && x > 0
@@ -50,7 +52,7 @@ function exactAnswerRole(principal) {
  * - do not allow raw user/model SQL through query().
  * This adapter is not deployable without that real, tested infrastructure.
  */
-export function createReviewGateway({authenticate,runTransaction,verifier}={}) {
+export function createReviewGateway({authenticate,runTransaction,verifier,authorizeResolution}={}) {
  if(typeof authenticate!=='function'||typeof runTransaction!=='function')fail('ADAPTER_REQUIRED')
  async function invoke(hostContext, requiredRole, statement, parameters, validateResponse, pinnedPrincipal) {
   // Identity is always taken from a trusted host callback. Never from params.
@@ -71,7 +73,77 @@ export function createReviewGateway({authenticate,runTransaction,verifier}={}) {
    return payload
   })
  }
+ const decisionSnapshot=async(context,demandId,issueId,decisionId=null)=>{
+  const raw=await invoke(context,'DATA_BP','SELECT workbench.issue_review_snapshot($1,$2,$3) AS payload',[demandId,issueId,decisionId],(p,principal)=>{
+   if(!object(p.subject)||p.subject.tenantId!==principal.tenantId||p.subject.demandId!==demandId||p.subject.issue?.id!==issueId||!natural(p.subject.aggregateRevision)||!Array.isArray(p.subject.evidence)||!Array.isArray(p.subject.requests))fail('INVALID_DB_RESPONSE')
+  })
+  const {subject,review}=raw
+  const current={...subject,obligationCheck:subject.obligationSet?checkEvidenceObligations({obligations:subject.obligationSet.obligations,evidence:subject.evidence,intentRevision:subject.issue.intentRevision}):null}
+  return {raw:subject,subject:current,subjectHash:nativeDocumentHash(current),review}
+ }
+ const reviewEligibility=({subject,review},decisionId,issueId)=>{
+  if(!review||review.decisionId!==decisionId)fail('NOT_FOUND')
+  const blockers=[]
+  if(review.choice!=='ACCEPT')blockers.push('REVIEW_REJECTED')
+  const {aggregateRevision:before,...old}=review.subject
+  const {aggregateRevision:after,...current}=subject
+  if(after!==before+1||nativeDocumentHash(old)!==nativeDocumentHash(current)||nativeDocumentHash(review.subject)!==review.subjectHash)blockers.push('STALE_CONFIRMATION')
+  if(!subject.obligationCheck?.allMatched)blockers.push('OBLIGATIONS_UNSATISFIED')
+  if(subject.requests.some(x=>x.status==='OPEN'))blockers.push('COLLABORATION_PENDING')
+  if(subject.evidence.some(e=>e.intentRevision===subject.issue.intentRevision&&e.outcome==='FAIL')&&!checkCounterevidenceReview({evidence:subject.evidence,intentRevision:subject.issue.intentRevision,obligations:subject.obligationSet?.obligations??[],dispositions:review.counterevidenceDispositions??[]}).allAddressed)blockers.push('NEGATIVE_EVIDENCE_REVIEW_REQUIRED')
+  return {decisionId,issueId,blockers,reviewEligible:blockers.length===0,authorized:false,canResolve:false}
+ }
+ const reviewWrite=(context,r,operation,body,computed={})=>invoke(context,'DATA_BP','SELECT workbench.write_issue_review($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb) AS payload',[r.demandId,r.expectedRevision,r.commandId,r.idempotencyKey,operation,body,computed])
  return {
+  async prepareIssueDecision(context,r){
+   validCommand(r,['demandId','issueId'])
+   const {subject,subjectHash}=await decisionSnapshot(context,r.demandId,r.issueId)
+   return {subject,subjectHash,authorized:false}
+  },
+  async saveIssueObligations(context,r){
+   validCommand(r,['demandId','issueId','commandId','idempotencyKey'])
+   if(!natural(r.expectedRevision))fail('INVALID_INPUT')
+   try{checkEvidenceObligations({obligations:r.obligations,evidence:[],intentRevision:1})}catch{fail('INVALID_INPUT')}
+   const obligations=r.obligations.map(({id,sourceId,sourceRevision,method,rule})=>({id,sourceId,sourceRevision,method,...(rule===undefined?{}:{rule})}))
+   return reviewWrite(context,r,'OBLIGATIONS',{issueId:r.issueId,obligations})
+  },
+  async recordIssueReview(context,r){
+   validCommand(r,['demandId','issueId','commandId','idempotencyKey','decisionId','subjectHash','reason'])
+   if(!natural(r.expectedRevision)||!['ACCEPT','REJECT'].includes(r.choice))fail('INVALID_INPUT')
+   const body={issueId:r.issueId,decisionId:r.decisionId,subjectHash:r.subjectHash,choice:r.choice,reason:r.reason}
+   if(Object.hasOwn(r,'counterevidenceDispositions')){
+    if(!Array.isArray(r.counterevidenceDispositions))fail('INVALID_COUNTEREVIDENCE_REVIEW')
+    body.counterevidenceDispositions=structuredClone(r.counterevidenceDispositions)
+   }
+   const current=await decisionSnapshot(context,r.demandId,r.issueId)
+   if(current.subjectHash!==r.subjectHash||current.subject.aggregateRevision!==r.expectedRevision)fail('STALE_CONFIRMATION')
+   const {subject}=current
+   if(body.counterevidenceDispositions&&(r.choice!=='ACCEPT'||!checkCounterevidenceReview({evidence:subject.evidence,intentRevision:subject.issue.intentRevision,obligations:subject.obligationSet?.obligations??[],dispositions:body.counterevidenceDispositions}).allAddressed))fail('INVALID_COUNTEREVIDENCE_REVIEW')
+   return reviewWrite(context,r,'REVIEW',body,{raw:current.raw,subject})
+  },
+  async inspectReviewedResolution(context,r){
+   validCommand(r,['demandId','issueId','decisionId'])
+   return reviewEligibility(await decisionSnapshot(context,r.demandId,r.issueId,r.decisionId),r.decisionId,r.issueId)
+  },
+  async resolveReviewedIssue(context,r){
+   validCommand(r,['demandId','issueId','decisionId','commandId','idempotencyKey'])
+   if(!natural(r.expectedRevision))fail('INVALID_INPUT')
+   const current=await decisionSnapshot(context,r.demandId,r.issueId,r.decisionId)
+   if(current.subject.aggregateRevision!==r.expectedRevision)fail('REVISION_CONFLICT')
+   if(!reviewEligibility(current,r.decisionId,r.issueId).reviewEligible)fail('ISSUE_GATE_REQUIRED')
+   if(typeof authorizeResolution!=='function')fail('CAPABILITY_UNAVAILABLE')
+   const principal=structuredClone(verifyPrincipal(await authenticate(context)))
+   roleFor(principal,'DATA_BP')
+   if(principal.tenantId!==current.subject.tenantId||principal.actorId!==current.review.actorId)fail('FORBIDDEN')
+   const reviewHash=nativeDocumentHash(current.review)
+   const proof=await authorizeResolution(structuredClone({principal,decisionId:r.decisionId,subject:current.subject,subjectHash:current.subjectHash,review:current.review,reviewHash}))
+   if(!proof||proof.actorId!==principal.actorId||proof.decisionId!==r.decisionId||proof.subjectHash!==current.subjectHash||proof.reviewHash!==reviewHash||proof.humanConfirmed!==true||proof.sourcesCurrent!==true||!validText(proof.authorizationId))fail('FORBIDDEN')
+   return reviewWrite(context,r,'RESOLVE',{issueId:r.issueId,decisionId:r.decisionId},{raw:current.raw,review:current.review,subjectHash:current.subjectHash,reviewHash,authorizationId:proof.authorizationId})
+  },
+  async getIssueReview(context,r){
+   validCommand(r,['demandId','decisionId'])
+   return invoke(context,'DATA_BP','SELECT workbench.get_issue_review($1,$2) AS payload',[r.demandId,r.decisionId])
+  },
   async submitDemand(hostContext,request) {
    validCommand(request,['demandId','title','commandId','idempotencyKey'])
    if(!object(request.intake)||!validText(request.intake.message)
