@@ -1,8 +1,13 @@
 /** Host composition entry. The deployment owns enterprise identity and policy inputs. */
 import type { Context } from '@deepseek-ai/cordis'
 import { createSqliteReviewGateway, type GatewayOptions, type SqliteReviewGateway } from './sqlite-gateway.mjs'
-import { createDataOSAuthority } from './dataos-authority.ts'
+import { createDataOSAuthority, type DataOSAuthority } from './dataos-authority.ts'
+import { readPortFrame } from './dataos-port-reader.ts'
 import DataOSRemote from './dataos-remote.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context { dataosHostAuthority: DataOSAuthority }
+}
 
 export const name = 'dataos-host'
 export const inject = ['typert']
@@ -21,6 +26,10 @@ export function apply(ctx: Context, options: HostOptions): void {
     return sqlite
   })
   ctx.effect(() => () => { authority.close(); sqlite?.close() }, 'dataos: host authority lifetime')
-  ctx.provide('dataosAuthority', authority)
+  ctx.provide('dataosHostAuthority', authority)
+  ctx.provide('dataosAuthority', {
+    lease: peer => authority.lease(peer),
+    readPort: (context, request, signal) => readPortFrame(authority.gateway, context, request, signal),
+  })
   ctx.plugin(DataOSRemote)
 }
