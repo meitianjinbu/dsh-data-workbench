@@ -78,3 +78,23 @@ export async function executeContractQuality(plan,adapter,{signal}={}){
  const evidence={version:1,planHash,contractId:pinned.contractId,contractVersion:pinned.contractVersion,contractHash:pinned.contractHash,sourceRef:pinned.sourceRef,results,status,authorized:false}
  return {...evidence,evidenceHash:nativeDocumentHash(evidence)}
 }
+
+// Recheck persisted evidence against the exact compiled native rules. Never infer
+// PASS from an adapter's status field, a subset of results or a caller's hash alone.
+export function validateContractQualityEvidence(plan,evidence){
+ if(!evidence||typeof evidence!=='object')fail('INVALID_QUALITY_EVIDENCE')
+ const {evidenceHash,...body}=evidence
+ if(nativeDocumentHash(body)!==evidenceHash||evidence.version!==1||evidence.authorized!==false||evidence.planHash!==plan.planHash||evidence.contractId!==plan.contractId||evidence.contractVersion!==plan.contractVersion||evidence.contractHash!==plan.contractHash||nativeDocumentHash(evidence.sourceRef)!==nativeDocumentHash(plan.sourceRef)||!Array.isArray(evidence.results)||evidence.results.length!==plan.rules.length)fail('INVALID_QUALITY_EVIDENCE')
+ for(const [i,r] of evidence.results.entries()){
+  const rule=plan.rules[i]
+  if(r.ruleHash!==rule.ruleHash||r.path!==rule.path)fail('INVALID_QUALITY_EVIDENCE')
+  if(r.status==='ERROR'){
+   if(r.errorCode!=='RULE_EXECUTION_FAILED')fail('INVALID_QUALITY_EVIDENCE')
+   continue
+  }
+  if(r.operator!==rule.operator||nativeDocumentHash(r.threshold)!==nativeDocumentHash(rule.threshold)||!number(r.actual)||!text(r.executionRef)||r.status!==(compare(rule.operator,r.actual,rule.threshold)?'PASS':'FAIL'))fail('INVALID_QUALITY_EVIDENCE')
+ }
+ const status=evidence.results.some(r=>r.status==='ERROR')?'ERROR':evidence.results.some(r=>r.status==='FAIL')?'FAIL':'PASS'
+ if(evidence.status!==status)fail('INVALID_QUALITY_EVIDENCE')
+ return status
+}
