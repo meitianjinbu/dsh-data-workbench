@@ -26,3 +26,48 @@ test('G07 explicitly reviewed failed alternative remains immutable and cannot au
  assert.equal(checkCounterevidenceReview({...input,dispositions:[disposition,disposition]}).allAddressed,false);
  assert.equal(evidence[0].outcome,'FAIL');
 });
+
+test('G07 SQLite review preserves rejected alternative, binds disposition to authorization, and resolves only after typed verification',async()=>{
+ const {createSqliteDemandStore}=await import('../src/sqlite-commands.mjs');
+ const store=createSqliteDemandStore(':memory:');
+ const business={tenantId:'a',actorId:'user',roles:['BUSINESS'],projectIds:['p1']};
+ const bp={tenantId:'a',actorId:'bp',roles:['DATA_BP'],projectIds:['p1']};
+ const cmd=(key,expectedRevision,extra={})=>({demandId:'d1',issueId:'grain',commandId:key,idempotencyKey:key,expectedRevision,...extra});
+ const rejects=(code,fn)=>assert.throws(fn,e=>e.code===code);
+ try{
+  store.submit(business,{demandId:'d1',commandId:'submit',idempotencyKey:'submit',payload:{title:'Account count',projectId:'p1',intake:{message:'Count renewal accounts',sourceRefs:[],attachments:[]}}});
+  store.advance(bp,cmd('claim',1,{payload:{next:'ANALYZING'}}));
+  const intent=store.saveIntentDraft(bp,cmd('intent',2,{intent:{goal:'Account count',consumptionRequirements:[{scenario:'Sales'}]}}));
+  store.reportIssueDraft(bp,cmd('issue',3,{question:'Correct account grain?',intentRevision:1,intentHash:intent.contentHash}));
+  store.advanceIssue(bp,cmd('investigate',4,{expectedIssueRevision:1,next:'INVESTIGATING',reason:'Compare rules'}));
+  store.advanceIssue(bp,cmd('verify',5,{expectedIssueRevision:2,next:'VERIFYING',reason:'Verify alternatives'}));
+  const observe=(id,rev,rule,outcome)=>store.verifyIssueEvidence(bp,cmd(id,rev,{evidenceId:id,candidate:{sourceId:'contracts',revision:1,locator:'fixture:contracts',assurance:'RETRIEVED_NOT_VERIFIED',rule}}),async()=>({access:'ALLOW',sourceId:'contracts',revision:1,independent:true,method:'fixture-check',locator:'fixture:contracts',rule,outcome}));
+  const failed=await observe('raw',6,'RAW_ROWS','FAIL');
+  const passed=await observe('corrected',7,'LATEST_ACTIVE_ACCOUNTS','PASS');
+  const set=store.saveIssueObligations(bp,cmd('obligations',8,{obligations:[obligation]}));
+  assert.equal(set.obligations[0].rule,good.rule);
+  const subject=store.prepareIssueDecision(bp,'d1','grain');
+  assert.equal(subject.subject.obligationCheck.allMatched,true);
+  const review=cmd('review',9,{decisionId:'review',subjectHash:subject.subjectHash,choice:'ACCEPT',reason:'Reviewed actual alternatives'});
+  store.recordIssueReview(bp,review);
+  assert.ok(store.inspectReviewedResolution(bp,'d1','grain','review').blockers.includes('NEGATIVE_EVIDENCE_REVIEW_REQUIRED'));
+  const fresh=store.prepareIssueDecision(bp,'d1','grain');
+  const actual={...disposition,rejectedEvidenceHash:failed.contentHash,replacementEvidenceHash:passed.contentHash};
+  const reviewed=cmd('review2',10,{decisionId:'review2',subjectHash:fresh.subjectHash,choice:'ACCEPT',reason:'Reviewed actual alternatives',counterevidenceDispositions:[actual]});
+  rejects('INVALID_COUNTEREVIDENCE_REVIEW',()=>store.recordIssueReview(bp,{...reviewed,counterevidenceDispositions:[{...actual,replacementEvidenceHash:'wrong'}]}));
+  rejects('FORBIDDEN',()=>store.recordIssueReview(business,reviewed));
+  const recorded=store.recordIssueReview(bp,reviewed);
+  assert.deepEqual(recorded.counterevidenceDispositions,[actual]);
+  assert.equal(recorded.authorized,false);
+  assert.equal(store.inspectReviewedResolution(bp,'d1','grain','review2').reviewEligible,true);
+  const resolution=cmd('resolve',11,{decisionId:'review2'});
+  const permit=({principal,subjectHash,decisionId})=>({actorId:principal.actorId,subjectHash,decisionId,humanConfirmed:true,sourcesCurrent:true,authorizationId:'fixture-confirmation'});
+  rejects('FORBIDDEN',()=>store.resolveReviewedIssue(bp,resolution,permit));
+  const result=store.resolveReviewedIssue(bp,resolution,x=>({...permit(x),reviewHash:x.reviewHash}));
+  assert.equal(result.status,'RESOLVED');
+  assert.ok(result.resolution.reviewHash);
+  assert.deepEqual(store.getIssueReview(bp,'d1','review2'),recorded);
+  assert.deepEqual(store.listIssueEvidence(bp,'d1','grain').map(e=>e.outcome).sort(),['FAIL','PASS']);
+  assert.deepEqual(store.resolveReviewedIssue(bp,resolution,()=>{throw Error('must replay')}),result);
+ }finally{store.close()}
+});
