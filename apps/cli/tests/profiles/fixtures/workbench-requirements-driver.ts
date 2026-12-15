@@ -29,6 +29,7 @@ try {
       getAgreementDraft(request:unknown):Promise<unknown>
       claim(request:unknown):Promise<unknown>
       bindDemandSession(request:unknown):Promise<unknown>
+      getDemandSession(request:unknown):Promise<unknown>
       recoverLiveSessions():Promise<unknown>
       getCollaboration(request:unknown):Promise<unknown>
       answerCollaboration(request:unknown):Promise<unknown>
@@ -248,7 +249,7 @@ try {
           if(!agent)throw Error('Missing BP agent')
           const inserted=agent.session.snapshotEvents().filter(e=>e.type==='agent/inbox/spliced').flatMap(e=>e.data.inserted).filter(m=>m.id.startsWith('workbench-resume:'))
           const history=await agent.session.readEvents()
-          const saved=history.filter(e=>e.type==='assistant/message').flatMap(e=>e.data.message.content).filter(b=>b.type==='tool-call'&&b.name==='agreement_save_draft').map(b=>JSON.parse(JSON.parse(b.arguments).requestJson))
+          const saved=history.filter(e=>e.type==='assistant/message').flatMap(e=>e.data.message.content).flatMap(b=>b.type==='tool-call'&&b.name==='agreement_save_draft'?[JSON.parse(JSON.parse(b.arguments).requestJson)]:[])
           if(!saved.some(r=>r.commandId==='draft-after-answer'&&r.components[0].specification.scope==='Sales'))throw Error('Agent did not apply business answer')
           const latest=await invoke('demand_load_state',{demandId})
           process.stdout.write('WORKBENCH_SAME_STORE '+JSON.stringify({first,replay,count:inserted.length,status:latest.issues[0]?.status,revision:latest.demand.revision})+'\n')
@@ -270,7 +271,7 @@ try {
           const candidate=ctx.agents.list().find(a=>a.session.id===binding.sessionId)
           if(candidate){clearTimeout(timer);dispose();resolve(candidate)}
         }
-        const dispose=ctx.on('agent/created',check)
+        const dispose=ctx.on('agent/created',()=>{check();return undefined})
         check()
       })
       await agent.whenIdle()
@@ -298,7 +299,7 @@ try {
             if(block.type==='tool-call'){
               let demandId:string|undefined
               try{demandId=JSON.parse(block.arguments).demandId}catch{}
-              calls.push({name:block.name,demandId})
+              calls.push({name:block.name,...(demandId===undefined?{}:{demandId})})
             }
           }
         }
@@ -332,8 +333,9 @@ try {
           const replay=await host.start()
           await host.close()
           const inserted=agent.session.snapshotEvents().filter(e=>e.type==='agent/inbox/spliced').flatMap(e=>e.data.inserted).filter(m=>m.id.startsWith('workbench-resume:'))
-          if(inserted.length!==1)throw Error('Expected one recovery event')
-          eventId=inserted[0].id.slice('workbench-resume:'.length)
+          const firstInserted=inserted[0]
+          if(inserted.length!==1||!firstInserted)throw Error('Expected one recovery event')
+          eventId=firstInserted.id.slice('workbench-resume:'.length)
           const state=await gateway.loadDemandState(bp,{demandId})
           process.stdout.write('WORKBENCH_COLLABORATION '+JSON.stringify({before,first,replay,status:state.issues[0]?.status})+'\n')
         }finally{gateway.close()}
