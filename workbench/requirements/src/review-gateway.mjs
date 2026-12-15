@@ -7,7 +7,8 @@
  * execution is exposed. Identity claims in request payloads are ignored.
  */
 import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
-import {validateNativeContracts} from './native-contracts.mjs'
+import {validateNativeContracts,nativeDocumentHash} from './native-contracts.mjs'
+import {validateDomainArtifact} from './domain-artifacts.mjs'
 const validText = x => typeof x === 'string' && x.trim().length > 0
 const object = x => x !== null && typeof x === 'object' && !Array.isArray(x)
 const natural = x => Number.isSafeInteger(x) && x > 0
@@ -28,6 +29,13 @@ function verifyPrincipal(principal) {
    ||!principal.roles.every(validText))fail('UNAUTHENTICATED')
  return principal
 }
+function validateArtifactResponse(payload,principal,demandId,kind,id,revision,expectedHash){
+ let document
+ try{document=validateDomainArtifact(kind,payload.document,{tenantId:principal.tenantId,demandId})}catch{fail('INVALID_DOMAIN_ARTIFACT')}
+ if(payload.kind!==kind||document.id!==id||document.revision!==revision||payload.authorized!==false)fail('INVALID_DB_RESPONSE')
+ const contentHash=nativeDocumentHash(document)
+ if(payload.contentHash!==contentHash||(expectedHash!==undefined&&expectedHash!==contentHash))fail('ARTIFACT_HASH_MISMATCH')
+}
 function exactAnswerRole(principal) {
  const allowed=principal.roles.filter(role=>role==='BUSINESS'||role==='DATA_BP')
  if(allowed.length!==1)fail(allowed.length===0?'FORBIDDEN':'AMBIGUOUS_ROLE')
@@ -43,7 +51,7 @@ function exactAnswerRole(principal) {
  */
 export function createReviewGateway({authenticate,runTransaction}={}) {
  if(typeof authenticate!=='function'||typeof runTransaction!=='function')fail('ADAPTER_REQUIRED')
- async function invoke(hostContext, requiredRole, statement, parameters) {
+ async function invoke(hostContext, requiredRole, statement, parameters, validateResponse) {
   // Identity is always taken from a trusted host callback. Never from params.
   const principal=verifyPrincipal(await authenticate(hostContext))
   const role=requiredRole==='ANSWER'?exactAnswerRole(principal):roleFor(principal,requiredRole)
@@ -56,7 +64,9 @@ export function createReviewGateway({authenticate,runTransaction}={}) {
    await db.query("SELECT set_config('workbench.project_ids',$1,true) AS value",[JSON.stringify(Array.isArray(principal.projectIds)&&principal.projectIds.every(validText)?principal.projectIds:[])])
    const result=await db.query(statement,boundParameters)
    if(!Array.isArray(result?.rows)||!result.rows.length||!object(result.rows[0].payload))fail('INVALID_DB_RESPONSE')
-   return structuredClone(result.rows[0].payload)
+   const payload=structuredClone(result.rows[0].payload)
+   if(validateResponse)validateResponse(payload,principal,boundParameters)
+   return payload
   })
  }
  return {
@@ -83,6 +93,21 @@ export function createReviewGateway({authenticate,runTransaction}={}) {
     'SELECT workbench.open_analysis_review($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7) AS payload',
     [request.demandId,request.analysisId,request.expectedRevision,request.analysis,
      request.questions,request.commandId,request.idempotencyKey])
+  },
+  async saveDomainArtifact(hostContext,request){
+   validCommand(request,['demandId','commandId','idempotencyKey','kind'])
+   if(!natural(request.expectedRevision))fail('INVALID_INPUT')
+   return invoke(hostContext,'DATA_BP','SELECT workbench.save_domain_artifact($1,$2,$3,$4,$5,$6::jsonb,$7) AS payload',principal=>{
+    let document
+    try{document=validateDomainArtifact(request.kind,request.document,{tenantId:principal.tenantId,demandId:request.demandId})}catch{fail('INVALID_DOMAIN_ARTIFACT')}
+    return [request.demandId,request.expectedRevision,request.commandId,request.idempotencyKey,request.kind,document,nativeDocumentHash(document)]
+   },(payload,principal,params)=>validateArtifactResponse(payload,principal,params[0],params[4],params[5].id,params[5].revision,params[6]))
+  },
+  async getDomainArtifact(hostContext,request){
+   validCommand(request,['demandId','kind','id'])
+   if(!natural(request.revision))fail('INVALID_INPUT')
+   return invoke(hostContext,'DATA_BP','SELECT workbench.get_domain_artifact($1,$2,$3,$4) AS payload',[request.demandId,request.kind,request.id,request.revision],
+    (payload,principal,params)=>validateArtifactResponse(payload,principal,...params))
   },
   async saveIntentDraft(hostContext,request){
    validCommand(request,['demandId','commandId','idempotencyKey'])
