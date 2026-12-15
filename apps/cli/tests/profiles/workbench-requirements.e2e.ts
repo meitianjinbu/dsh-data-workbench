@@ -410,7 +410,7 @@ it('G09 native mock investigation produces complete candidate artifacts and nati
  const dir=await mkdtemp(join(tmpdir(),'workbench-formal-agent-'))
  try{
   let candidate:unknown
-  for(const phase of ['submit','bp-investigate','bp-formal-reopen','bp-formal-deliver','bp-delivery-reopen']){
+  for(const phase of ['submit','bp-investigate','bp-formal-reopen','bp-formal-deliver','bp-delivery-reopen','bp-consumption-feedback','bp-fulfillment-reopen']){
    const patch=join(dir,phase+'.patch.yml')
    await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db'),role:phase==='submit'?'BUSINESS':'DATA_BP',syntheticContext:true}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
    const {stdout}=await runLoaderSmoke({label:'workbench-formal-'+phase,tempDirPrefix:'workbench-formal-agent-run-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:120000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_INVESTIGATION:'1',WORKBENCH_EXPLICIT_SCOPE:'1',WORKBENCH_FORMAL_AGENT:'1'}})
@@ -446,12 +446,29 @@ it('G09 native mock investigation produces complete candidate artifacts and nati
     expect(delivered.baseline.nativeContracts).toEqual((candidate as {nativeContracts:unknown}).nativeContracts)
     expect(delivered.handoff).toMatchObject({authorized:true,status:'HANDED_OFF',developmentInput:{componentId:'dataset',target:'DATA',evidenceRefs:[{kind:'Evidence',id:'grain-corrected',revision:1}],decisionRefs:[{kind:'Decision',id:'formal-grain-review',revision:1}]}})
     candidate={baseline:delivered.baseline,handoff:delivered.handoff,review:delivered.review}
-   }else{
+   }else if(phase==='bp-delivery-reopen'){
     const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_DELIVERY_REOPEN '))
     expect(line).toBeDefined()
     const reopened=JSON.parse(line!.slice('WORKBENCH_DELIVERY_REOPEN '.length))
     expect(reopened).toEqual(candidate)
+   }else if(phase==='bp-consumption-feedback'){
+    const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_CONSUMPTION_FEEDBACK '))
+    expect(line).toBeDefined()
+    const feedback=JSON.parse(line!.slice('WORKBENCH_CONSUMPTION_FEEDBACK '.length))
+    expect(feedback.failed).toMatchObject({revision:1,componentStatus:'PASS',consumptionStatus:'FAIL',counterexamples:[{kind:'VALUE_MISMATCH',field:'renewalCustomers'}]})
+    expect(feedback.invalidations).toMatchObject([{componentId:'dataset',status:'INVALIDATED',verificationRevision:1}])
+    expect(feedback.repair).toMatchObject({componentId:'dataset',status:'HANDED_OFF',verificationRevision:1})
+    expect(feedback.passed).toMatchObject({revision:2,componentStatus:'PASS',consumptionStatus:'PASS',counterexamples:[]})
+    expect(feedback.fulfillment).toMatchObject({status:'FULFILLED',verificationRevision:2})
+    expect(feedback.baseline).toEqual((candidate as {baseline:unknown}).baseline)
+    candidate=feedback
+   }else{
+    const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_FULFILLMENT_REOPEN '))
+    expect(line).toBeDefined()
+    const reopened=JSON.parse(line!.slice('WORKBENCH_FULFILLMENT_REOPEN '.length))
+    const previous=candidate as {baseline:unknown;failed:unknown;passed:unknown;invalidations:unknown;fulfillment:unknown}
+    expect(reopened).toEqual({baseline:previous.baseline,verifications:[previous.failed,previous.passed],invalidations:previous.invalidations,fulfillment:previous.fulfillment,status:'FULFILLED'})
    }
   }
  }finally{await rm(dir,{recursive:true,force:true})}
-},600000)
+},840000)
