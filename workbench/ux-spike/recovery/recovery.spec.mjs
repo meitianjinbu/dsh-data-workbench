@@ -29,7 +29,7 @@ for(const id of Object.keys(names))test(id+' complete historical journey with re
  await expect(page.locator('#csDescription')).toBeVisible();
  expect(await page.evaluate(()=>JSON.stringify(cs()))).toBe(before);
  expect(await page.locator('#tabs .closetab').count()).toBe(tabs);
- await click(page,'生成字段候选');await click(page,'纳入草稿');await click(page,'验证');await click(page,'运行夹具检查');await click(page,'BP 确认候选');
+ await click(page,'生成字段候选');await click(page,'纳入草稿');await click(page,'验证');await click(page,'运行夹具检查');await expect(page.getByRole('region',{name:'原生校验证据'})).toContainText('业务规则（夹具）PASS');await click(page,'BP 确认候选');
  expect(await page.evaluate(()=>cs().reviewed===cs().revision)).toBe(true);
  await click(page,'返回当前工作');await role(page,'business');await click(page,'确认承诺');
  await role(page,'dev');await click(page,'模拟实现 / 局部修复');await role(page,'business');await click(page,'运行夹具检查');
@@ -69,5 +69,26 @@ test('three viewport layout, dirty draft and scoped graph lifecycle',async({page
  await click(page,'结构与语义');
  await expect(page.locator('#csDescription')).toHaveValue('未保存的独立字段草稿');
  expect(await page.evaluate(()=>cs().contract.schema[0].properties[1].description)).not.toBe('未保存的独立字段草稿');
+ expect(errors).toEqual([]);
+});
+
+test('native schema pass cannot authorize wrong semantic candidate; transport failure preserves work',async({page})=>{
+ const errors=await start(page);
+ await page.evaluate(()=>{recoveryProject('A01');fx.goal='测试目标';fx.route='extend';fx.answer='客户';fx.decision=true;render();switchRole('bp');csOpen()});
+ await page.locator('#csDescription').fill('合同粒度');
+ await click(page,'保存字段说明');await click(page,'验证');
+ await click(page,'运行夹具检查');
+ const evidence=page.getByRole('region',{name:'原生校验证据'});
+ await expect(evidence).toContainText('ODCS 原生结构PASS');
+ await expect(evidence).toContainText('业务规则（夹具）FAIL');
+ await click(page,'BP 确认候选');expect(await page.evaluate(()=>cs().reviewed)).toBe(null);
+ await page.route('**/spike/recovery-validation',route=>route.fulfill({status:503}));
+ await click(page,'运行夹具检查');await expect(evidence).toContainText('校验服务不可用');
+ expect(await page.evaluate(()=>cs().contract.schema[0].properties[1].description)).toBe('合同粒度');
+ await page.unroute('**/spike/recovery-validation');
+ await click(page,'Schema');await click(page,'生成字段候选');await click(page,'纳入草稿');await click(page,'验证');await click(page,'运行夹具检查');
+ await expect(evidence).toContainText('业务规则（夹具）PASS');await click(page,'BP 确认候选');
+ expect(await page.evaluate(()=>cs().reviewed===cs().revision)).toBe(true);
+ await page.screenshot({path:'recovery-native-validation.png'});
  expect(errors).toEqual([]);
 });
