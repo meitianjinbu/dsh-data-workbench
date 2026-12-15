@@ -6,6 +6,7 @@ import {validateNativeContracts,nativeDocumentHash} from './native-contracts.mjs
 import {validateFormalAgreement,deriveDevelopmentInput} from './formal-delivery.mjs'
 import {affectedComponents,unreadyDependencies} from './component-impact.mjs'
 import {checkEvidenceObligations} from './obligation-check.mjs'
+import {checkCounterevidenceReview} from './counterevidence-review.mjs'
 import { mayTransition } from './domain.mjs'
 /** Local relational storage for requirement commands. Not a production auth gateway. */
 import { DatabaseSync } from 'node:sqlite'
@@ -408,7 +409,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(currentRevision!==reviewRevision+1||hash(reviewed)!==hash(actual))blockers.push('STALE_CONFIRMATION')
         if(!current.obligationCheck?.allMatched)blockers.push('OBLIGATIONS_UNSATISFIED')
         if(current.requests.some(q=>q.status==='OPEN'))blockers.push('COLLABORATION_PENDING')
-        if(current.evidence.some(e=>e.intentRevision===current.issue.intentRevision&&e.outcome==='FAIL'))blockers.push('NEGATIVE_EVIDENCE_REVIEW_REQUIRED')
+        if(current.evidence.some(e=>e.intentRevision===current.issue.intentRevision&&e.outcome==='FAIL')&&!checkCounterevidenceReview({evidence:current.evidence,intentRevision:current.issue.intentRevision,obligations:current.obligationSet?.obligations??[],dispositions:decision.counterevidenceDispositions??[]}).allAddressed)blockers.push('NEGATIVE_EVIDENCE_REVIEW_REQUIRED')
         return {decisionId,issueId,blockers,reviewEligible:blockers.length===0,authorized:false,canResolve:false}
     }
     const artifactRow=(d,ref)=>{
@@ -870,7 +871,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
           const intentRevision=current.subject.issue.intentRevision
           try{checkEvidenceObligations({obligations:r.obligations,evidence:[],intentRevision})}catch{fail('INVALID_INPUT')}
-          const obligations=r.obligations.map(({id,sourceId,sourceRevision,method})=>({id,sourceId,sourceRevision,method}))
+          const obligations=r.obligations.map(({id,sourceId,sourceRevision,method,rule})=>({id,sourceId,sourceRevision,method,...(rule===undefined?{}:{rule})}))
           const revision=(current.subject.obligationSet?.revision??0)+1
           const doc={revision,intentRevision,obligations,authorId:p.actorId,authorized:false}
           db.prepare('INSERT INTO issue_obligation_set VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.issueId,revision,JSON.stringify(doc))
@@ -886,7 +887,13 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           if(!text(r.decisionId)||!text(r.issueId)||!text(r.reason)||!['ACCEPT','REJECT'].includes(r.choice))fail('INVALID_INPUT')
           const current=decisionSubject(p,r.demandId,r.issueId)
           if(current.subjectHash!==r.subjectHash||d.revision!==r.expectedRevision)fail('STALE_CONFIRMATION')
-          const doc={decisionId:r.decisionId,subject:current.subject,subjectHash:current.subjectHash,choice:r.choice,reason:r.reason,actorId:p.actorId,recordedAt:new Date().toISOString(),authorized:false}
+          let counterevidenceDispositions
+          if(Object.hasOwn(r,'counterevidenceDispositions')){
+            const {evidence,issue,obligationSet}=current.subject
+            if(r.choice!=='ACCEPT'||!checkCounterevidenceReview({evidence,intentRevision:issue.intentRevision,obligations:obligationSet?.obligations??[],dispositions:r.counterevidenceDispositions}).allAddressed)fail('INVALID_COUNTEREVIDENCE_REVIEW')
+            counterevidenceDispositions=r.counterevidenceDispositions.map(({rejectedEvidenceId,rejectedEvidenceHash,replacementEvidenceId,replacementEvidenceHash,reason})=>({rejectedEvidenceId,rejectedEvidenceHash,replacementEvidenceId,replacementEvidenceHash,reason}))
+          }
+          const doc={decisionId:r.decisionId,subject:current.subject,subjectHash:current.subjectHash,choice:r.choice,reason:r.reason,actorId:p.actorId,recordedAt:new Date().toISOString(),authorized:false,...(counterevidenceDispositions?{counterevidenceDispositions}:{})}
           db.prepare('INSERT INTO issue_review_decision VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.issueId,r.decisionId,JSON.stringify(doc))
           event(d,'issue.review_recorded',r,{issueId:r.issueId,decisionId:r.decisionId,choice:r.choice,subjectHash:r.subjectHash})
           return doc
@@ -915,10 +922,14 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             if(!check.reviewEligible)fail('ISSUE_GATE_REQUIRED')
             const current=decisionSubject(p,r.demandId,r.issueId)
             if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
-            const proof=authorize(structuredClone({principal:p,decisionId:r.decisionId,...current}))
+            const reviewRow=db.prepare('SELECT document FROM issue_review_decision WHERE tenant_id=? AND demand_id=? AND issue_id=? AND decision_id=?').get(d.tenantId,d.demandId,r.issueId,r.decisionId)
+            const review=JSON.parse(reviewRow.document)
+            const reviewHash=nativeDocumentHash(review)
+            const proof=authorize(structuredClone({principal:p,decisionId:r.decisionId,...current,review,reviewHash}))
             if(!proof||proof.subjectHash!==current.subjectHash||proof.actorId!==p.actorId||proof.decisionId!==r.decisionId||proof.humanConfirmed!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId))fail('FORBIDDEN')
+            if(review.counterevidenceDispositions?.length&&proof.reviewHash!==reviewHash)fail('FORBIDDEN')
             const issue=current.subject.issue
-            const next={...issue,status:'RESOLVED',revision:issue.revision+1,resolution:{decisionId:r.decisionId,subjectHash:current.subjectHash,authorizationId:proof.authorizationId},authorized:true}
+            const next={...issue,status:'RESOLVED',revision:issue.revision+1,resolution:{decisionId:r.decisionId,subjectHash:current.subjectHash,authorizationId:proof.authorizationId,...(review.counterevidenceDispositions?.length?{reviewHash}:{})},authorized:true}
             db.prepare('UPDATE issue_draft SET document=? WHERE tenant_id=? AND demand_id=? AND issue_id=?').run(JSON.stringify(next),d.tenantId,d.demandId,issue.id)
             event(d,'issue.transitioned',r,{issueId:issue.id,from:issue.status,to:next.status,issueRevision:next.revision,decisionId:r.decisionId,authorizationId:proof.authorizationId})
             return next
