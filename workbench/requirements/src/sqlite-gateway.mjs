@@ -195,6 +195,9 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       const command = { ...envelope(request,{ next: request.next }), expectedRevision: request.expectedRevision }
       return store.advance(await identity(context,'DATA_BP'), command)
     },
+    async listDemandTasks(context,request={}) {
+      return store.listDemandTasks(await identity(context),structuredClone(request))
+    },
     async getDemand(context, request) {
       requestFields(request,['demandId'])
       const id = request.demandId
