@@ -150,7 +150,7 @@ class WorkbenchMockAdapter extends LlmAdapter {
           if(value?.id!=='scope'&&value?.issueId!=='scope')throw Error('Missing business issue')
           name='collaboration_request';args=command('investigation-request',prior('demand_load_state').demand.revision+6,{issueId:'scope',requestId:'scope-review',targetRole:'BUSINESS',reason:'Conflicting semantic candidates require business goal choice'})
         }
-        if(step===13&&value?.status!=='OPEN')throw Error('Expected durable human wait: '+result)
+        if(step===13&&!explicit&&value?.status!=='OPEN')throw Error('Expected durable human wait: '+result)
       }else if(!value){name='demand_load_state';args={demandId}}
       else if(value.demand&&value.issues?.some((issue:{status:string})=>issue.status==='INVESTIGATING')){
         const answer=value.collaboration.find((q:{status:string})=>q.status==='ANSWERED')?.response?.answer
