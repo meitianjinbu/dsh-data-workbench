@@ -844,6 +844,42 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     }
     return {
       ...domain,
+      discoverNativeProductCandidates(p,r,authorizeCandidate,authorizePublished){return transaction(()=>{
+        consumptionScope(p,r?.projectId,authorizeCandidate)
+        if(!text(r.demandId))fail('INVALID_INPUT')
+        const d=storage.getDemand(p.tenantId,r.demandId)
+        if(!d||d.bpId!==p.actorId||d.projectId!==r.projectId)fail('FORBIDDEN')
+        if(r.query!==undefined&&(!text(r.query)||r.query.length>256))fail('INVALID_INPUT')
+        const limit=r.limit??20
+        if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('INVALID_INPUT')
+        const query=r.query?.trim().toLowerCase(),result=[]
+        const rows=db.prepare("SELECT n.* FROM native_revision n WHERE n.tenant_id=? AND n.kind='DataProduct' AND NOT EXISTS(SELECT 1 FROM native_release r WHERE r.tenant_id=n.tenant_id AND r.native_id=n.native_id AND r.version=n.version) ORDER BY n.native_id,n.version").all(p.tenantId)
+        for(const row of rows){
+          const productRef={kind:'DataProduct',domainId:row.domain_id,id:row.native_id,version:row.version,contentHash:row.content_hash}
+          const proof=authorizeCandidate(structuredClone({principal:p,projectId:r.projectId,demandId:r.demandId,productRef}))
+          if(proof?.decision!=='ALLOW'||proof.tenantId!==p.tenantId||proof.actorId!==p.actorId||proof.projectId!==r.projectId||proof.demandId!==r.demandId||!proof.productRef||nativeDocumentHash(proof.productRef)!==nativeDocumentHash(productRef))continue
+          if(activeReservation(p.tenantId,productRef.id))continue
+          const doc=readPublishedDocument(p.tenantId,productRef)
+          if(doc.deprecated===true||query&&![doc.id,doc.name,doc.description?.purpose].some(x=>text(x)&&x.toLowerCase().includes(query)))continue
+          const head=activeHead(p.tenantId,productRef.id)
+          if(head&&(typeof authorizePublished!=='function'||!head.profiles.some(q=>q.eligible&&publishedPortAllowed(p,r.projectId,head,q.portId,authorizePublished))))continue
+          // Candidate metadata grants the product identity and declared same-domain output
+          // port references only, not source data, contract SQL or upstream topology.
+          const outputPorts=[]
+          for(const port of doc.outputPorts??[]){
+            if(port.deprecated===true||!text(port.version)||!text(port.contractId)||!text(port.id))continue
+            const contract=db.prepare("SELECT domain_id,content_hash FROM native_revision WHERE tenant_id=? AND kind='DataContract' AND native_id=? AND version=?").get(p.tenantId,port.contractId,port.version)
+            if(!contract||contract.domain_id!==productRef.domainId)continue
+            const contractRef={kind:'DataContract',domainId:contract.domain_id,id:port.contractId,version:port.version,contentHash:contract.content_hash}
+            readPublishedDocument(p.tenantId,contractRef)
+            outputPorts.push({portId:port.id,contractRef})
+          }
+          if(!outputPorts.length)continue
+          result.push({productRef,baseProductRef:head?.productRef??null,baseReleaseHash:head?.subjectHash??null,action:head?'EXTEND':'CREATE',name:doc.name??doc.id,purpose:doc.description?.purpose??'',outputPorts,status:'CANDIDATE',authorized:false,dataAccessGranted:false})
+          if(result.length===limit)break
+        }
+        return result
+      })},
       discoverNativeProducts(p,r,authorize){return transaction(()=>{
         consumptionScope(p,r?.projectId,authorize)
         if(r.query!==undefined&&(!text(r.query)||r.query.length>256))fail('INVALID_INPUT')
