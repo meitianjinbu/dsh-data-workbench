@@ -1,10 +1,11 @@
 import type { AnalysisPluginDependencies, TrustedPrincipal } from './analysis-tool.ts'
 
-type Gateway = Record<string, (...args: any[]) => Promise<unknown>>
+type Method = 'discoverDemandProducts'|'resolveDemandProductPort'|'loadDemandState'|'getInitialIntake'|'saveIntentDraft'|'saveAgreementDraft'|'saveDomainArtifact'|'getDomainArtifact'|'reportIssueDraft'|'advanceIssue'|'requestIssueCollaboration'|'verifyIssueEvidence'
+type Gateway = Partial<Record<Method, (context:unknown,request:unknown,signal:AbortSignal)=>Promise<unknown>>>
 /** Explicit capability allowlist. Host resolves an opaque context for each call;
  * the model cannot select a gateway method or supply the context. */
 export function createNativeGatewayAdapter(gateway: Gateway, resolveContext: (actor: TrustedPrincipal, signal: AbortSignal)=>unknown | Promise<unknown>) {
-  async function invoke(method: string, actor: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal) {
+  async function invoke(method: Method, actor: TrustedPrincipal, request: Record<string,unknown>, signal: AbortSignal) {
     signal.throwIfAborted()
     const context=await resolveContext(actor,signal)
     signal.throwIfAborted()
@@ -13,8 +14,8 @@ export function createNativeGatewayAdapter(gateway: Gateway, resolveContext: (ac
     if(typeof handler!=='function')throw Error('GATEWAY_METHOD_UNAVAILABLE')
     return handler.call(gateway,context,request,signal)
   }
-  const command=(method:string)=>(actor:TrustedPrincipal,request:Record<string,unknown>,signal:AbortSignal)=>invoke(method,actor,request,signal)
-  const read=(method:string)=>async(actor:TrustedPrincipal,demandId:string,signal:AbortSignal)=>{
+  const command=(method:Method)=>(actor:TrustedPrincipal,request:Record<string,unknown>,signal:AbortSignal)=>invoke(method,actor,request,signal)
+  const read=(method:Method)=>async(actor:TrustedPrincipal,demandId:string,signal:AbortSignal)=>{
     const result=await invoke(method,actor,{demandId},signal)
     signal.throwIfAborted()
     return result
