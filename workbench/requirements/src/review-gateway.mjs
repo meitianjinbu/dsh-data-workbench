@@ -9,6 +9,7 @@
 import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
 import {validateNativeContracts,nativeDocumentHash} from './native-contracts.mjs'
 import {validateDomainArtifact} from './domain-artifacts.mjs'
+import {verifyCandidate} from './evidence-verification.mjs'
 const validText = x => typeof x === 'string' && x.trim().length > 0
 const object = x => x !== null && typeof x === 'object' && !Array.isArray(x)
 const natural = x => Number.isSafeInteger(x) && x > 0
@@ -49,11 +50,12 @@ function exactAnswerRole(principal) {
  * - do not allow raw user/model SQL through query().
  * This adapter is not deployable without that real, tested infrastructure.
  */
-export function createReviewGateway({authenticate,runTransaction}={}) {
+export function createReviewGateway({authenticate,runTransaction,verifier}={}) {
  if(typeof authenticate!=='function'||typeof runTransaction!=='function')fail('ADAPTER_REQUIRED')
- async function invoke(hostContext, requiredRole, statement, parameters, validateResponse) {
+ async function invoke(hostContext, requiredRole, statement, parameters, validateResponse, pinnedPrincipal) {
   // Identity is always taken from a trusted host callback. Never from params.
-  const principal=verifyPrincipal(await authenticate(hostContext))
+  const principal=structuredClone(verifyPrincipal(await authenticate(hostContext)))
+  if(pinnedPrincipal&&nativeDocumentHash(principal)!==nativeDocumentHash(pinnedPrincipal))fail('FORBIDDEN')
   const role=requiredRole==='ANSWER'?exactAnswerRole(principal):roleFor(principal,requiredRole)
   const boundParameters=typeof parameters==='function'?parameters(principal):parameters
   return runTransaction(async db=>{
@@ -93,6 +95,36 @@ export function createReviewGateway({authenticate,runTransaction}={}) {
     'SELECT workbench.open_analysis_review($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7) AS payload',
     [request.demandId,request.analysisId,request.expectedRevision,request.analysis,
      request.questions,request.commandId,request.idempotencyKey])
+  },
+  async verifyIssueEvidence(hostContext,request,signal){
+   signal?.throwIfAborted()
+   validCommand(request,['demandId','issueId','evidenceId','commandId','idempotencyKey'])
+   if(!natural(request.expectedRevision)||!object(request.candidate))fail('INVALID_INPUT')
+   const r=structuredClone(request)
+   const principal=structuredClone(verifyPrincipal(await authenticate(hostContext)))
+   roleFor(principal,'DATA_BP')
+   const body={issueId:r.issueId,evidenceId:r.evidenceId,candidate:r.candidate}
+   const params=[r.demandId,r.expectedRevision,r.commandId,r.idempotencyKey,body]
+   const checkEvidence=(payload,expected)=> {
+    if(payload.tenantId!==principal.tenantId||payload.demandId!==r.demandId||payload.issueId!==r.issueId||payload.evidenceId!==r.evidenceId||payload.authorized!==false||!natural(payload.intentRevision)||payload.assurance!=='INDEPENDENT_CHECK'||!['PASS','FAIL'].includes(payload.outcome)||payload.sourceId!==r.candidate.sourceId||payload.revision!==r.candidate.revision||payload.rule!==r.candidate.rule)fail('INVALID_DB_RESPONSE')
+    if(expected&&nativeDocumentHash(payload)!==nativeDocumentHash(expected))fail('INVALID_DB_RESPONSE')
+   }
+   const prepared=await invoke(hostContext,'DATA_BP','SELECT workbench.prepare_issue_evidence($1,$2,$3,$4,$5::jsonb) AS payload',params,p=>{
+    if(p.replayed===true)checkEvidence(p.evidence??{})
+    else if(p.replayed!==false||!natural(p.intentRevision))fail('INVALID_DB_RESPONSE')
+   },principal)
+   signal?.throwIfAborted()
+   if(prepared.replayed)return prepared.evidence
+   if(typeof verifier!=='function')fail('CAPABILITY_UNAVAILABLE')
+   const evidence=await verifyCandidate({candidate:r.candidate,principal:structuredClone(principal),demandId:r.demandId,verifier,signal})
+   signal?.throwIfAborted()
+   const expected={...evidence,evidenceId:r.evidenceId,issueId:r.issueId,intentRevision:prepared.intentRevision,authorized:false}
+   return invoke(hostContext,'DATA_BP','SELECT workbench.record_issue_evidence($1,$2,$3,$4,$5::jsonb,$6::jsonb) AS payload',[...params,evidence],p=>checkEvidence(p,expected),principal)
+  },
+  async listIssueEvidence(hostContext,request){
+   validCommand(request,['demandId','issueId'])
+   const payload=await invoke(hostContext,'DATA_BP','SELECT workbench.list_issue_evidence($1,$2) AS payload',[request.demandId,request.issueId],p=>{if(!Array.isArray(p.evidence))fail('INVALID_DB_RESPONSE')})
+   return payload.evidence
   },
   async reportIssueDraft(hostContext,request){
    validCommand(request,['demandId','issueId','commandId','idempotencyKey'])
