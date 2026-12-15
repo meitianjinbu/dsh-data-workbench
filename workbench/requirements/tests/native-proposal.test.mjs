@@ -35,3 +35,28 @@ test('proposal is not registry authority; exact BP review and owner approval reg
   assert.throws(()=>s.getNativeRelease(owner,proposal.subject.product.ref),e=>e.code==='NOT_FOUND')
  }finally{s.close()}
 })
+
+test('proposal inbox is scoped by assignment, project and domain and follows review lifecycle',()=>{
+ const s=createSqliteDemandStore(':memory:')
+ try{
+  s.submit(business,{demandId:'d',commandId:'s',idempotencyKey:'s',payload:{title:'Monthly review',projectId:'p',intake:{message:'Monthly account review',sourceRefs:[],attachments:[]}}})
+  s.advance(bp,{demandId:'d',commandId:'a',idempotencyKey:'a',expectedRevision:1,payload:{next:'ANALYZING'}})
+  const intent=s.saveIntentDraft(bp,{demandId:'d',commandId:'i',idempotencyKey:'i',expectedRevision:2,intent:{goal:'Monthly review',consumptionRequirements:[{scenario:'Sales'}]}})
+  const r={demandId:'d',proposalId:'new-product',commandId:'p',idempotencyKey:'p',expectedRevision:3,intentRevision:1,intentHash:intent.contentHash,domainId:'sales',product,contracts:[contract]}
+  const proposal=s.saveNativeProposal(bp,r)
+  assert.deepEqual(s.listNativeProposalTasks(bp,{}).items.map(x=>[x.proposalId,x.action,x.expectedRevision]),[['new-product','REVIEW',4]])
+  assert.deepEqual(s.listNativeProposalTasks(owner,{}).items,[])
+  assert.deepEqual(s.listNativeProposalTasks({...bp,actorId:'other'},{}).items,[])
+  assert.throws(()=>s.listNativeProposalTasks(business,{}),e=>e.code==='FORBIDDEN')
+  const review=s.reviewNativeProposal(bp,{demandId:'d',proposalId:r.proposalId,subjectHash:proposal.subjectHash,expectedRevision:4,commandId:'review',idempotencyKey:'review'},({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,authorizationId:'bp-review'}))
+  const items=s.listNativeProposalTasks(owner,{}).items
+  assert.equal(items.length,1)
+  assert.deepEqual(items[0],{demandId:'d',proposalId:'new-product',projectId:'p',domainId:'sales',productRef:proposal.subject.product.ref,subjectHash:proposal.subjectHash,reviewHash:review.reviewHash,expectedRevision:5,action:'APPROVE'})
+  assert.deepEqual(s.listNativeProposalTasks({...owner,domainIds:['finance']},{}).items,[])
+  assert.deepEqual(s.listNativeProposalTasks({...owner,projectIds:['other']},{}).items,[])
+  assert.deepEqual(s.listNativeProposalTasks({...owner,tenantId:'other'},{}).items,[])
+  assert.deepEqual(s.listNativeProposalTasks(bp,{}).items,[])
+  s.approveNativeProposal(owner,{demandId:'d',proposalId:r.proposalId,subjectHash:proposal.subjectHash,reviewHash:review.reviewHash,expectedRevision:5,commandId:'approve',idempotencyKey:'approve'},({principal,subjectHash,reviewHash})=>({actorId:principal.actorId,subjectHash,reviewHash,humanConfirmed:true,authorizationId:'owner-approval'}))
+  assert.deepEqual(s.listNativeProposalTasks(owner,{}).items,[])
+ }finally{s.close()}
+})
