@@ -62,6 +62,11 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       requestFields(request,['demandId','eventId','sessionId'])
       return store.acknowledgeResume(await identity(context,'DATA_BP'),request.demandId,request.eventId,request.sessionId)
     },
+    // Full baseline contains professional evidence snapshots; restrict to assigned BP.
+    async getAgreementBaseline(context,request) {
+      requestFields(request,['demandId'])
+      return store.getAgreementBaseline(await identity(context,'DATA_BP'),request.demandId)
+    },
     async getAgreementDraft(context,request) {
       requestFields(request,['demandId'])
       if(!Number.isInteger(request.revision)||request.revision<1)fail('INVALID_INPUT')
