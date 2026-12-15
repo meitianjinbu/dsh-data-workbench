@@ -13,6 +13,7 @@ interface LocalConfig {
   role?: 'BUSINESS' | 'DATA_BP'
   syntheticContext?: boolean
   syntheticProducts?: boolean
+  syntheticProposal?: boolean
 }
 interface LocalFixtureService {
   readonly mode: 'LOCAL_FIXTURE'
@@ -57,9 +58,12 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     if(config.syntheticProducts===true&&config.syntheticContext!==true)throw Error('INVALID_SYNTHETIC_PRODUCT_COMPOSITION')
     const products=role==='DATA_BP'&&config.syntheticProducts===true?await import('./fixture-native-products.mjs'):undefined
     if(products)await products.seedFixtureNativeProducts(config.databasePath)
+    if(config.syntheticProposal===true&&(config.syntheticContext!==true||config.syntheticProducts===true))throw Error('INVALID_SYNTHETIC_PROPOSAL_COMPOSITION')
+    const proposalPolicy=role==='DATA_BP'&&config.syntheticProposal===true?await import('./fixture-proposal-policy.mjs'):undefined
     const gateway = createSqliteReviewGateway({
       path: config.databasePath,
       authenticate: (context: unknown) => context === hostCapability ? principal : null,
+      ...(proposalPolicy?{authorizeProductMetadata:proposalPolicy.authorizeMetadata,authorizeProductChange:proposalPolicy.authorizeChange}:{}),
       ...(products?{authorizeProductMetadata:products.authorizeFixtureProductMetadata,authorizeCandidateMetadata:products.authorizeFixtureCandidateMetadata,authorizeProductChange:products.authorizeFixtureProductChange}:{}),
       ...(role==='DATA_BP'&&config.syntheticContext===true?{verifier:(await import('./fixture-verifier.mjs')).verifyFixtureSource,loadSourceMaterial:(await import('./fixture-source-material.mjs')).loadFixtureSourceMaterial}:{}),
     })
@@ -86,7 +90,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
           && actor.roles.length === 1 && actor.roles[0] === role ? hostCapability : null)
         const {loadDemandState,loadInitialIntake,verifyIssue,discoverDemandProducts,resolveDemandProductPort,discoverDemandProductCandidates,readDemandSourceFragment,...professional}=adapter
         // Only the explicit synthetic composition has a fixture oracle.
-        return role === 'DATA_BP' ? {loadDemandState,loadInitialIntake,...professional,...(products?{discoverDemandProducts,resolveDemandProductPort,discoverDemandProductCandidates}:{}),...(config.syntheticContext===true?{verifyIssue,readDemandSourceFragment}:{})} : {loadDemandState,loadInitialIntake}
+        return role === 'DATA_BP' ? {loadDemandState,loadInitialIntake,...professional,...(products?{discoverDemandProducts,resolveDemandProductPort,discoverDemandProductCandidates}:proposalPolicy?{discoverDemandProducts}:{}),...(config.syntheticContext===true?{verifyIssue,readDemandSourceFragment}:{})} : {loadDemandState,loadInitialIntake}
       })(),
     }))
     const {createResumeRecovery,createResumeWakeController} = await import('./resume-dispatch.mjs')
