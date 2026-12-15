@@ -18,6 +18,7 @@ export function createNativeGatewayAdapter(gateway: Gateway, resolveContext: (ac
     return result
   }
   return {
+    ...(typeof gateway.readDemandSourceFragment==='function'?{readDemandSourceFragment:command('readDemandSourceFragment')}:{}),
     ...(typeof gateway.discoverDemandProductCandidates==='function'?{discoverDemandProductCandidates:command('discoverDemandProductCandidates')}:{}),
     ...(typeof gateway.discoverDemandProducts==='function'?{discoverDemandProducts:command('discoverDemandProducts')}:{}),
     ...(typeof gateway.resolveDemandProductPort==='function'?{resolveDemandProductPort:command('resolveDemandProductPort')}:{}),
