@@ -1,18 +1,8 @@
 /** DataOS Host Remote. Explicit deployment authority is required; no local-owner fallback. */
 import type { Context } from '@deepseek-ai/cordis'
-import { Remote, TypertRemoteService, type PeerScope, type TypertResource } from '@deepseek-ai/dsh-typert-protocol'
+import { Remote, TypertRemoteService, type TypertResource } from '@deepseek-ai/dsh-typert-protocol'
 import { readPortFrame, type PortFrame, type PortRequest } from './dataos-port-reader.ts'
-import type { SqliteReviewGateway } from './sqlite-gateway.mjs'
-
-/** Host-only identity and invalidation integration owned by the deployment.
- * follow must subscribe before returning, including revocation/expiry/disconnect;
- * abort must wake a pending iterator. No identity comes from the wire.
- */
-export interface DataOSAuthority {
-  readonly gateway: Pick<SqliteReviewGateway, 'resolveDemandProductPort'>
-  contextFor(peer: PeerScope, request: PortRequest, signal: AbortSignal): Promise<unknown>
-  follow(peer: PeerScope, request: PortRequest, signal: AbortSignal): AsyncIterable<unknown>
-}
+import type { DataOSAuthority } from './dataos-authority.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -27,7 +17,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   }
 }
 
-/** Native Typert service, mounted by Cordis only with an explicit authority. */
+/** One native stream is bound to a single trusted authorization generation. */
 export default class DataOSRemote extends TypertRemoteService {
   static inject = ['typert', 'dataosAuthority']
   private readonly lifetime = new AbortController()
@@ -36,12 +26,10 @@ export default class DataOSRemote extends TypertRemoteService {
     super(ctx, 'dataosRemote', { namespace: 'dataos' })
     ctx.effect(() => () => this.lifetime.abort(), 'dataos: remote lifetime')
     ctx.effect(() => ctx.typert.resources.register('dataosDemand', { field: 'demandId' }), 'dataos: demand resource')
-    ctx.effect(() => ctx.typert.resources.register('dataosProduct', {
-      resolve: () => undefined,
-    }), 'dataos: product resource')
+    ctx.effect(() => ctx.typert.resources.register('dataosProduct', { resolve: () => undefined }), 'dataos: product resource')
   }
 
-  /** Read published metadata and follow the trusted authorization change feed. */
+  /** Read published metadata and clear it on any trusted authorization invalidation. */
   @Remote({ mode: 'stream', resources: {
     dataosDemand: (request: PortRequest) => request.demandId,
     dataosProduct: (request: PortRequest) => JSON.stringify([request.productRef.domainId, request.productRef.id]),
@@ -51,28 +39,32 @@ export default class DataOSRemote extends TypertRemoteService {
     if (!peer) { yield { status: 'unavailable' }; return }
     const lifetime = AbortSignal.any([signal, peer.signal, this.lifetime.signal])
     const authority = this.ctx.dataosAuthority
+    const lease = authority.lease(peer)
+    if (!lease) { yield { status: 'unavailable' }; return }
+    const generation = AbortSignal.any([lifetime, lease.signal])
+    let wake: (() => void) | undefined
+    const invalidated = new Promise<PortFrame>(resolve => {
+      wake = () => resolve({ status: 'unavailable' })
+      if (generation.aborted) wake()
+      else generation.addEventListener('abort', wake, { once: true })
+    })
     try {
-      const notices = authority.follow(peer, request, lifetime)[Symbol.asyncIterator]()
-      try {
-        while (!lifetime.aborted) {
-          const context = await authority.contextFor(peer, request, lifetime)
-          const frame = await readPortFrame(authority.gateway, context, request, lifetime)
-          lifetime.throwIfAborted()
-          yield frame
-          if (frame.status === 'unavailable') return
-          const notice = await notices.next()
-          if (lifetime.aborted) return
-          // Clear before rechecking: a change is not a renewed grant.
-          yield { status: 'unavailable' }
-          if (notice.done) return
-          // A new resource subscription is required after invalidation.
-          return
-        }
-      } finally {
-        await notices.return?.()
+      const frame = await Promise.race([
+        invalidated,
+        readPortFrame(authority.gateway, lease.context, request, generation),
+      ])
+      if (lifetime.aborted) return
+      if (generation.aborted || frame.status === 'unavailable') {
+        yield { status: 'unavailable' }
+        return
       }
+      yield frame
+      await invalidated
+      if (!lifetime.aborted) yield { status: 'unavailable' }
     } catch {
       if (!lifetime.aborted) yield { status: 'unavailable' }
+    } finally {
+      if (wake) generation.removeEventListener('abort', wake)
     }
   }
 }
