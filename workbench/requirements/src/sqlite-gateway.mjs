@@ -6,7 +6,7 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const text = value => typeof value === 'string' && value.trim().length > 0
 const fail = code => { throw new ReviewGatewayError(code) }
 
-export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment } = {}) {
+export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata } = {}) {
   if (typeof authenticate !== 'function') fail('ADAPTER_REQUIRED')
   const store = createSqliteDemandStore(path)
   async function identity(context, role) {
@@ -24,6 +24,17 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       demandId: request.demandId, payload }
   }
   return {
+    // Project-scoped metadata only. Host policy is injected, never supplied by AI.
+    async discoverNativeProducts(context,request){
+      requestFields(request,['projectId'])
+      const r=structuredClone(request)
+      return store.discoverNativeProducts(await identity(context,'DATA_BP'),{projectId:r.projectId,query:r.query,limit:r.limit},authorizeProductMetadata)
+    },
+    async resolvePublishedPort(context,request){
+      requestFields(request,['projectId','portId','releaseHash'])
+      const r=structuredClone(request)
+      return store.resolvePublishedPort(await identity(context,'DATA_BP'),{projectId:r.projectId,productRef:r.productRef,portId:r.portId,releaseHash:r.releaseHash},authorizeProductMetadata)
+    },
     async submitDemand(context, request) {
       requestFields(request, ['demandId','title','commandId','idempotencyKey'])
       if (!object(request.intake) || !text(request.intake.message) ||
