@@ -1,12 +1,14 @@
 /** Trusted host entry, not a model tool or an identity provider. */
 import { createSqliteDemandStore } from './sqlite-commands.mjs'
 import { ReviewGatewayError } from './review-gateway.mjs'
+import {executeContractQuality} from './contract-execution.mjs'
+import {nativeDocumentHash} from './native-contracts.mjs'
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const text = value => typeof value === 'string' && value.trim().length > 0
 const fail = code => { throw new ReviewGatewayError(code) }
 
-export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata, authorizeProductChange, authorizeNativeRelease, authorizeReservedNativeRelease, authorizeNativeChangeCancellation } = {}) {
+export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata, authorizeProductChange, authorizeNativeRelease, authorizeReservedNativeRelease, authorizeNativeChangeCancellation, resolveQualitySource, executeQualityRule } = {}) {
   if (typeof authenticate !== 'function') fail('ADAPTER_REQUIRED')
   const store = createSqliteDemandStore(path)
   async function identity(context, role) {
@@ -36,6 +38,32 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       const r=structuredClone(request)
       return store.getNativeRevision(await identity(context,'DATA_OWNER'),r.ref)
     },
+    // All SQL execution stays outside the SQLite write transaction. The source
+    // resolver is a trusted synchronous snapshot lookup, never model input.
+    async executeNativeReleaseQuality(context,request,signal){
+      if(!object(request?.productRef))fail('INVALID_INPUT')
+      const raw=structuredClone(request)
+      const r={productRef:raw.productRef,...(raw.demandId===undefined?{}:{demandId:raw.demandId}),...(raw.agreementHash===undefined?{}:{agreementHash:raw.agreementHash})}
+      const p=await identity(context,'DATA_OWNER')
+      if(typeof executeQualityRule!=='function'||typeof resolveQualitySource!=='function')fail('CAPABILITY_UNAVAILABLE')
+      signal?.throwIfAborted()
+      const prepared=store.prepareNativeQuality(p,r,resolveQualitySource)
+      const results=[]
+      for(const {portId,plan} of prepared.plans){
+        const evidence=await executeContractQuality(plan,(execution,abortSignal)=>executeQualityRule({...execution,principal:structuredClone(p),productRef:structuredClone(prepared.productRef),portId,subjectHash:prepared.subjectHash},abortSignal),{signal})
+        results.push({portId,evidence})
+      }
+      signal?.throwIfAborted()
+      const status=results.some(x=>x.evidence.status==='ERROR')?'ERROR':results.some(x=>x.evidence.status==='FAIL')?'FAIL':'PASS'
+      const batch={version:1,tenantId:p.tenantId,productRef:prepared.productRef,subjectHash:prepared.subjectHash,executionHash:prepared.executionHash,results,status,authorized:false}
+      return store.recordNativeQuality(p,r,{...batch,batchHash:nativeDocumentHash(batch)},resolveQualitySource)
+    },
+    async getNativeQualityEvidence(context,request){
+      requestFields(request,['batchHash'])
+      if(!object(request.productRef))fail('INVALID_INPUT')
+      const r=structuredClone(request)
+      return store.getNativeQualityEvidence(await identity(context,'DATA_OWNER'),{productRef:r.productRef,batchHash:r.batchHash})
+    },
     async prepareNativeRelease(context,request){
       if(!object(request?.productRef))fail('INVALID_INPUT')
       const r=structuredClone(request)
@@ -45,7 +73,7 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       requestFields(request,['subjectHash'])
       if(!object(request.productRef))fail('INVALID_INPUT')
       const r=structuredClone(request)
-      return store.publishNativeRelease(await identity(context,'DATA_OWNER'),{productRef:r.productRef,subjectHash:r.subjectHash},authorizeNativeRelease)
+      return store.publishNativeRelease(await identity(context,'DATA_OWNER'),{productRef:r.productRef,subjectHash:r.subjectHash},authorizeNativeRelease,{required:true,resolveSource:resolveQualitySource})
     },
     async prepareNativeChangeCancellation(context,request){
       requestFields(request,['demandId','agreementHash','reason'])
@@ -69,7 +97,7 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       requestFields(request,['demandId','agreementHash','subjectHash'])
       if(!object(request.productRef))fail('INVALID_INPUT')
       const r=structuredClone(request)
-      return store.publishReservedNativeRelease(await identity(context,'DATA_OWNER'),{productRef:r.productRef,demandId:r.demandId,agreementHash:r.agreementHash,subjectHash:r.subjectHash},authorizeReservedNativeRelease)
+      return store.publishReservedNativeRelease(await identity(context,'DATA_OWNER'),{productRef:r.productRef,demandId:r.demandId,agreementHash:r.agreementHash,subjectHash:r.subjectHash},authorizeReservedNativeRelease,{required:true,resolveSource:resolveQualitySource})
     },
     async getNativeRelease(context,request){
       if(!object(request?.productRef))fail('INVALID_INPUT')
