@@ -245,3 +245,27 @@ test('host native registration and publication require authenticated domain owne
   await assert.rejects(()=>noAuth.publishNativeRelease(owner,{productRef:ref,subjectHash:p.subjectHash,authorization:{humanConfirmed:true}}),e=>e.code==='CAPABILITY_UNAVAILABLE');
  }finally{noAuth.close()}
 });
+
+test('assigned BP can discover only explicitly delegated registered candidate versions, not authorize their use',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'native-candidate-gateway-')),path=join(dir,'db.sqlite');
+ const s=createSqliteDemandStore(path);
+ const release=await setup(s);
+ const target=s.getNativeRevision(owner,s.registerNativeRevision(owner,{domainId:'sales',document:{...product,version:'2.0.0'}}).ref).ref;
+ const business={tenantId:'a',actorId:'requester',roles:['BUSINESS'],projectIds:['p1','p2']};
+ s.submit(business,{demandId:'candidate-d',commandId:'s',idempotencyKey:'s',payload:{title:'Renewal',projectId:'p1',intake:{message:'Renewal',sourceRefs:[],attachments:[]}}});
+ s.advance(bp,{demandId:'candidate-d',commandId:'a',idempotencyKey:'a',expectedRevision:1,payload:{next:'ANALYZING'}});
+ s.close();
+ const gateway=createSqliteReviewGateway({path,authenticate:ctx=>ctx,authorizeProductMetadata:allow,authorizeCandidateMetadata:({principal,projectId,demandId,productRef})=>({decision:productRef.version==='2.0.0'&&projectId==='p1'?'ALLOW':'DENY',tenantId:principal.tenantId,actorId:principal.actorId,projectId,demandId,productRef})});
+ try{
+  const candidates=await gateway.discoverDemandProductCandidates(bp,{demandId:'candidate-d',projectId:'p2',query:'renewal'});
+  assert.equal(candidates.length,1);
+  assert.deepEqual(candidates[0].productRef,target);
+  assert.equal(candidates[0].status,'CANDIDATE');
+  assert.equal(candidates[0].authorized,false);
+  assert.equal(candidates[0].dataAccessGranted,false);
+  assert.deepEqual(candidates[0].baseProductRef,release.productRef);
+  assert.equal(candidates[0].baseReleaseHash,release.subjectHash);
+  await assert.rejects(()=>gateway.discoverDemandProductCandidates({...bp,actorId:'other'},{demandId:'candidate-d'}),e=>e.code==='FORBIDDEN');
+  await assert.rejects(()=>gateway.discoverDemandProductCandidates({...bp,projectIds:['p2']},{demandId:'candidate-d'}),e=>e.code==='FORBIDDEN');
+ }finally{gateway.close();rmSync(dir,{recursive:true,force:true})}
+});
