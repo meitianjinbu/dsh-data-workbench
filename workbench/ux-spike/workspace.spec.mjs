@@ -1,0 +1,25 @@
+import {test,expect} from '@playwright/test';
+test('native port projection to contract workspace without duplicate tabs',async({page})=>{
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('http://127.0.0.1:4173/workspace.html');
+ await expect(page.locator('.react-flow__node')).toHaveCount(4);
+ await page.getByText('Risk list',{exact:true}).click();
+ await expect(page.getByRole('button',{name:'打开契约'})).toBeVisible();
+ await page.getByRole('button',{name:'打开契约'}).click();
+ await expect(page.getByRole('cell',{name:'id',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'定位首个字段'}).click();
+ await expect(page.locator('tr[data-focused=true]')).toHaveCount(1);
+ await page.getByRole('button',{name:'返回产品'}).click();
+ await expect(page.getByRole('button',{name:'打开契约'})).toBeVisible();
+ await page.getByRole('button',{name:'打开契约'}).click();
+ await expect(page.getByRole('button',{name:'关闭 risk'})).toHaveCount(1);
+ await page.screenshot({path:'contract-workspace.png'});
+ await page.getByRole('button',{name:'关闭 risk'}).click();
+ await page.getByText('Unbound',{exact:true}).click();
+ await expect(page.getByRole('status')).toHaveText('尚未绑定契约');
+ await expect(page.getByRole('button',{name:'打开契约'})).toHaveCount(0);
+ await page.getByText('Old',{exact:true}).click();
+ await expect(page.getByRole('status')).toHaveText('端口已废弃');
+ expect(errors).toEqual([]);
+ await page.screenshot({path:'product-workspace.png'});
+});
