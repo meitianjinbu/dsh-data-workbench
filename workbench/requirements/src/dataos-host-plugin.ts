@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { createSqliteReviewGateway, type GatewayOptions, type SqliteReviewGateway } from './sqlite-gateway.mjs'
 import { createDataOSAuthority, type DataOSAuthority } from './dataos-authority.ts'
+import { validatePortCandidate } from './dataos-candidate.ts'
 import { readPortFrame } from './dataos-port-reader.ts'
 import DataOSRemote from './dataos-remote.ts'
 
@@ -29,6 +30,7 @@ export function apply(ctx: Context, options: HostOptions): void {
   ctx.provide('dataosHostAuthority', authority)
   ctx.provide('dataosAuthority', {
     lease: peer => authority.lease(peer),
+    validateCandidate: (context, request, signal) => validatePortCandidate(authority.gateway, context, request, signal),
     readPort: (context, request, signal) => readPortFrame(authority.gateway, context, request, signal),
   })
   ctx.plugin(DataOSRemote)
