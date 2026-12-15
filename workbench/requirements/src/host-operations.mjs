@@ -25,14 +25,14 @@ export function createHostOperations({gateway,context,role,projectId}={}){
  }
  if(role==='BUSINESS'&&typeof gateway.submitDemand==='function'){
   host.submit=async request=>{
-   if(!object(request)||Object.keys(request).some(k=>!['message','title','requestId','sourceRefs','attachments'].includes(k))||!text(request.message))fail()
+   if(!object(request)||Object.keys(request).some(k=>!['message','title','requestId','sourceRefs','attachments','materials'].includes(k))||!text(request.message))fail()
    if(request.requestId!==undefined&&!text(request.requestId))fail()
    if(request.title!==undefined&&!text(request.title))fail()
    const id=request.requestId??randomUUID()
    const title=request.title??Array.from(request.message.trim()).slice(0,120).join('')
    const sourceRefs=request.sourceRefs??[],attachments=request.attachments??[]
    if(!Array.isArray(sourceRefs)||!Array.isArray(attachments))fail()
-   return gateway.submitDemand(context,{demandId:id,title,projectId,commandId:id,idempotencyKey:id,intake:structuredClone({message:request.message,sourceRefs,attachments})})
+   return gateway.submitDemand(context,{demandId:id,title,projectId,commandId:id,idempotencyKey:id,intake:structuredClone({message:request.message,sourceRefs,attachments}),...(request.materials===undefined?{}:{materials:structuredClone(request.materials)})})
   }
  }
  return Object.freeze(host)
