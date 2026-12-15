@@ -199,6 +199,9 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
     async listNativeProposalTasks(context,request={}) {
       return store.listNativeProposalTasks(await identity(context),structuredClone(request))
     },
+    async listCollaborationTasks(context,request={}) {
+      return store.listCollaborationTasks(await identity(context),structuredClone(request))
+    },
     async listDemandTasks(context,request={}) {
       return store.listDemandTasks(await identity(context),structuredClone(request))
     },

@@ -7,10 +7,10 @@ import {DemandCommandError} from './commands.mjs'
 const text=value=>typeof value==='string'&&value.trim().length>0
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)
 const fail=()=>{throw new DemandCommandError('INVALID_INPUT')}
-const common=['listDemandTasks','getDemand','loadDemandState','getInitialIntake','getCollaboration','getFulfillment']
+const common=['listCollaborationTasks','listDemandTasks','getDemand','loadDemandState','getInitialIntake','getCollaboration','getFulfillment']
 const operations=Object.freeze({
  BUSINESS:[...common,'answerCollaboration'],
- DATA_BP:[...common,'answerCollaboration','advanceDemand','getAgreementDraft','getAgreementBaseline','listNativeProposalTasks','getNativeProposal','reviewNativeProposal','prepareIssueDecision','recordIssueReview','getIssueReview','inspectIssueResolution','inspectReviewedResolution','resolveReviewedIssue','saveIssueObligations','listIssueDrafts','listIssueEvidence','getDomainArtifact','prepareAgreementBaseline','baselineAgreement','getComponentState','handoffComponent','listComponentHandoffs','recordConsumptionVerification','listConsumptionVerifications','invalidateComponents','listComponentInvalidations','rehandoffComponent','fulfillDemand'],
+ DATA_BP:[...common,'answerCollaboration','advanceDemand','getAgreementDraft','getAgreementBaseline','listNativeProposalTasks','getNativeProposal','reviewNativeProposal','prepareIssueDecision','recordIssueReview','getIssueReview','inspectIssueResolution','inspectReviewedResolution','resolveReviewedIssue','saveIssueObligations','listIssueDrafts','listIssueEvidence','readDemandSourceFragment','getDomainArtifact','prepareAgreementBaseline','baselineAgreement','getComponentState','handoffComponent','listComponentHandoffs','recordConsumptionVerification','listConsumptionVerifications','invalidateComponents','listComponentInvalidations','rehandoffComponent','fulfillDemand'],
  DATA_OWNER:['listNativeProposalTasks','getNativeProposal','approveNativeProposal','getNativeRevision','getNativeRelease','getNativeActiveHead','prepareNativeRelease','prepareReservedNativeRelease','getNativeQualityEvidence']
 })
 export function createHostOperations({gateway,context,role,projectId}={}){

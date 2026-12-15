@@ -942,6 +942,40 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         const last=items.at(-1)
         return {items,nextCursor:rows.length>limit?[last.demandId,last.proposalId]:null}
       },
+      // Only current, assigned collaboration questions. No raw evidence or internal reasons.
+      listCollaborationTasks(p,r={}) {
+        ensure()
+        if(!text(p?.tenantId)||!text(p?.actorId)||!Array.isArray(p.roles)||!Array.isArray(p.projectIds)||!p.projectIds.every(text))fail('FORBIDDEN')
+        const roles=p.roles.filter(x=>['BUSINESS','DATA_BP'].includes(x))
+        if(!roles.length)fail('FORBIDDEN')
+        if(!r||typeof r!=='object'||Array.isArray(r)||Object.keys(r).some(k=>!['after','limit'].includes(k)))fail('INVALID_INPUT')
+        const limit=r.limit??20,after=r.after??''
+        if(!Number.isSafeInteger(limit)||limit<1||limit>100||typeof after!=='string'||after.length>1024)fail('INVALID_INPUT')
+        const rows=db.prepare(`SELECT q.request_id,q.demand_id,q.document
+          FROM review_request q JOIN demand d ON d.tenant_id=q.tenant_id AND d.demand_id=q.demand_id
+          WHERE q.tenant_id=? AND q.request_id>?
+          AND json_extract(q.document,'$.status')='OPEN'
+          AND json_extract(q.document,'$.targetActorId')=?
+          AND json_extract(q.document,'$.targetRole') IN (SELECT value FROM json_each(?))
+          AND json_extract(d.document,'$.projectId') IN (SELECT value FROM json_each(?))
+          AND json_extract(q.document,'$.projectId')=json_extract(d.document,'$.projectId')
+          AND ((json_extract(q.document,'$.targetRole')='BUSINESS' AND json_extract(d.document,'$.requesterId')=?)
+            OR (json_extract(q.document,'$.targetRole')='DATA_BP' AND json_extract(d.document,'$.bpId')=?))
+          AND (json_extract(q.document,'$.intentRevision') IS NULL OR
+            (json_extract(d.document,'$.status') IN ('ANALYZING','READY_FOR_REVIEW')
+             AND json_extract(q.document,'$.intentRevision')=(SELECT max(i.revision) FROM intent_revision i WHERE i.tenant_id=q.tenant_id AND i.demand_id=q.demand_id)))
+          AND (json_extract(q.document,'$.issueRevision') IS NULL OR EXISTS(
+            SELECT 1 FROM issue_draft i WHERE i.tenant_id=q.tenant_id AND i.demand_id=q.demand_id
+            AND i.issue_id=json_extract(q.document,'$.issueIds[0]')
+            AND json_extract(i.document,'$.status')='WAITING_DECISION'
+            AND json_extract(i.document,'$.revision')=json_extract(q.document,'$.issueRevision')))
+          ORDER BY q.request_id LIMIT ?`).all(p.tenantId,after,p.actorId,JSON.stringify(roles),JSON.stringify(p.projectIds),p.actorId,p.actorId,limit+1)
+        const items=rows.slice(0,limit).map(row=>{
+          const q=JSON.parse(row.document)
+          return {requestId:row.request_id,demandId:row.demand_id,projectId:q.projectId,question:q.question,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,action:'ANSWER'}
+        })
+        return {items,nextCursor:rows.length>limit?items.at(-1).requestId:null}
+      },
       // Read-only task inbox. Unassigned drafts expose only claim metadata.
       listDemandTasks(p,r={}) {
         ensure()

@@ -24,7 +24,7 @@ export function prepareLocalIntake(intake,materials){
   size+=bytes.length
   if(bytes.toString('utf8')!==m.text||size>MAX_BYTES)fail('INVALID_INPUT')
   const contentHash=digest(bytes)
-  return {ref:{id:m.id,version:'1',kind:m.kind,locator:PREFIX+contentHash,contentHash},mediaType:'text/plain',text:m.text}
+  return {ref:{id:m.id,version:'1',kind:m.kind,locator:PREFIX+contentHash,contentHash,mediaType:'text/plain',utf16Length:m.text.length,byteLength:bytes.length},mediaType:'text/plain',text:m.text}
  })
  return {...structuredClone(intake),attachments:[...structuredClone(intake.attachments),...records.map(x=>x.ref)],localMaterials:records}
 }
