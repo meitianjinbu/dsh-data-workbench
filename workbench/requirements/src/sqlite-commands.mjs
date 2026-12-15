@@ -1,6 +1,7 @@
 import {validateProductChangeSet} from './product-change-set.mjs'
 import {resolveProductPorts} from './native-port-resolution.mjs'
 import {assessDatasetProfile} from './contract-profile.mjs'
+import {compileContractQuality,validateContractQualityEvidence} from './contract-execution.mjs'
 import {compareConsumption} from './consumption-verification.mjs'
 import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
 import {validateDomainArtifact,resolveAgreementReferences} from './domain-artifacts.mjs'
@@ -341,6 +342,21 @@ CREATE TRIGGER native_change_completion_no_delete BEFORE DELETE ON native_change
 CREATE TRIGGER native_change_completion_no_replace BEFORE INSERT ON native_change_completion WHEN EXISTS(SELECT 1 FROM native_change_completion WHERE tenant_id=NEW.tenant_id AND native_id=NEW.native_id AND generation=NEW.generation) BEGIN SELECT RAISE(ABORT,'immutable completion'); END;
 PRAGMA user_version=23;
 `;
+const migration24 = `
+CREATE TABLE native_quality_evidence (
+ sequence INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id TEXT NOT NULL,subject_hash TEXT NOT NULL,
+ batch_hash TEXT NOT NULL,document TEXT NOT NULL CHECK(json_valid(document)),
+ CHECK(json_extract(document,'$.tenantId') IS tenant_id),
+ CHECK(json_extract(document,'$.subjectHash') IS subject_hash),
+ CHECK(json_extract(document,'$.batchHash') IS batch_hash)
+) STRICT;
+CREATE INDEX native_quality_evidence_subject ON native_quality_evidence(tenant_id,subject_hash,sequence);
+CREATE INDEX native_quality_evidence_hash ON native_quality_evidence(tenant_id,batch_hash);
+CREATE TRIGGER native_quality_evidence_no_update BEFORE UPDATE ON native_quality_evidence BEGIN SELECT RAISE(ABORT,'immutable quality evidence'); END;
+CREATE TRIGGER native_quality_evidence_no_delete BEFORE DELETE ON native_quality_evidence BEGIN SELECT RAISE(ABORT,'immutable quality evidence'); END;
+CREATE TRIGGER native_quality_evidence_no_replace BEFORE INSERT ON native_quality_evidence WHEN EXISTS(SELECT 1 FROM native_quality_evidence WHERE sequence=NEW.sequence) BEGIN SELECT RAISE(ABORT,'immutable quality evidence'); END;
+PRAGMA user_version=24;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -379,7 +395,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18 && version !== 19 && version !== 20 && version !== 21 && version !== 22 && version !== 23) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18 && version !== 19 && version !== 20 && version !== 21 && version !== 22 && version !== 23 && version !== 24) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
@@ -402,6 +418,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if (version < 21) db.exec(migration21)
       if (version < 22) db.exec(migration22)
       if (version < 23) db.exec(migration23)
+      if (version < 24) db.exec(migration24)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -719,6 +736,49 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       const subject={tenantId:p.tenantId,demandId:r.demandId,agreementHash:r.agreementHash,release:prepared.subject,componentStates:states,reservation}
       return {subject,subjectHash:nativeDocumentHash(subject),eligible:blockers.length===0,blockers,authorized:false}
     }
+    const qualityPreparation=(p,r,resolveSource)=>{
+      if(typeof resolveSource!=='function')fail('CAPABILITY_UNAVAILABLE')
+      if((r.demandId===undefined)!==(r.agreementHash===undefined))fail('INVALID_INPUT')
+      const prepared=r.demandId===undefined?releaseSubject(p,r):reservedReleaseSubject(p,r)
+      if(!prepared.eligible)fail('NATIVE_RELEASE_GATE_REQUIRED')
+      const release=prepared.subject.release??prepared.subject
+      const plans=release.profiles.map(profile=>{
+        const port=release.ports.outputPorts.find(x=>x.portId===profile.portId)
+        if(!port)fail('NATIVE_PORT_REFERENCE_UNRESOLVED')
+        const contract=readNative(p,port.contractRef)
+        const sourceRef=resolveSource(structuredClone({principal:p,subjectHash:prepared.subjectHash,productRef:release.productRef,portId:port.portId,contractRef:port.contractRef}))
+        let plan
+        try{plan=compileContractQuality(contract.document,sourceRef)}catch{fail('QUALITY_EXECUTION_UNSUPPORTED')}
+        return {portId:port.portId,plan}
+      })
+      if(!plans.length)fail('QUALITY_EXECUTION_UNSUPPORTED')
+      const subject={tenantId:p.tenantId,productRef:release.productRef,subjectHash:prepared.subjectHash,plans}
+      return {...subject,executionHash:nativeDocumentHash(subject)}
+    }
+    const checkQualityBatch=(preparation,batch)=>{
+      const {batchHash,...body}=batch
+      if(nativeDocumentHash(body)!==batchHash||batch.executionHash!==preparation.executionHash||batch.tenantId!==preparation.tenantId||batch.subjectHash!==preparation.subjectHash||nativeDocumentHash(batch.productRef)!==nativeDocumentHash(preparation.productRef)||!Array.isArray(batch.results)||batch.results.length!==preparation.plans.length)fail('QUALITY_EVIDENCE_STALE')
+      let statuses
+      try{statuses=preparation.plans.map((x,i)=>{
+        if(batch.results[i]?.portId!==x.portId)throw Error('port mismatch')
+        return validateContractQualityEvidence(x.plan,batch.results[i].evidence)
+      })}catch{fail('INVALID_QUALITY_EVIDENCE')}
+      const status=statuses.includes('ERROR')?'ERROR':statuses.includes('FAIL')?'FAIL':'PASS'
+      if(status!==batch.status)fail('INVALID_QUALITY_EVIDENCE')
+      return status
+    }
+    const requireQuality=(p,r,prepared,policy)=>{
+      // Internal pre-existing fixture store calls retain compatibility. The
+      // authenticated Host Gateway always supplies the strict policy.
+      if(!policy?.required)return undefined
+      const preparation=qualityPreparation(p,r,policy.resolveSource)
+      if(preparation.subjectHash!==prepared.subjectHash)fail('STALE_CONFIRMATION')
+      const row=db.prepare('SELECT document FROM native_quality_evidence WHERE tenant_id=? AND subject_hash=? ORDER BY sequence DESC LIMIT 1').get(p.tenantId,prepared.subjectHash)
+      if(!row)fail('QUALITY_EVIDENCE_REQUIRED')
+      const batch=JSON.parse(row.document)
+      if(checkQualityBatch(preparation,batch)!=='PASS')fail('QUALITY_EVIDENCE_FAILED')
+      return batch
+    }
     const resolveChanges=(p,d,plan,components,authorize,authorizeChange)=>{
       consumptionScope(p,d.projectId,authorize)
       let validated
@@ -823,6 +883,22 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         const declared=product.outputPorts.find(o=>o.id===port.portId)
         return {productRef:release.productRef,releaseHash:release.subjectHash,portId:port.portId,contractRef:port.contractRef,contract,productContext:{name:product.name??product.id,description:product.description??{},portDescription:declared?.description??''},authorized:false,dataAccessGranted:false}
       })},
+      prepareNativeQuality(p,r,resolveSource){return transaction(()=>qualityPreparation(p,r,resolveSource))},
+      recordNativeQuality(p,r,batch,resolveSource){return transaction(()=>{
+        const preparation=qualityPreparation(p,r,resolveSource)
+        checkQualityBatch(preparation,batch)
+        db.prepare('INSERT INTO native_quality_evidence(tenant_id,subject_hash,batch_hash,document) VALUES(?,?,?,?)').run(p.tenantId,batch.subjectHash,batch.batchHash,JSON.stringify(batch))
+        return structuredClone(batch)
+      })},
+      getNativeQualityEvidence(p,r){return transaction(()=>{
+        readNative(p,r.productRef)
+        const row=db.prepare('SELECT document FROM native_quality_evidence WHERE tenant_id=? AND batch_hash=? ORDER BY sequence DESC LIMIT 1').get(p.tenantId,r.batchHash)
+        if(!row)fail('NOT_FOUND')
+        const doc=JSON.parse(row.document)
+        const {batchHash,...body}=doc
+        if(batchHash!==r.batchHash||nativeDocumentHash(body)!==batchHash||nativeDocumentHash(doc.productRef)!==nativeDocumentHash(r.productRef))fail('NOT_FOUND')
+        return doc
+      })},
       prepareNativeChangeCancellation(p,r){return transaction(()=>cancellationSubject(p,r))},
       cancelNativeChange(p,r,authorize){return transaction(()=>{
         nativeOwner(p,r?.productRef?.domainId)
@@ -844,7 +920,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         return doc
       })},
       prepareReservedNativeRelease(p,r){return transaction(()=>reservedReleaseSubject(p,r))},
-      publishReservedNativeRelease(p,r,authorize){return transaction(()=>{
+      publishReservedNativeRelease(p,r,authorize,qualityPolicy){return transaction(()=>{
         nativeOwner(p,r?.productRef?.domainId)
         const existing=db.prepare('SELECT c.document FROM native_change_completion c JOIN native_change_reservation r USING(tenant_id,native_id,generation) WHERE r.tenant_id=? AND r.native_id=? AND r.demand_id=?').get(p.tenantId,r.productRef.id,r.demandId)
         if(existing){
@@ -859,11 +935,13 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(prepared.subjectHash!==r.subjectHash)fail('STALE_CONFIRMATION')
         if(!prepared.eligible)fail('NATIVE_RELEASE_GATE_REQUIRED')
         if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
-        const proof=authorize(structuredClone({principal:p,...prepared}))
+        const qualityEvidence=requireQuality(p,r,prepared,qualityPolicy)
+        const proof=authorize(structuredClone({principal:p,...prepared,...(qualityEvidence?{qualityEvidence}:{})}))
+        if(qualityEvidence&&proof?.qualityEvidenceHash!==qualityEvidence.batchHash)fail('FORBIDDEN')
         const v=proof?.verification,expected=prepared.subject.release.profiles.map(x=>x.portId).sort()
         if(!proof||proof.actorId!==p.actorId||proof.subjectHash!==prepared.subjectHash||proof.humanConfirmed!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId)||v?.subjectHash!==prepared.subjectHash||v.independent!==true||v.status!=='PASS'||!text(v.evidenceRef)||!Array.isArray(v.portIds)||nativeDocumentHash([...v.portIds].sort())!==nativeDocumentHash(expected))fail('FORBIDDEN')
         const release=prepared.subject.release
-        const doc={...release,subjectHash:nativeDocumentHash(release),authorizationId:proof.authorizationId,actorId:p.actorId,verification:{subjectHash:v.subjectHash,independent:true,status:'PASS',evidenceRef:v.evidenceRef,portIds:expected},status:'PUBLISHED',authorized:true}
+        const doc={...release,subjectHash:nativeDocumentHash(release),authorizationId:proof.authorizationId,actorId:p.actorId,verification:{subjectHash:v.subjectHash,independent:true,status:'PASS',evidenceRef:v.evidenceRef,portIds:expected,...(qualityEvidence?{qualityEvidenceHash:qualityEvidence.batchHash}:{})},status:'PUBLISHED',authorized:true}
         db.prepare("INSERT INTO native_release(tenant_id,native_id,version,document) VALUES(?,?,?,?)").run(p.tenantId,doc.productRef.id,doc.productRef.version,JSON.stringify(doc))
         const completion={productRef:doc.productRef,demandId:r.demandId,agreementHash:r.agreementHash,approvalSubjectHash:prepared.subjectHash,releaseHash:doc.subjectHash,status:'COMPLETED'}
         const reservation=activeReservation(p.tenantId,doc.productRef.id)
@@ -878,7 +956,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         return release
       })},
       prepareNativeRelease(p,r){return transaction(()=>releaseSubject(p,r))},
-      publishNativeRelease(p,r,authorize){return transaction(()=>{
+      publishNativeRelease(p,r,authorize,qualityPolicy){return transaction(()=>{
         if(!text(r?.subjectHash))fail('INVALID_INPUT')
         const existing=releaseRecord(p,r.productRef)
         if(existing){
@@ -890,11 +968,13 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(prepared.subjectHash!==r.subjectHash)fail('STALE_CONFIRMATION')
         if(!prepared.eligible)fail('NATIVE_RELEASE_GATE_REQUIRED')
         if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
-        const proof=authorize(structuredClone({principal:p,...prepared}))
+        const qualityEvidence=requireQuality(p,r,prepared,qualityPolicy)
+        const proof=authorize(structuredClone({principal:p,...prepared,...(qualityEvidence?{qualityEvidence}:{})}))
+        if(qualityEvidence&&proof?.qualityEvidenceHash!==qualityEvidence.batchHash)fail('FORBIDDEN')
         const verification=proof?.verification
         const expected=prepared.subject.profiles.map(x=>x.portId).sort()
         if(!proof||proof.actorId!==p.actorId||proof.subjectHash!==prepared.subjectHash||proof.humanConfirmed!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId)||verification?.subjectHash!==prepared.subjectHash||verification.independent!==true||verification.status!=='PASS'||!text(verification.evidenceRef)||!Array.isArray(verification.portIds)||nativeDocumentHash([...verification.portIds].sort())!==nativeDocumentHash(expected))fail('FORBIDDEN')
-        const doc={...prepared.subject,subjectHash:prepared.subjectHash,authorizationId:proof.authorizationId,actorId:p.actorId,verification:{subjectHash:verification.subjectHash,independent:true,status:'PASS',evidenceRef:verification.evidenceRef,portIds:expected},status:'PUBLISHED',authorized:true}
+        const doc={...prepared.subject,subjectHash:prepared.subjectHash,authorizationId:proof.authorizationId,actorId:p.actorId,verification:{subjectHash:verification.subjectHash,independent:true,status:'PASS',evidenceRef:verification.evidenceRef,portIds:expected,...(qualityEvidence?{qualityEvidenceHash:qualityEvidence.batchHash}:{})},status:'PUBLISHED',authorized:true}
         db.prepare("INSERT INTO native_release(tenant_id,native_id,version,document) VALUES(?,?,?,?)").run(p.tenantId,doc.productRef.id,doc.productRef.version,JSON.stringify(doc))
         return doc
       })},
