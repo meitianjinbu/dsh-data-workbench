@@ -12,6 +12,7 @@ interface LocalConfig {
   databasePath?: string
   role?: 'BUSINESS' | 'DATA_BP' | 'DATA_OWNER'
   localInvestigationPath?: string
+  localDeliveryEvidence?: {controls:string;outputs:string}
   syntheticContext?: boolean
   syntheticProducts?: boolean
   syntheticProposal?: boolean
@@ -62,7 +63,8 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     const {createHostConfirmation}=await import('./host-confirmation.mjs')
     const confirmation=createHostConfirmation(principal)
     const {createDeliveryAuthorization}=await import('./delivery-authorization.mjs')
-    const deliveryAuthorization=createDeliveryAuthorization({principal,providers:ctx.get('workbenchDeliveryProviders')??{}})
+    const localDelivery=config.localDeliveryEvidence===undefined?undefined:(await import('./local-delivery-evidence.mjs')).createLocalDeliveryEvidence(config.localDeliveryEvidence)
+    const deliveryAuthorization=createDeliveryAuthorization({principal,providers:{...localDelivery,...(ctx.get('workbenchDeliveryProviders')??{})}})
     // Explicit test composition only, never seed enterprise or default local stores.
     if(config.syntheticProducts===true&&config.syntheticContext!==true)throw Error('INVALID_SYNTHETIC_PRODUCT_COMPOSITION')
     const products=role==='DATA_BP'&&config.syntheticProducts===true?await import('./fixture-native-products.mjs'):undefined
