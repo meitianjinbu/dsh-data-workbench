@@ -94,3 +94,17 @@ export function createCollaborationResumeHost({gateway,deliver,bpContext,limit=2
   }
  }
 }
+
+/** Durable demand binding is necessary but not sufficient for adopting a DSH
+ * session. Host ownership policy must authorize the actual persisted session. */
+export function createBoundResumeDelivery({gateway,receive,authorizePersisted}){
+ if(typeof gateway?.getDemandSession!=='function'||typeof receive!=='function'||typeof authorizePersisted!=='function')throw Error('ADAPTER_REQUIRED')
+ return async(event,{context,signal}={})=>{
+  signal?.throwIfAborted()
+  const binding=await gateway.getDemandSession(context,{demandId:event.demandId})
+  if(!binding||binding.demandId!==event.demandId||binding.sessionId!==event.sessionId)throw Error('SESSION_BINDING_CONFLICT')
+  if(await authorizePersisted({binding:structuredClone(binding),event:structuredClone(event),context,signal})!==true)throw Error('SESSION_NOT_OWNED')
+  signal?.throwIfAborted()
+  return receive(event,{context,signal})
+ }
+}

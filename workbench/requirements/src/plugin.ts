@@ -113,22 +113,29 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
       })(),
     }))
     }
-    const {createResumeRecovery,createResumeWakeController} = await import('./resume-dispatch.mjs')
+    const {createResumeRecovery,createResumeWakeController,createBoundResumeDelivery} = await import('./resume-dispatch.mjs')
     const {createNativeResumeReceiver} = await import('./native-resume-receiver.mjs')
-    // Local fixture only: never adopt an arbitrary persisted session.
+    // Persisted recovery requires an explicit trusted host ownership policy.
     const ownedSessions = new Set<string>()
+    const resumeProvider=ctx.get('workbenchDeliveryProviders')??{}
     let recovery: (()=>Promise<unknown>) | undefined
     let isLive: ((sessionId:string)=>boolean) | undefined
     if(role==='DATA_BP')ctx.inject(['agents','sessions'], native => {
+      const retained=new Set<{dispose():Promise<void>}>()
       const receiver = createNativeResumeReceiver({
         agents:native.agents,sessions:native.sessions,
-        resumeOptions:async()=>{throw Error('LIVE_SESSION_REQUIRED')},
-        retainHandle:()=>{throw Error('LIVE_SESSION_REQUIRED')},
+        resumeOptions:async(_context:unknown,event:unknown)=>{
+          if(typeof resumeProvider.resumeOptions!=='function')throw Error('LIVE_SESSION_REQUIRED')
+          return resumeProvider.resumeOptions({principal,event})
+        },
+        retainHandle:(handle:{dispose():Promise<void>})=>{retained.add(handle)},
       })
-      const recover = createResumeRecovery({gateway,deliver:async (event, options) => {
-        if(!ownedSessions.has(event.sessionId))throw Error('SESSION_NOT_OWNED')
-        return receiver(event,options)
+      const deliver=createBoundResumeDelivery({gateway,receive:receiver,authorizePersisted:async({binding,event,signal}:any)=>{
+        if(ownedSessions.has(event.sessionId))return true
+        if(typeof resumeProvider.authorizePersistedSession!=='function')return false
+        return await resumeProvider.authorizePersistedSession({principal,binding,event,signal})===true
       }})
+      const recover=createResumeRecovery({gateway,deliver})
       isLive=sessionId=>native.agents.list().some(agent=>agent.session.id===sessionId)
       const controller=createResumeWakeController({recover,context:hostCapability})
       recovery=controller.wake
@@ -137,12 +144,23 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
         isLive=undefined
         ownedSessions.clear()
         await controller.close()
+        for(const handle of retained)await handle.dispose()
+        retained.clear()
       },'workbench.nativeRecovery.clear')
     })
     const {createHostOperations}=await import('./host-operations.mjs')
     const baseOperations=createHostOperations({gateway,context:hostCapability,role,projectId:'local-project'})
+    const answerAndSignal=async(request:unknown)=>{
+      const answer=await gateway.answerCollaboration(hostCapability,request)
+      try{
+        if(recovery)await recovery()
+        else if(typeof resumeProvider.signalCollaborationCommitted==='function')await resumeProvider.signalCollaborationCommitted({principal,answer})
+      }catch(error){ctx.logger('workbench').warn('Collaboration committed; resume remains pending: %s',String(error))}
+      return answer
+    }
     const operations=Object.freeze({
       ...baseOperations,
+      ...(role!=='DATA_OWNER'?{answerCollaboration:answerAndSignal}:{}),
       ...(role==='DATA_BP'?{reviewNativeProposal:(request:unknown)=>confirmation.run('reviewNativeProposal',request,baseOperations.reviewNativeProposal),...Object.fromEntries(['baselineAgreement','resolveReviewedIssue','handoffComponent','rehandoffComponent','fulfillDemand'].map(method=>[method,(request:unknown)=>deliveryAuthorization.run(method,request,baseOperations[method])]))}:{}),
       ...(role==='DATA_OWNER'?{approveNativeProposal:(request:unknown)=>confirmation.run('approveNativeProposal',request,baseOperations.approveNativeProposal)}:{}),
     })
@@ -169,7 +187,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
       getAgreementDraft: (request: unknown) => gateway.getAgreementDraft(hostCapability, request),
       getDemandSession: (request: unknown) => gateway.getDemandSession(hostCapability, request),
       getCollaboration: (request: unknown) => gateway.getCollaboration(hostCapability, request),
-      answerCollaboration: (request: unknown) => gateway.answerCollaboration(hostCapability, request),
+      answerCollaboration: answerAndSignal,
       pendingResumeEvents: (request: unknown) => gateway.pendingResumeEvents(hostCapability, request),
       discoverPendingResumeDemands: (request: unknown) => gateway.discoverPendingResumeDemands(hostCapability, request),
       claim: (request: unknown) => {
