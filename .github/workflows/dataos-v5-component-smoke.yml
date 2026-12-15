@@ -1,0 +1,86 @@
+name: DataOS V5 component spike
+on:
+  push:
+    branches: [spike/dataos-v5-component-smoke]
+    paths: ['.github/workflows/dataos-v5-component-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  graph:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build isolated synthetic component fixture
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/dataos-spike"
+          cd "$RUNNER_TEMP/dataos-spike"
+          npm init -y
+          npm install --save-exact react@19 react-dom@19 @xyflow/react@12 elkjs@0.10 vite@6 @playwright/test@1.51
+          cat > index.html <<'EOF'
+          <!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module" src="/main.jsx"></script></body></html>
+          EOF
+          cat > main.jsx <<'EOF'
+          import React, {useState} from 'react';
+          import {createRoot} from 'react-dom/client';
+          import {ReactFlow, Background, Controls} from '@xyflow/react';
+          import '@xyflow/react/dist/style.css';
+          import ELK from 'elkjs/lib/elk.bundled.js';
+          const doc = {id:'renewal',inputPorts:[{id:'in',contractId:'source',version:'1'}],outputPorts:[{id:'out',inputContracts:[{id:'source',version:'1'}]}]};
+          const nodes = [{id:'in',data:{label:'Input contract v1'},position:{x:0,y:0}},{id:'out',data:{label:'Output port'},position:{x:0,y:180}}];
+          const edges = [{id:'dependency',source:'in',target:'out'}];
+          function App(){
+            const [ns,setNodes]=useState(nodes);
+            const [selection,setSelection]=useState('');
+            const [status,setStatus]=useState('Ready');
+            async function layout(){
+              const result=await new ELK().layout({id:'root',layoutOptions:{'elk.algorithm':'layered','elk.direction':'RIGHT'},children:nodes.map(n=>({id:n.id,width:160,height:50})),edges:edges.map(e=>({id:e.id,sources:[e.source],targets:[e.target]}))});
+              const pos=Object.fromEntries(result.children.map(n=>[n.id,{x:n.x,y:n.y}]));
+              if(!(pos.out.x>pos.in.x))throw Error('Unexpected layout');
+              setNodes(nodes.map(n=>({...n,position:pos[n.id]})));
+              setStatus('Layout applied');
+            }
+            return <><button onClick={layout}>Auto layout</button><output aria-label="Layout status">{status}</output><output aria-label="Selected object">{selection}</output><div style={{width:900,height:540}}><ReactFlow nodes={ns} edges={edges} nodesConnectable={false} onNodeClick={(_,n)=>setSelection(n.id)} fitView><Background/><Controls/></ReactFlow></div><pre data-testid="document">{JSON.stringify(doc)}</pre></>;
+          }
+          createRoot(document.getElementById('root')).render(<App/>);
+          EOF
+          npx vite build
+          npx playwright install --with-deps chromium
+          cat > graph.spec.mjs <<'EOF'
+          import {test,expect} from '@playwright/test';
+          test('real graph selection and layout leave document unchanged',async({page})=>{
+            const errors=[];
+            page.on('pageerror',e=>errors.push(e.message));
+            await page.goto('http://127.0.0.1:4173');
+            await expect(page.locator('.react-flow__node')).toHaveCount(2);
+            await expect(page.locator('.react-flow__edge')).toHaveCount(1);
+            const before=await page.getByTestId('document').textContent();
+            await page.getByText('Input contract v1',{exact:true}).click();
+            await expect(page.getByLabel('Selected object')).toHaveText('in');
+            await page.getByRole('button',{name:'Auto layout'}).click();
+            await expect(page.getByLabel('Layout status')).toHaveText('Layout applied');
+            await expect(page.getByTestId('document')).toHaveText(before);
+            expect(errors).toEqual([]);
+            await page.screenshot({path:'graph.png'});
+          });
+          EOF
+          cat > playwright.config.mjs <<'EOF'
+          import {defineConfig} from '@playwright/test';
+          export default defineConfig({testDir:'.',webServer:{command:'npx vite preview --host 127.0.0.1 --port 4173 --strictPort',url:'http://127.0.0.1:4173',timeout:30000},use:{browserName:'chromium',viewport:{width:1280,height:800}},reporter:'list'});
+          EOF
+          npx playwright test graph.spec.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dataos-component-smoke
+          path: |
+            ${{ runner.temp }}/dataos-spike/package-lock.json
+            ${{ runner.temp }}/dataos-spike/graph.png
+          if-no-files-found: warn
