@@ -81,6 +81,8 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     if(config.localInvestigationPath!==undefined&&config.syntheticContext===true)throw Error('CONFLICTING_INVESTIGATION_PROVIDERS')
     const localInvestigation=config.localInvestigationPath===undefined?undefined:await (await import('./local-investigation.mjs')).loadLocalInvestigation(config.localInvestigationPath)
     const originalProviders=ctx.get('workbenchDeliveryProviders')??{}
+    const enterpriseContext=typeof originalProviders.searchProfessionalContext==='function'?(await import('./enterprise-context-adapter.mjs')).createEnterpriseContextAdapter({search:originalProviders.searchProfessionalContext,resolve:originalProviders.resolveProfessionalSource,profile:originalProviders.profileProfessionalSource,trial:originalProviders.trialProfessionalSource,verify:originalProviders.verifyProfessionalSource}):undefined
+    if(enterpriseContext&&(localInvestigation||config.syntheticContext===true))throw Error('CONFLICTING_INVESTIGATION_PROVIDERS')
     const imageAdapters=config.localOriginalExtraction===undefined?undefined:await import('./local-image-provider.mjs')
     const localImages=imageAdapters?.createLocalImageProvider({executable:config.localOriginalExtraction?.imageExecutable})
     const localOriginal=config.localOriginalExtraction===undefined?undefined:(await import('./local-original-extraction.mjs')).createLocalOriginalExtraction({
@@ -92,6 +94,8 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
         if(!officeKit)throw Error('CAPABILITY_UNAVAILABLE')
         return imageAdapters!.createRenderedPageVerifier({officeKit,ocrLanguage:config.localOriginalExtraction?.ocrLanguage})(input)
       }:undefined),
+      extractScannedPage:originalProviders.extractScannedPage,
+      verifyScannedPage:originalProviders.verifyScannedPage,
       verifyRegion:originalProviders.verifyOriginalRegion,
     })
     const gateway = createSqliteReviewGateway({
@@ -100,6 +104,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
       authenticate: (context: unknown) => context === hostCapability ? principal : null,
       ...deliveryAuthorization.gatewayOptions,
       ...(localInvestigation&&role==='DATA_BP'?{verifier:localInvestigation.verifier}:{}),
+      ...(enterpriseContext?.verifier&&role==='DATA_BP'?{verifier:enterpriseContext.verifier}:{}),
       authorizeNativeProposalReview:confirmation.authorizeNativeProposalReview,
       authorizeNativeProposalApproval:confirmation.authorizeNativeProposalApproval,
       ...(proposalPolicy?{authorizeProductMetadata:proposalPolicy.authorizeMetadata,authorizeProductChange:proposalPolicy.authorizeChange}:{}),
@@ -115,11 +120,12 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
       })
     }
     if(role!=='DATA_OWNER') {
-    const connector=localInvestigation?.connector??(config.syntheticContext===true
+    const connector=enterpriseContext?.connector??localInvestigation?.connector??(config.syntheticContext===true
       ? (await import('./fixture-context.mjs')).createFixtureContext()
       : {async search({signal}:{signal?:AbortSignal}){signal?.throwIfAborted();return []}})
     await ctx.plugin(createRequirementAnalysisPlugin({
       connector,
+      ...(enterpriseContext&&role==='DATA_BP'?{profileData:enterpriseContext.profileData,trialData:enterpriseContext.trialData}:{}),
       ...(localInvestigation&&role==='DATA_BP'?{profileData:localInvestigation.profileData,trialData:localInvestigation.trialData}:{}),
       ...(role==='DATA_BP'&&config.syntheticContext===true
         ? {profileData:(await import('./fixture-data-profile.mjs')).profileFixtureSource,trialData:(await import('./fixture-data-profile.mjs')).trialFixtureContracts}

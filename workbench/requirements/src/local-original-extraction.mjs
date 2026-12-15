@@ -32,7 +32,7 @@ const normalize=value=>{
  if(typeof value!=='string'||value.length>8192)fail('INVALID_SOURCE_EXTRACTION')
  return value.replace(/\r\n/g,'\n').replace(/\f/g,'').trim()
 }
-export function createLocalOriginalExtraction({run=runLocalParser,verifyPage,verifyRegion,cropImage,imageDimensions,ocrLanguage='eng'}={}){
+export function createLocalOriginalExtraction({run=runLocalParser,verifyPage,verifyRegion,extractScannedPage,verifyScannedPage,cropImage,imageDimensions,ocrLanguage='eng'}={}){
  if(typeof run!=='function'||typeof ocrLanguage!=='string'||!/^[a-z_]+(?:\+[a-z_]+)*$/.test(ocrLanguage))fail('INVALID_PARSER_CONFIGURATION')
  async function prepare({bytes,ref,locator,signal}){
   signal?.throwIfAborted()
@@ -60,6 +60,9 @@ export function createLocalOriginalExtraction({run=runLocalParser,verifyPage,ver
    const p=String(selection.page)
    result=await run('pdftotext',['-f',p,'-l',p,'-layout','-','-'],bytes,signal)
    method='POPPLER_TEXT'
+   if(!normalize(result)&&typeof extractScannedPage==='function'){
+    result=await extractScannedPage({bytes,page:selection.page,signal});method='RENDERED_PDF_OCR'
+   }
   }else{
    const crop=await cropImage({bytes,mediaType:ref.mediaType,region:selection.region,signal})
    if(!(crop instanceof Uint8Array)||crop.length>8*1024*1024)fail('INVALID_SOURCE_EXTRACTION')
@@ -71,7 +74,14 @@ export function createLocalOriginalExtraction({run=runLocalParser,verifyPage,ver
  }
  async function verifyOriginal(input){
   const {bytes,ref,locator,signal,quote}=input,selection=await prepare(input)
-  const independent=selection.page?verifyPage:verifyRegion
+  let independent=selection.page?verifyPage:verifyRegion
+  if(selection.page&&typeof extractScannedPage==='function'){
+   const p=String(selection.page),layer=await run('pdftotext',['-f',p,'-l',p,'-layout','-','-'],bytes,signal)
+   if(!normalize(layer)){
+    if(typeof verifyScannedPage!=='function'||verifyScannedPage===extractScannedPage)fail('INDEPENDENT_CONTROL_REQUIRED')
+    independent=verifyScannedPage
+   }
+  }
   if(typeof independent!=='function')fail('CAPABILITY_UNAVAILABLE')
   if(typeof quote!=='string'||!quote.trim()||quote.length>8192)fail('INVALID_CANDIDATE')
   const result=normalize(await independent({bytes,mediaType:ref.mediaType,...selection,signal}))
