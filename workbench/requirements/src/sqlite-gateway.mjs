@@ -9,7 +9,7 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const text = value => typeof value === 'string' && value.trim().length > 0
 const fail = code => { throw new ReviewGatewayError(code) }
 
-export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata, authorizeCandidateMetadata, authorizeProductChange, authorizeNativeRelease, authorizeReservedNativeRelease, authorizeNativeChangeCancellation, resolveQualitySource, executeQualityRule, loadSourceMaterial } = {}) {
+export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata, authorizeCandidateMetadata, authorizeProductChange, authorizeNativeRelease, authorizeReservedNativeRelease, authorizeNativeChangeCancellation, resolveQualitySource, executeQualityRule, loadSourceMaterial, authorizeNativeProposalReview, authorizeNativeProposalApproval } = {}) {
   if (typeof authenticate !== 'function') fail('ADAPTER_REQUIRED')
   const store = createSqliteDemandStore(path)
   async function identity(context, role) {
@@ -36,6 +36,31 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
     return result
   }
   return {
+    async saveNativeProposal(context,request,signal){
+      requestFields(request,['demandId','proposalId','domainId','commandId','idempotencyKey','intentHash'])
+      const r=structuredClone(request)
+      const p=await identity(context,'DATA_BP')
+      signal?.throwIfAborted()
+      return store.saveNativeProposal(p,r)
+    },
+    async getNativeProposal(context,request,signal){
+      requestFields(request,['demandId','proposalId'])
+      const r=structuredClone(request)
+      const p=await identity(context)
+      signal?.throwIfAborted()
+      return store.getNativeProposal(p,r)
+    },
+    // Human review and registration are host-only capabilities.
+    async reviewNativeProposal(context,request){
+      requestFields(request,['demandId','proposalId','subjectHash','commandId','idempotencyKey'])
+      const r=structuredClone(request)
+      return store.reviewNativeProposal(await identity(context,'DATA_BP'),r,authorizeNativeProposalReview)
+    },
+    async approveNativeProposal(context,request){
+      requestFields(request,['demandId','proposalId','subjectHash','reviewHash','commandId','idempotencyKey'])
+      const r=structuredClone(request)
+      return store.approveNativeProposal(await identity(context,'DATA_OWNER'),r,authorizeNativeProposalApproval)
+    },
     async readDemandSourceFragment(context,request,signal){
       requestFields(request,['demandId','sourceId','version'])
       const r=structuredClone(request)
