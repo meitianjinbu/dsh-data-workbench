@@ -37,10 +37,15 @@ export function validateNativeContracts(envelope,components,tenantId){
   ports.set(port.id,port);
  }
  const byComponent=new Map(components.map(c=>[c.id,c]));
+ const portBindings=new Map();
  for(const b of bindings){
   if(!exactKeys(b,['componentId','componentRevision','portId','productId','productVersion','productHash','contractId','contractVersion','contractHash']))fail();
   const c=byComponent.get(b.componentId),port=ports.get(b.portId),contract=docs.get(JSON.stringify([b.contractId,b.contractVersion]));
   if(!c||c.revision!==b.componentRevision||!port||!contract||port.contractId!==contract.id||port.deprecated===true||b.productId!==product.id||b.productVersion!==product.version||b.productHash!==nativeDocumentHash(product)||b.contractHash!==nativeDocumentHash(contract))fail();
+  if(port.version!==undefined&&port.version!==contract.version)fail();
+  const contractIdentity=JSON.stringify([b.contractId,b.contractVersion,b.contractHash]);
+  if(portBindings.has(b.portId)&&portBindings.get(b.portId)!==contractIdentity)fail();
+  portBindings.set(b.portId,contractIdentity);
   const key=JSON.stringify([b.componentId,b.portId,b.contractId,b.contractVersion]);
   if(ids.has(key))fail();
   ids.add(key);bound.add(c.id);
