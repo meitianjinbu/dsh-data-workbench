@@ -29,3 +29,31 @@ test('rejects unknown references, unpinned bytes, ACL denial, tampering, wrong s
  const ctrl=new AbortController();ctrl.abort()
  await assert.rejects(()=>read({signal:ctrl.signal,load:async()=>{throw Error('must not run')}}),e=>e.name==='AbortError')
 })
+
+test('SQLite gateway reads only assigned demand pinned fragments and independently checks exact quotes',async()=>{
+ const {createSqliteReviewGateway}=await import('../src/sqlite-gateway.mjs')
+ const business={tenantId:'t',actorId:'b',roles:['BUSINESS'],projectIds:['p']}
+ let reads=0
+ const gateway=createSqliteReviewGateway({path:':memory:',authenticate:x=>x,loadSourceMaterial:async x=>{reads++;return load(x)}})
+ try{
+  await gateway.submitDemand(business,{demandId:'d',projectId:'p',title:'Renewal',commandId:'s',idempotencyKey:'s',intake})
+  await assert.rejects(()=>gateway.readDemandSourceFragment(principal,{demandId:'d',...request}),e=>e.code==='FORBIDDEN')
+  await gateway.advanceDemand(principal,{demandId:'d',next:'ANALYZING',expectedRevision:1,commandId:'c',idempotencyKey:'c'})
+  const fragment=await gateway.readDemandSourceFragment(principal,{demandId:'d',...request,quote:'forged',tenantId:'evil'})
+  assert.equal(fragment.text,bytes.toString('utf8').slice(0,11))
+  await assert.rejects(()=>gateway.readDemandSourceFragment({...principal,actorId:'other'},{demandId:'d',...request}),e=>e.code==='FORBIDDEN')
+  await assert.rejects(()=>gateway.readDemandSourceFragment(business,{demandId:'d',...request}),e=>e.code==='FORBIDDEN')
+  assert.equal(reads,1)
+  const intent=await gateway.saveIntentDraft(principal,{demandId:'d',expectedRevision:2,commandId:'i',idempotencyKey:'i',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Review'}]}})
+  await gateway.reportIssueDraft(principal,{demandId:'d',expectedRevision:3,commandId:'q',idempotencyKey:'q',issueId:'q',question:'What does the source actually say?',intentRevision:1,intentHash:intent.contentHash})
+  const candidate={sourceId:ref.id,revision:1,locator:fragment.locator,assurance:'RETRIEVED_NOT_VERIFIED',rule:JSON.stringify({type:'INTAKE_EXACT_QUOTE',version:'1',contentHash:ref.contentHash,quote:'forged'})}
+  const command={demandId:'d',issueId:'q',expectedRevision:4,commandId:'e',idempotencyKey:'e',evidenceId:'e',candidate}
+  const failed=await gateway.verifyIssueEvidence(principal,command)
+  assert.equal(failed.outcome,'FAIL')
+  assert.equal(failed.authorized,false)
+  const passed=await gateway.verifyIssueEvidence(principal,{...command,expectedRevision:5,commandId:'e2',idempotencyKey:'e2',evidenceId:'e2',candidate:{...candidate,rule:JSON.stringify({type:'INTAKE_EXACT_QUOTE',version:'1',contentHash:ref.contentHash,quote:fragment.text})}})
+  assert.equal(passed.outcome,'PASS')
+  assert.equal(passed.assurance,'INDEPENDENT_CHECK')
+  assert.equal((await gateway.listIssueEvidence(principal,{demandId:'d',issueId:'q'})).length,2)
+ }finally{gateway.close()}
+})
