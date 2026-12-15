@@ -1,0 +1,2 @@
+export interface InvestigationObservations {sessionId:string;inputTokens:number|null;outputTokens:number|null;elapsedMs:number|null;businessQuestionCount:number|null;collaborationRecordCount:number;unresolvedIssues:Array<{id:string;status:string}>;negativeEvidence:Array<{issueId:string;evidenceId:string;sourceId:string}>;classification:'HOST_OBSERVATIONS_NOT_INDEPENDENT_REVIEW'}
+export declare function extractInvestigationObservations(input:{sessionId:unknown;binding?:unknown;usage?:unknown;elapsedMs?:unknown;state?:unknown}):InvestigationObservations
