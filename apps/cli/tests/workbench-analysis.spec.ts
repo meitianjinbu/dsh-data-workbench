@@ -196,7 +196,7 @@ describe('analysis native deadline contract',()=>{
     timeoutMs:30,
     connector:{async search({kind,signal}){
      seen.push(kind)
-     await new Promise<void>((resolve,reject)=>{
+     await new Promise<void>((_resolve,reject)=>{
       if(!signal){reject(new Error('missing signal'));return}
       const cancelled=()=>{
        signal.removeEventListener('abort',cancelled)
@@ -248,7 +248,7 @@ describe('analysis host budget configuration',()=>{
    await ctx.plugin(ToolRuntime)
    await ctx.plugin(NativeToolRegistry)
    for(const [configured,expected] of [[undefined,30000],[1,1],[300000,300000]] as const){
-    const fiber=ctx.plugin(createRequirementAnalysisPlugin({...deps,timeoutMs:configured}))
+    const fiber=ctx.plugin(createRequirementAnalysisPlugin({...deps,...(configured===undefined?{}:{timeoutMs:configured})}))
     await fiber
     const definition=ctx.tools.getAll().find(t=>t.name==='requirement_context_analyze')
     expect(definition?.timeoutMs).toBe(expected)
