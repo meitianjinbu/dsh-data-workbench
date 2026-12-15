@@ -10,13 +10,14 @@ export const inject = ['tools']
 interface LocalConfig {
   mode?: 'LOCAL_FIXTURE'
   databasePath?: string
-  role?: 'BUSINESS' | 'DATA_BP'
+  role?: 'BUSINESS' | 'DATA_BP' | 'DATA_OWNER'
   syntheticContext?: boolean
   syntheticProducts?: boolean
   syntheticProposal?: boolean
 }
 interface LocalFixtureService {
   readonly mode: 'LOCAL_FIXTURE'
+  readonly operations: Readonly<Partial<Record<string,(request:unknown)=>Promise<unknown>>>>
   submit(request: unknown): Promise<unknown>
   getAgreementDraft(request: unknown): Promise<unknown>
   claim(request: unknown): Promise<unknown>
@@ -40,7 +41,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
   if (config.mode !== undefined) {
     const profile = ctx.get('profileContext') as {name?: string} | undefined
     if (config.mode !== 'LOCAL_FIXTURE' || profile?.name !== 'headless'
-      || (config.role !== undefined && !['BUSINESS','DATA_BP'].includes(config.role))
+      || (config.role !== undefined && !['BUSINESS','DATA_BP','DATA_OWNER'].includes(config.role))
       || typeof config.databasePath !== 'string' || !isAbsolute(config.databasePath)) {
       throw new Error('INVALID_LOCAL_FIXTURE_COMPOSITION')
     }
@@ -49,7 +50,8 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     const { createNativeGatewayAdapter } = await import('./native-gateway-adapter.ts')
     const role = config.role ?? 'BUSINESS'
     const principal = Object.freeze({
-      tenantId: 'local-fixture', actorId: role === 'DATA_BP' ? 'local-bp' : 'local-business', roles: Object.freeze([role]), projectIds: Object.freeze(['local-project']),
+      tenantId: 'local-fixture', actorId: role === 'DATA_BP' ? 'local-bp' : role === 'DATA_OWNER' ? 'local-owner' : 'local-business', roles: Object.freeze([role]), projectIds: Object.freeze(['local-project']),
+      ...(role==='DATA_OWNER'?{domainIds:Object.freeze(['sales'])}:{}),
     })
     // The gateway accepts only this private in-process host capability.
     // No model argument or service request can supply a principal.
@@ -75,6 +77,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
         native.effect(()=>registry.register(professionalSkill),'workbench.professionalSkill')
       })
     }
+    if(role!=='DATA_OWNER') {
     const connector=config.syntheticContext===true
       ? (await import('./fixture-context.mjs')).createFixtureContext()
       : {async search({signal}:{signal?:AbortSignal}){signal?.throwIfAborted();return []}}
@@ -93,6 +96,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
         return role === 'DATA_BP' ? {loadDemandState,loadInitialIntake,...professional,...(products?{discoverDemandProducts,resolveDemandProductPort,discoverDemandProductCandidates}:proposalPolicy?{discoverDemandProducts}:{}),...(config.syntheticContext===true?{verifyIssue,readDemandSourceFragment}:{})} : {loadDemandState,loadInitialIntake}
       })(),
     }))
+    }
     const {createResumeRecovery,createResumeWakeController} = await import('./resume-dispatch.mjs')
     const {createNativeResumeReceiver} = await import('./native-resume-receiver.mjs')
     // Local fixture only: never adopt an arbitrary persisted session.
@@ -119,7 +123,10 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
         await controller.close()
       },'workbench.nativeRecovery.clear')
     })
+    const {createHostOperations}=await import('./host-operations.mjs')
+    const operations=createHostOperations({gateway,context:hostCapability,role,projectId:'local-project'})
     ctx.provide('workbenchLocal', Object.freeze({
+      operations,
       mode: 'LOCAL_FIXTURE' as const,
       submit: (request: unknown) => gateway.submitDemand(hostCapability, request),
       bindDemandSession: async (request: unknown) => {
