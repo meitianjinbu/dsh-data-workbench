@@ -3,7 +3,14 @@ on:
   workflow_dispatch:
   push:
     branches: [spike/dataos-v5-component-smoke]
-    paths: ['.github/workflows/dataos-native-runtime-baseline.yml']
+    paths:
+      - '.github/workflows/dataos-native-runtime-baseline.yml'
+      - 'workbench/requirements/src/**'
+      - 'workbench/requirements/tests/fixtures/**'
+      - 'apps/cli/tests/workbench-*.spec.ts'
+      - 'apps/cli/tests/profiles/workbench-*.e2e.ts'
+      - 'apps/cli/tests/profiles/fixtures/workbench-*'
+      - 'tsconfig.host.json'
 permissions:
   contents: read
 concurrency:
