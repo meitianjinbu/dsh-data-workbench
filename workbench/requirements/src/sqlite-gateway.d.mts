@@ -21,7 +21,8 @@ interface PolicySubject {principal:AnalysisPrincipal;subjectHash:string;subject:
 type Policy=(input:PolicySubject)=>unknown
 export interface GatewayOptions {
  path:string
- authenticate:(context:unknown)=>AnalysisPrincipal|null|Promise<AnalysisPrincipal|null>
+ // The runtime validates the opaque result before using it as a principal.
+ authenticate:(context:unknown)=>unknown
  verifier?:(input:FixtureVerificationInput)=>unknown|Promise<unknown>
  authorizeResolution?:Policy
  authorizeBaseline?:Policy
