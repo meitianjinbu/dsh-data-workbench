@@ -2,7 +2,7 @@ import {compareConsumption} from './consumption-verification.mjs'
 import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
 import {validateDomainArtifact,resolveAgreementReferences} from './domain-artifacts.mjs'
 import {resolveSupportingReferences} from './supporting-references.mjs'
-import {validateNativeContracts,nativeDocumentHash} from './native-contracts.mjs'
+import {validateNativeContracts,nativeDocumentHash,deriveNativeDelivery} from './native-contracts.mjs'
 import {validateFormalAgreement,deriveDevelopmentInput} from './formal-delivery.mjs'
 import {affectedComponents,unreadyDependencies} from './component-impact.mjs'
 import {checkEvidenceObligations} from './obligation-check.mjs'
@@ -734,7 +734,9 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             if(!component)fail('NOT_FOUND')
             if(db.prepare('SELECT 1 FROM component_handoff WHERE tenant_id=? AND demand_id=? AND component_id=?').get(d.tenantId,d.demandId,r.componentId))fail('ALREADY_HANDED_OFF')
             if(unreadyDependencies(baseline.components,component.id,componentState(d)).length)fail('DEPENDENCY_NOT_READY')
-            const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:row.content_hash,component,packages:baseline.packages.filter(x=>x.componentId===component.id)}
+            let nativeDelivery
+            try{nativeDelivery=deriveNativeDelivery(baseline.nativeContracts,baseline.components,component.id,d.tenantId)}catch{fail('INVALID_NATIVE_CONTRACTS')}
+            const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:row.content_hash,component,packages:baseline.packages.filter(x=>x.componentId===component.id),...(nativeDelivery?{nativeDelivery}:{})}
             const subjectHash=hash(subject)
             if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
             const proof=authorize(structuredClone({principal:p,subject,subjectHash}))
