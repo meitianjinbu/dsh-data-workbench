@@ -259,6 +259,10 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       const {demandId}=request
       return store.getFulfillment(await identity(context),demandId)
     },
+    async getDeliveryWork(context,request){
+      requestFields(request,['demandId'])
+      return store.getDeliveryWork(await identity(context,'DATA_BP'),request.demandId)
+    },
     async getComponentState(context,request){
       requestFields(request,['demandId'])
       const {demandId}=request

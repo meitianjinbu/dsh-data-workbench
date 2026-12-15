@@ -1,3 +1,4 @@
+import {projectDeliveryWork,projectResponsibilityReview} from './delivery-work.mjs'
 import {validateProductChangeSet} from './product-change-set.mjs'
 import {resolveProductPorts} from './native-port-resolution.mjs'
 import {assessDatasetProfile} from './contract-profile.mjs'
@@ -1414,6 +1415,22 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(!row)fail('NOT_FOUND')
         return JSON.parse(row.document)
       },
+      getDeliveryWork(p,id){return transaction(()=>{
+        const d=domain.get(p,id)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const row=db.prepare('SELECT document,content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id)
+        if(!row)fail('NOT_FOUND')
+        const baseline=JSON.parse(row.document),states=componentState(d)
+        const v=db.prepare('SELECT document FROM consumption_verification WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,id)
+        const verification=v?JSON.parse(v.document):null
+        let releaseBlocked=false,cancelled=false,releases=[]
+        try{assertChangeNotCancelled(d,row.content_hash)}catch(error){if(error.code!=='PRODUCT_CHANGE_CANCELLED')throw error;cancelled=true}
+        if(!cancelled&&d.status==='HANDED_OFF'){
+          try{releases=releasedChanges(d,baseline,row.content_hash)}catch(error){if(error.code!=='PRODUCT_RELEASE_REQUIRED')throw error;releaseBlocked=true}
+        }
+        const verificationCurrent=!!verification&&verification.agreementHash===row.content_hash&&verification.componentStateHash===hash(states)&&(!releases.length||nativeDocumentHash(releases)===nativeDocumentHash(verification.productReleases??[]))
+        return {...projectDeliveryWork({demand:d,baseline,agreementHash:row.content_hash,states,verification,verificationCurrent,releaseBlocked,cancelled}),responsibility:projectResponsibilityReview(baseline)}
+      })},
       getComponentState(p,id){return transaction(()=>{
         const d=domain.get(p,id)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
