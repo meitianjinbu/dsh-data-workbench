@@ -1,0 +1,11 @@
+/* All graph styling is scoped to the recovered professional view. */
+.dataos-recovery-graph{min-width:0;color:var(--dataos-text);font:var(--dataos-body-size)/var(--dataos-body-line-height) var(--dataos-font-family)}
+.dataos-recovery-graph .rg-section{border:1px solid var(--dataos-border);border-radius:var(--dataos-card-radius);overflow:hidden;background:var(--dataos-surface)}
+.dataos-recovery-graph .rg-heading{position:static;height:auto;display:flex;justify-content:space-between;gap:12px;padding:12px 14px;border-bottom:1px solid var(--dataos-border);z-index:auto}
+.dataos-recovery-graph small{color:var(--dataos-muted);font-size:12px}
+.dataos-recovery-graph .rg-canvas{height:340px;background:var(--dataos-background)}
+.dataos-recovery-graph .react-flow__node{background:var(--dataos-surface);border:1px solid var(--dataos-border);border-radius:var(--dataos-control-radius);padding:10px;color:var(--dataos-text);box-shadow:none}
+.dataos-recovery-graph .react-flow__node.selected,.dataos-recovery-graph .react-flow__node:focus-visible{border-color:var(--dataos-brand);background:var(--dataos-selected)}
+.dataos-recovery-graph .rg-label{display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere;text-align:left}
+.dataos-recovery-graph .rg-detail{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:54px;padding:8px 14px;border-top:1px solid var(--dataos-border)}
+.dataos-recovery-graph .react-flow__controls button{border-radius:0;padding:0}
