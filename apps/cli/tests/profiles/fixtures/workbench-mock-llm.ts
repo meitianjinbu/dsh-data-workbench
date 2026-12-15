@@ -53,7 +53,39 @@ class WorkbenchMockAdapter extends LlmAdapter {
       let args:object={}
       const demandId='local-demand'
       const changeAction=process.env.WORKBENCH_PRODUCT_CHANGE
-      if(process.env.WORKBENCH_SOURCE_PROVENANCE==='1'){
+      if(process.env.WORKBENCH_NATIVE_PROPOSAL){
+        const continuing=process.env.WORKBENCH_NATIVE_PROPOSAL==='continue'
+        const sequence=continuing?['demand_load_state','native_proposal_get','agreement_save_draft']:['demand_load_intake','demand_load_state','intent_save_draft','product_discover','native_proposal_save']
+        const step=toolResult?sequence.findIndex(n=>'bp-'+n===toolResult.toolCallId)+1:0
+        if(toolResult&&(step===0||toolResult.isError))throw Error('Unexpected native proposal result: '+result)
+        const prior=(n:string)=>{
+          const m=options.messages.findLast(m=>m.role==='tool'&&m.toolCallId==='bp-'+n)
+          if(!m||m.role!=='tool'||m.isError)throw Error('Missing native proposal result: '+n)
+          return JSON.parse(m.content.filter(b=>b.type==='text').map(b=>b.text).join(''))
+        }
+        const command=(id:string,expectedRevision:number,fields:object)=>({demandId,requestJson:JSON.stringify({commandId:id,idempotencyKey:id,expectedRevision,...fields})})
+        name=sequence[step]
+        if(name==='demand_load_intake'||name==='demand_load_state')args={demandId}
+        if(name==='intent_save_draft')args=command('new-product-intent',value.demand.revision,{intent:{goal:'Monthly distinct active CRM renewal accounts',consumptionRequirements:[{scenario:'Monthly Sales review'}]}})
+        if(name==='product_discover')args={demandId,requestJson:JSON.stringify({query:'renewal'})}
+        if(name==='native_proposal_save'){
+          if(!Array.isArray(value.result)||value.result.length!==0||value.authorized!==false)throw Error('Expected empty product registry')
+          const intent=prior('intent_save_draft')
+          const contract={apiVersion:'v3.2.0',kind:'DataContract',id:'new-account-contract',version:'1.0.0',description:{purpose:'Monthly distinct active CRM renewal accounts'},schema:[{name:'accounts',physicalType:'table',dataGranularityDescription:'One CRM account per month',properties:[{name:'account_id',logicalType:'string'},{name:'month',logicalType:'date'}]}]}
+          const product={apiVersion:'v1.1.0',kind:'DataProduct',id:'new-account-product',version:'1.0.0',outputPorts:[{name:'accounts',id:'accounts-port',contractId:contract.id,version:contract.version}]}
+          args=command('new-product-proposal',prior('demand_load_state').demand.revision+1,{proposalId:'new-account-proposal',domainId:'sales',intentRevision:intent.revision,intentHash:intent.contentHash,product,contracts:[contract]})
+        }
+        if(name==='native_proposal_get')args={demandId,requestJson:JSON.stringify({proposalId:'new-account-proposal'})}
+        if(name==='agreement_save_draft'){
+          const {proposal,review,approval}=value
+          if(!review||approval?.status!=='REGISTERED'||approval.authorized!==false||approval.subjectHash!==proposal.subjectHash||approval.reviewHash!==review.reviewHash)throw Error('Human registration required')
+          const state=prior('demand_load_state')
+          const component={id:'new-account-delivery',revision:1,type:'DATASET',action:'CREATE',workScope:'DATA',consumptionRefs:['monthly'],gapRefs:['missing-product'],specification:{type:'DATASET',grain:'One CRM account per month',schemaRef:approval.contractRefs[0].id+':'+approval.contractRefs[0].version,sourceBindings:'contract-history:1',calculation:'Distinct active CRM renewal accounts',quality:'Unique account and month',access:'Project scoped',freshness:'15 minutes'},dependsOn:[],ownerRef:'fixture:owner',obligationIds:['verify-count'],lifecycle:'CONTINUOUS',exitCondition:'owner retires product'}
+          const productChangeSet={version:1,changes:[{action:'CREATE',baseProductRef:null,baseReleaseHash:null,targetProductRef:approval.productRef,bindings:[{componentId:component.id,componentRevision:1,portId:'accounts-port',consumptionRefs:component.consumptionRefs}]}]}
+          args=command('new-product-agreement',state.demand.revision,{intentRevision:state.intent.revision,intentHash:state.intent.contentHash,components:[component],productChangeSet})
+        }
+        if(!name&&!continuing&&(value?.status!=='PROPOSED'||value.authorized!==false))throw Error('Expected provisional proposal')
+      }else if(process.env.WORKBENCH_SOURCE_PROVENANCE==='1'){
         const sequence=['demand_load_intake','source_fragment_read','intent_save_draft','issue_report','verification_execute','demand_load_state']
         const step=toolResult?sequence.findIndex(n=>'bp-'+n===toolResult.toolCallId)+1:0
         if(toolResult&&(step===0||toolResult.isError))throw Error('Unexpected provenance result: '+result)
@@ -272,7 +304,7 @@ class WorkbenchMockAdapter extends LlmAdapter {
         yield {type:'finish',reason:{kind:'tool-calls'}}
         return
       }
-      if(!value||value.authorized!==false||(!Array.isArray(value.packages)&&!value.demand&&!(process.env.WORKBENCH_INVESTIGATION==='1'&&value.status==='OPEN')))throw Error('Unexpected BP draft result')
+      if(!value||value.authorized!==false||(!Array.isArray(value.packages)&&!value.demand&&!(process.env.WORKBENCH_NATIVE_PROPOSAL==='propose'&&value.status==='PROPOSED')&&!(process.env.WORKBENCH_INVESTIGATION==='1'&&value.status==='OPEN')))throw Error('Unexpected BP draft result')
     }
     if (toolResult === undefined) {
       const reasoning = 'Inspecting the task before the tool call.'
