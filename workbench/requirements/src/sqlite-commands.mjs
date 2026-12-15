@@ -1,3 +1,4 @@
+import {validateProductChangeSet} from './product-change-set.mjs'
 import {resolveProductPorts} from './native-port-resolution.mjs'
 import {assessDatasetProfile} from './contract-profile.mjs'
 import {compareConsumption} from './consumption-verification.mjs'
@@ -456,7 +457,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       const latestRevision=db.prepare('SELECT max(revision) AS n FROM domain_artifact_revision WHERE tenant_id=? AND demand_id=? AND kind=? AND artifact_id=?').get(d.tenantId,d.demandId,ref.kind,ref.id).n
       return {kind:ref.kind,document,contentHash:row.content_hash,latestRevision}
     }
-    const baselineSubject=(p,id,revision)=>{
+    const baselineSubject=(p,id,revision,authorizeProduct)=>{
         const d=domain.get(p,id)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
         const row=db.prepare('SELECT document,content_hash,revision FROM agreement_draft_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,id)
@@ -491,7 +492,11 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             }})
           }catch{blockers.push('SUPPORTING_REFERENCES_UNRESOLVED')}
         }
-        const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,draft,contentHash:row.content_hash,issues,requests,...(resolvedArtifacts?{resolvedArtifacts}:{}),...(resolvedSupportingReferences?{resolvedSupportingReferences}:{})}
+        let resolvedProductChanges
+        if(draft.productChangeSet){
+          try{resolvedProductChanges=resolveChanges(p,d,draft.productChangeSet,draft.components,authorizeProduct)}catch{blockers.push('PRODUCT_REFERENCES_UNRESOLVED')}
+        }
+        const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,draft,contentHash:row.content_hash,issues,requests,...(resolvedProductChanges?{resolvedProductChanges}:{}),...(resolvedArtifacts?{resolvedArtifacts}:{}),...(resolvedSupportingReferences?{resolvedSupportingReferences}:{})}
         return {subject,subjectHash:hash(subject),blockers,authorized:false}
     }
     const nativeOwner=(p,domainId)=>{
@@ -571,6 +576,30 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       const {tenantId:tenant,productRef,ports,profiles,upstreamReleases}=release
       if(nativeDocumentHash({tenantId:tenant,productRef,ports,profiles,upstreamReleases})!==release.subjectHash)fail('NATIVE_HASH_MISMATCH')
       return release
+    }
+    const resolveChanges=(p,d,plan,components,authorize)=>{
+      consumptionScope(p,d.projectId,authorize)
+      let validated
+      try{validated=validateProductChangeSet(plan,components)}catch{fail('INVALID_PRODUCT_CHANGE_SET')}
+      return validated.changes.map(change=>{
+        // First integration slice: released reuse only. Candidate creation/extension
+        // requires separate domain-owner delegation, reservation and release CAS.
+        if(change.action!=='REUSE')fail('PRODUCT_CHANGE_ACTION_UNAVAILABLE')
+        const ref=change.baseProductRef
+        const row=db.prepare('SELECT document FROM native_release WHERE tenant_id=? AND native_id=? AND version=?').get(d.tenantId,ref.id,ref.version)
+        if(!row)fail('NOT_FOUND')
+        const release=checkedRelease(d.tenantId,JSON.parse(row.document))
+        if(nativeDocumentHash(ref)!==nativeDocumentHash(release.productRef)||change.baseReleaseHash!==release.subjectHash)fail('STALE_CONFIRMATION')
+        readPublishedDocument(d.tenantId,ref)
+        const bindings=change.bindings.map(b=>{
+          if(!publishedPortAllowed(p,d.projectId,release,b.portId,authorize))fail('FORBIDDEN')
+          const port=release.ports.outputPorts.find(o=>o.portId===b.portId)
+          if(!port||!release.profiles.some(q=>q.portId===b.portId&&q.eligible))fail('NOT_FOUND')
+          readPublishedDocument(d.tenantId,port.contractRef)
+          return {...b,contractRef:port.contractRef}
+        })
+        return {action:change.action,productRef:ref,releaseHash:release.subjectHash,bindings}
+      })
     }
     return {
       ...domain,
@@ -758,21 +787,21 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         }):[]
         return {demand,intent,issues,collaboration,authorized:false}
       })},
-      prepareAgreementBaseline(p,id,revision){return transaction(()=>baselineSubject(p,id,revision))},
-      baselineAgreement(p,r,authorize){
+      prepareAgreementBaseline(p,id,revision,authorizeProduct){return transaction(()=>baselineSubject(p,id,revision,authorizeProduct))},
+      baselineAgreement(p,r,authorize,authorizeProduct){
         return transaction(()=>{
           const d=domain.get(p,r.demandId)
           if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
           return receipt(p,r,'agreement-baseline',d.demandId,()=>{
             if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
-            const review=baselineSubject(p,r.demandId,r.draftRevision)
+            const review=baselineSubject(p,r.demandId,r.draftRevision,authorizeProduct)
             if(review.subjectHash!==r.subjectHash)fail('STALE_CONFIRMATION')
             if(review.blockers.some(b=>!['FORMAL_SPECIFICATION_VALIDATION_REQUIRED','HUMAN_AUTHORIZATION_REQUIRED'].includes(b)))fail('AGREEMENT_GATE_REQUIRED')
             if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
             const proof=authorize(structuredClone({principal:p,...review}))
             if(!proof||proof.subjectHash!==review.subjectHash||proof.actorId!==p.actorId||proof.humanConfirmed!==true||proof.specificationValidated!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId))fail('FORBIDDEN')
-            if(review.subject.draft.formalAgreement&&proof.referencesResolved!==true)fail('FORBIDDEN')
-            const doc={...review.subject.draft,...(review.subject.draft.formalAgreement?{formalAgreement:{...review.subject.draft.formalAgreement,status:'BASELINED'},resolvedArtifacts:review.subject.resolvedArtifacts,resolvedSupportingReferences:review.subject.resolvedSupportingReferences}:{}),status:'BASELINED',authorized:true,subjectHash:review.subjectHash,authorizationId:proof.authorizationId,packages:review.subject.draft.packages.map(x=>({...x,authorized:false}))}
+            if((review.subject.draft.formalAgreement||review.subject.draft.productChangeSet)&&proof.referencesResolved!==true)fail('FORBIDDEN')
+            const doc={...review.subject.draft,...(review.subject.resolvedProductChanges?{resolvedProductChanges:review.subject.resolvedProductChanges}:{}),...(review.subject.draft.formalAgreement?{formalAgreement:{...review.subject.draft.formalAgreement,status:'BASELINED'},resolvedArtifacts:review.subject.resolvedArtifacts,resolvedSupportingReferences:review.subject.resolvedSupportingReferences}:{}),status:'BASELINED',authorized:true,subjectHash:review.subjectHash,authorizationId:proof.authorizationId,packages:review.subject.draft.packages.map(x=>({...x,authorized:false}))}
             const contentHash=hash(doc)
             db.prepare('INSERT INTO agreement_baseline VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.draftRevision,JSON.stringify(doc),contentHash)
             event({...d,status:'BASELINED'},'agreement.baselined',r,{revision:r.draftRevision,contentHash,authorizationId:proof.authorizationId})
@@ -964,7 +993,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(!row)fail('NOT_FOUND')
         return {...JSON.parse(row.document),contentHash:row.content_hash}
       },
-      saveAgreementDraft(p,r){return transaction(()=>{
+      saveAgreementDraft(p,r,authorizeProduct){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
         return receipt(p,r,'agreement-draft',d.demandId,()=>{
@@ -985,7 +1014,13 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             try{formalAgreement=validateFormalAgreement(r.formalAgreement,{tenantId:d.tenantId,demandId:d.demandId,revision,components})}catch{fail('INVALID_FORMAL_AGREEMENT')}
             if(formalAgreement.intentRef.revision!==intent.revision)fail('STALE_INTENT')
           }
-          const doc={demandId:d.demandId,revision,intentRevision:intent.revision,intentHash:intent.content_hash,consumptionRequirements:JSON.parse(intent.content).consumptionRequirements,components,packages,...(nativeContracts?{nativeContracts}:{}),...(formalAgreement?{formalAgreement}:{}),authorId:p.actorId,status:'DRAFT',authorized:false}
+          let productChangeSet
+          if(Object.hasOwn(r,'productChangeSet')){
+            if(nativeContracts)fail('CONFLICTING_PRODUCT_AUTHORITY')
+            resolveChanges(p,d,r.productChangeSet,components,authorizeProduct)
+            productChangeSet=structuredClone(r.productChangeSet)
+          }
+          const doc={demandId:d.demandId,revision,intentRevision:intent.revision,intentHash:intent.content_hash,consumptionRequirements:JSON.parse(intent.content).consumptionRequirements,components,packages,...(productChangeSet?{productChangeSet}:{}),...(nativeContracts?{nativeContracts}:{}),...(formalAgreement?{formalAgreement}:{}),authorId:p.actorId,status:'DRAFT',authorized:false}
           const contentHash=hash(doc)
           db.prepare('INSERT INTO agreement_draft_revision VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,revision,JSON.stringify(doc),contentHash)
           event(d,'agreement.draft_updated',r,{revision,contentHash})
