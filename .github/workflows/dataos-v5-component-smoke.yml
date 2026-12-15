@@ -47,7 +47,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/dataos-spike"
           cd "$RUNNER_TEMP/dataos-spike"
           npm init -y
-          npm install --save-exact react@19 react-dom@19 @xyflow/react@12 elkjs@0.10 vite@6 @playwright/test@1.51
+          npm install --save-exact react@19 react-dom@19 @xyflow/react@12 elkjs@0.10 vite@6 @playwright/test@1.58
           cat > index.html <<'EOF'
           <!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module" src="/main.jsx"></script></body></html>
           EOF
@@ -118,6 +118,8 @@ jobs:
           mkdir -p browser-tests
           mv graph.spec.mjs workspace.spec.mjs browser-tests/
           echo 'Discovering browser tests'
+          node --version
+          timeout 15s node -e "require('@playwright/test'); console.log('Playwright module loaded')"
           timeout 30s ./node_modules/.bin/playwright test --list
           echo 'Running browser tests'
           timeout 240s env DEBUG=pw:webserver ./node_modules/.bin/playwright test
