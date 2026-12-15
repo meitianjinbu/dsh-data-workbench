@@ -73,3 +73,41 @@ test('N01 two demands baseline the same published product without creating data 
   assert.deepEqual(s.getAgreementBaseline(bp,'d1').resolvedProductChanges,s.getAgreementBaseline(bp,'d2').resolvedProductChanges);
  }finally{s.close()}
 });
+
+test('N02 N03 CREATE and EXTEND require exact delegated change authority and exclusive product reservation',()=>{
+ const s=createSqliteDemandStore(':memory:');
+ try{
+  const release=setup(s);
+  const target=s.registerNativeRevision(owner,{domainId:'sales',document:{...product,version:'2.0.0'}}).ref;
+  const created=s.registerNativeRevision(owner,{domainId:'sales',document:{...product,id:'new-renewal'}}).ref;
+  const dataset=JSON.parse(readFileSync(new URL('./fixtures/v11-delivery-scenarios.json',import.meta.url),'utf8')).cases[0].component;
+  const business={tenantId:'a',actorId:'requester',roles:['BUSINESS'],projectIds:['p1','p2']};
+  const delegate=({principal,subject,subjectHash})=>({decision:'ALLOW',tenantId:principal.tenantId,actorId:principal.actorId,subjectHash,domainId:subject.targetProductRef.domainId,authorizationId:'fixture-domain-delegation'});
+  const permit=({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,referencesResolved:true,authorizationId:'fixture'});
+  function draft(id,projectId,action,ref){
+   const command=suffix=>({demandId:id,commandId:id+suffix,idempotencyKey:id+suffix});
+   s.submit(business,{...command('submit'),payload:{title:'Renewal',projectId,intake:{message:'Monthly renewal',sourceRefs:[],attachments:[]}}});
+   s.advance(bp,{...command('claim'),expectedRevision:1,payload:{next:'ANALYZING'}});
+   const intent=s.saveIntentDraft(bp,{...command('intent'),expectedRevision:2,intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Monthly review'}]}});
+   const component={...dataset,action};
+   const change={action,baseProductRef:action==='EXTEND'?release.productRef:null,baseReleaseHash:action==='EXTEND'?release.subjectHash:null,targetProductRef:ref,bindings:[{componentId:component.id,componentRevision:component.revision,portId:'monthly',consumptionRefs:component.consumptionRefs}]};
+   const input={...command('draft'),expectedRevision:3,intentRevision:1,intentHash:intent.contentHash,components:[component],productChangeSet:{version:1,changes:[change]}};
+   assert.throws(()=>s.saveAgreementDraft(bp,input,allow),e=>e.code==='CAPABILITY_UNAVAILABLE');
+   s.saveAgreementDraft(bp,input,allow,delegate);
+   s.advance(bp,{...command('review'),expectedRevision:4,payload:{next:'READY_FOR_REVIEW'}});
+   const prepared=s.prepareAgreementBaseline(bp,id,1,allow,delegate);
+   return {prepared,req:{...command('baseline'),expectedRevision:5,draftRevision:1,subjectHash:prepared.subjectHash}};
+  }
+  const a=draft('extend-a','p1','EXTEND',target),b=draft('extend-b','p2','EXTEND',target);
+  assert.ok(!a.prepared.blockers.includes('PRODUCT_REFERENCES_UNRESOLVED'));
+  assert.throws(()=>s.baselineAgreement(bp,a.req,permit,allow,()=>({decision:'DENY'})));
+  const baseline=s.baselineAgreement(bp,a.req,permit,allow,delegate);
+  assert.equal(baseline.resolvedProductChanges[0].productRef.version,'2.0.0');
+  assert.equal(baseline.resolvedProductChanges[0].status,'CANDIDATE');
+  assert.throws(()=>s.baselineAgreement(bp,b.req,permit,allow,delegate));
+  assert.equal(s.get(bp,'extend-b').revision,5);
+  assert.throws(()=>s.getNativeRelease(owner,target),e=>e.code==='NOT_FOUND');
+  const fresh=draft('create','p1','CREATE',created);
+  assert.equal(s.baselineAgreement(bp,fresh.req,permit,allow,delegate).resolvedProductChanges[0].action,'CREATE');
+ }finally{s.close()}
+});
