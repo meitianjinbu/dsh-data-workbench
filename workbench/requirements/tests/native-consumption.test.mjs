@@ -280,8 +280,9 @@ test('N03 one demand coordinates two product releases; partial publication canno
   s.registerNativeRevision(owner,{domainId:'sales',document:otherContract});
   const created=s.registerNativeRevision(owner,{domainId:'sales',document:{...product,id:'finance-product',outputPorts:[{id:'monthly',name:'monthly',contractId:otherContract.id,version:otherContract.version}]}}).ref;
   const template=JSON.parse(readFileSync(new URL('./fixtures/v11-delivery-scenarios.json',import.meta.url),'utf8')).cases[0].component;
-  const components=[{...template,id:'sales-data',action:'EXTEND'},{...template,id:'finance-data',action:'CREATE',consumptionRefs:['finance-review'],dependsOn:['sales-data']}];
-  const changes=components.map((component,i)=>({action:component.action,baseProductRef:i===0?base.productRef:null,baseReleaseHash:i===0?base.subjectHash:null,targetProductRef:i===0?target:created,bindings:[{componentId:component.id,componentRevision:component.revision,portId:'monthly',consumptionRefs:component.consumptionRefs}]}));
+  const dashboard=JSON.parse(readFileSync(new URL('./fixtures/v11-delivery-scenarios.json',import.meta.url),'utf8')).cases[4].component;
+  const components=[{...template,id:'sales-data',action:'EXTEND'},{...template,id:'finance-data',action:'CREATE',consumptionRefs:['finance-review'],dependsOn:['sales-data']},{...dashboard,id:'finance-dashboard',dependsOn:['finance-data']}];
+  const changes=components.slice(0,2).map((component,i)=>({action:component.action,baseProductRef:i===0?base.productRef:null,baseReleaseHash:i===0?base.subjectHash:null,targetProductRef:i===0?target:created,bindings:[{componentId:component.id,componentRevision:component.revision,portId:'monthly',consumptionRefs:component.consumptionRefs}]}));
   const business={tenantId:'a',actorId:'requester',roles:['BUSINESS'],projectIds:['p1']};
   const command=id=>({demandId:'multi',commandId:id,idempotencyKey:id});
   const delegate=({principal,subject,subjectHash})=>({decision:'ALLOW',tenantId:principal.tenantId,actorId:principal.actorId,subjectHash,domainId:subject.targetProductRef.domainId,authorizationId:'fixture-delegate'});
@@ -300,6 +301,7 @@ test('N03 one demand coordinates two product releases; partial publication canno
   assert.throws(()=>handoff('finance-data',6),e=>e.code==='DEPENDENCY_NOT_READY');
   handoff('sales-data',6);
   handoff('finance-data',7);
+  handoff('finance-dashboard',8);
   const publish=async ref=>{
    const req={productRef:ref,demandId:'multi',agreementHash:baseline.contentHash};
    const prepared=s.prepareReservedNativeRelease(owner,req);
@@ -308,21 +310,48 @@ test('N03 one demand coordinates two product releases; partial publication canno
    return s.publishReservedNativeRelease(owner,{...req,subjectHash:prepared.subjectHash},releasePermit,fixtureQualityPolicy);
   };
   const first=await publish(target);
-  const consume={...command('consume'),agreementHash:baseline.contentHash,expectedRevision:8};
+  const consume={...command('consume'),agreementHash:baseline.contentHash,expectedRevision:9};
   assert.throws(()=>s.recordConsumptionVerification(bp,consume,()=>{throw Error('verifier must not run')}),e=>e.code==='PRODUCT_RELEASE_REQUIRED');
-  assert.equal(s.get(bp,'multi').revision,8);
+  assert.equal(s.get(bp,'multi').revision,9);
   s.close();s=createSqliteDemandStore(path);
   const second=await publish(created);
-  const verification=s.recordConsumptionVerification(bp,consume,({subject,subjectHash})=>{
-   assert.deepEqual(subject.productReleases.map(x=>x.releaseHash),[first.subjectHash,second.subjectHash]);
-   return {subjectHash,independent:true,sourcesCurrent:true,evidenceRef:'fixture:multi-consumption',componentResults:components.map(c=>({componentId:c.id,status:'PASS'})),keys:['month'],expected:[{month:'2026-11',sales:1,finance:7000}],actual:[{month:'2026-11',sales:1,finance:7000}]};
-  });
-  assert.equal(verification.consumptionStatus,'PASS');
-  assert.equal(verification.productReleases.length,2);
-  const fulfilled=s.fulfillDemand(bp,{...command('fulfill'),agreementHash:baseline.contentHash,expectedRevision:9,verificationRevision:verification.revision},permit);
-  assert.equal(fulfilled.status,'FULFILLED');
+  const data=new DatabaseSync(':memory:');
+  let failed,verification,fulfilled;
+  try{
+   data.exec("CREATE TABLE finance(amount INTEGER,linked INTEGER); INSERT INTO finance VALUES (10000,1),(-3000,1),(-2000,0); CREATE TABLE sales(account TEXT); INSERT INTO sales VALUES ('A'),('A')");
+   const verify=(repaired)=>({subject,subjectHash})=>{
+    assert.deepEqual(subject.productReleases.map(x=>x.releaseHash),[first.subjectHash,second.subjectHash]);
+    const sales=data.prepare('SELECT COUNT(DISTINCT account) AS n FROM sales').get().n;
+    const finance=data.prepare('SELECT SUM(amount) AS n FROM finance WHERE linked=1').get().n;
+    const displayed=data.prepare(repaired?'SELECT SUM(amount) AS n FROM finance WHERE linked=1':'SELECT SUM(amount) AS n FROM finance WHERE amount>0').get().n;
+    return {subjectHash,independent:true,sourcesCurrent:true,evidenceRef:'fixture:multi-consumption-sql',componentResults:components.map(c=>({componentId:c.id,status:'PASS'})),keys:['month'],expected:[{month:'2026-11',sales,finance}],actual:[{month:'2026-11',sales,finance:displayed}]};
+   };
+   failed=s.recordConsumptionVerification(bp,consume,verify(false));
+   assert.equal(failed.componentStatus,'PASS');
+   assert.equal(failed.consumptionStatus,'FAIL');
+   assert.throws(()=>s.fulfillDemand(bp,{...command('premature'),agreementHash:baseline.contentHash,expectedRevision:10,verificationRevision:failed.revision},permit),e=>e.code==='VERIFICATION_FAILED');
+   const invalidate={...command('invalidate'),agreementHash:baseline.contentHash,expectedRevision:10,verificationRevision:failed.revision};
+   const invalid=s.invalidateComponents(bp,invalidate,({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,evidenceRef:'fixture:wrong-dashboard-filter',impacts:[{componentId:'finance-dashboard',reason:'dashboard omitted linked reversals'}]}));
+   assert.deepEqual(invalid.map(x=>x.componentId),['finance-dashboard']);
+   assert.throws(()=>s.recordConsumptionVerification(bp,{...command('blocked-consume'),agreementHash:baseline.contentHash,expectedRevision:11},verify(true)),e=>e.code==='COMPONENT_REPAIR_REQUIRED');
+   s.close();s=createSqliteDemandStore(path);
+   const states=s.getComponentState(bp,'multi');
+   assert.equal(states.find(x=>x.componentId==='finance-dashboard').status,'INVALIDATED');
+   assert.equal(states.find(x=>x.componentId==='sales-data').status,'HANDED_OFF');
+   assert.equal(states.find(x=>x.componentId==='finance-data').status,'HANDED_OFF');
+   s.rehandoffComponent(bp,{...command('repair-dashboard'),componentId:'finance-dashboard',agreementHash:baseline.contentHash,expectedRevision:11,verificationRevision:failed.revision},x=>({...handoffPermit(x),implementationRef:'fixture:dashboard-filter-fixed'}));
+   verification=s.recordConsumptionVerification(bp,{...command('consume-fixed'),agreementHash:baseline.contentHash,expectedRevision:12},verify(true));
+   assert.equal(verification.consumptionStatus,'PASS');
+   assert.equal(verification.productReleases.length,2);
+   assert.deepEqual(verification.productReleases,failed.productReleases);
+   assert.deepEqual(s.getNativeRelease(owner,target),first);
+   assert.deepEqual(s.getNativeRelease(owner,created),second);
+   assert.throws(()=>s.fulfillDemand(bp,{...command('stale-fulfill'),agreementHash:baseline.contentHash,expectedRevision:13,verificationRevision:failed.revision},permit),e=>e.code==='STALE_CONFIRMATION');
+   fulfilled=s.fulfillDemand(bp,{...command('fulfill'),agreementHash:baseline.contentHash,expectedRevision:13,verificationRevision:verification.revision},permit);
+   assert.equal(fulfilled.status,'FULFILLED');
+  }finally{data.close()}
   s.close();s=createSqliteDemandStore(path);
   assert.deepEqual(s.getFulfillment(bp,'multi'),fulfilled);
-  assert.deepEqual(s.listConsumptionVerifications(bp,'multi'),[verification]);
+  assert.deepEqual(s.listConsumptionVerifications(bp,'multi'),[failed,verification]);
  }finally{s.close();rmSync(dir,{recursive:true,force:true})}
 });
