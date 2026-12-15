@@ -12,7 +12,7 @@ CREATE TABLE workbench.native_revision (
  CHECK(document->>'kind' IS NOT DISTINCT FROM kind),
  CHECK(document->>'id' IS NOT DISTINCT FROM native_id),
  CHECK(document->>'version' IS NOT DISTINCT FROM version),
- CHECK(document->>'domain' IS NOT DISTINCT FROM domain_id)
+ CHECK(NOT(document ? 'domain') OR document->>'domain' IS NOT DISTINCT FROM domain_id)
 );
 ALTER TABLE workbench.native_revision ENABLE ROW LEVEL SECURITY;
 ALTER TABLE workbench.native_revision FORCE ROW LEVEL SECURITY;
@@ -63,8 +63,8 @@ BEGIN
  IF jsonb_typeof(p_document) IS DISTINCT FROM 'object' OR k IS NULL OR k NOT IN ('DataProduct','DataContract')
  OR nullif(btrim(native_key),'') IS NULL OR nullif(btrim(ver),'') IS NULL
  OR p_hash IS NULL OR p_hash !~ '^[a-f0-9]{64}$'
- OR p_document->>'domain' IS DISTINCT FROM p_domain
- OR (p_document ? 'tenantId' AND p_document->>'tenantId' IS DISTINCT FROM ident.tenant)
+ OR (p_document ? 'domain' AND p_document->>'domain' IS DISTINCT FROM p_domain)
+ OR (p_document ? 'tenant' AND p_document->>'tenant' IS DISTINCT FROM ident.tenant)
  THEN RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='INVALID_NATIVE_DOCUMENT'; END IF;
  -- Lock the identity, not just a version, to prevent concurrent domain moves.
  PERFORM pg_advisory_xact_lock(hashtextextended(jsonb_build_array('native',ident.tenant,k,native_key)::text,0));
