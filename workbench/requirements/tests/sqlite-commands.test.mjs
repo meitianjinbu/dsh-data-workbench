@@ -121,7 +121,7 @@ test('DB11 upgrade v1 database preserves original demand, receipt and event', ()
     assert.equal(store.getInitialIntake(business,'d1'),null)
     store.close()
     inspector = new DatabaseSync(path)
-    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,22)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,23)
   } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -151,7 +151,7 @@ test('DB11 upgrade v2 preserves intake and adds review tables',()=>{
  assert.equal(store.events(business,'d1').length,1)
  store.close()
  inspector=new DatabaseSync(path)
- assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,22)
+ assert.equal(inspector.prepare('PRAGMA user_version').get().user_version,23)
  assert.equal(inspector.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('review_request','review_snapshot')").get().n,2)
  }finally{inspector?.close();store?.close();rmSync(dir,{recursive:true,force:true})}
 })
@@ -541,7 +541,7 @@ test('DB11 unsupported future schema fails closed without changing stored data',
     assert.equal(inspector.prepare('SELECT document FROM demand').get().document, before)
     assert.equal(inspector.prepare('SELECT count(*) AS n FROM command_receipt').get().n, 1)
     assert.equal(inspector.prepare('SELECT count(*) AS n FROM outbox_event').get().n, 1)
-    inspector.exec('PRAGMA user_version=22;')
+    inspector.exec('PRAGMA user_version=23;')
     inspector.close(); inspector = undefined
     store = createSqliteDemandStore(path)
     assert.deepEqual(store.submit(business, rich), original)
@@ -576,7 +576,7 @@ test('DB04/11/13 failed multi-step migration rolls back schema and preserves ori
     assert.equal(store.events(business, 'd1').length, 1)
     store.close(); store = undefined
     inspector = new DatabaseSync(path)
-    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version, 22)
+    assert.equal(inspector.prepare('PRAGMA user_version').get().user_version, 23)
     assert.deepEqual(inspector.prepare('PRAGMA foreign_key_check').all(), [])
   } finally { inspector?.close(); store?.close(); rmSync(dir, { recursive: true, force: true }) }
 })
