@@ -1,13 +1,11 @@
+import type {AgentRegistry,AgentHandle,ResumeAgentOptions} from '@deepseek-ai/dsh-agent'
+import type {SessionStore} from '@deepseek-ai/dsh-session'
 import type {ResumeEvent,ResumeReceipt} from './resume-dispatch.mjs'
 
-/** Keep native service signatures inferred from the supplied DSH services.
- * This boundary is a host adapter, not an independent agent runtime. */
-export declare function createNativeResumeReceiver<
- A extends {get:Function;resume:Function},
- S extends {flush:Function}
->(options:{
- agents:A
- sessions:S
- resumeOptions:(context:unknown,event:Readonly<ResumeEvent>)=>object|Promise<object>
- retainHandle:(handle:Awaited<ReturnType<A['resume'] extends (...args:never[])=>infer R ? (...args:never[])=>R : never>>)=>void
+/** Host adapter uses native DSH services, not a second runtime. */
+export declare function createNativeResumeReceiver(options:{
+ agents:Pick<AgentRegistry,'get'|'resume'>
+ sessions:Pick<SessionStore,'flush'>
+ resumeOptions:(context:unknown,event:Readonly<ResumeEvent>)=>Omit<ResumeAgentOptions,'resumeSessionId'|'signal'>|Promise<Omit<ResumeAgentOptions,'resumeSessionId'|'signal'>>
+ retainHandle:(handle:AgentHandle)=>void
 }):(event:Readonly<ResumeEvent>,options?:{context?:unknown;signal?:AbortSignal|undefined})=>Promise<ResumeReceipt>
