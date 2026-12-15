@@ -80,6 +80,8 @@ jobs:
           npm install --save-exact ajv@8 ajv-formats@3
           node workbench/ux-spike/build-workspace-fixture.mjs "$PWD/workspace-fixture.json"
           cp workbench/ux-spike/workspace.jsx workbench/ux-spike/workspace.css workbench/ux-spike/workspace.spec.mjs .
+          cp -R workbench/ux-spike/recovery ./recovery
+          node recovery/prepare-recovery.mjs recovery
           cat > workspace.html <<'EOF'
           <!doctype html><html lang="zh"><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module" src="/workspace.jsx"></script></body></html>
           EOF
@@ -87,7 +89,7 @@ jobs:
           import {defineConfig} from 'vite';
           import {resolve} from 'node:path';
           import {draftMiddleware} from './workbench/ux-spike/draft-middleware.mjs';
-          export default defineConfig({plugins:[{name:'fixture-review',configurePreviewServer(server){server.middlewares.use(draftMiddleware(resolve('workspace-fixture.json')));}}],build:{rollupOptions:{input:{graph:resolve('index.html'),workspace:resolve('workspace.html')}}}});
+          export default defineConfig({plugins:[{name:'fixture-review',configurePreviewServer(server){server.middlewares.use(draftMiddleware(resolve('workspace-fixture.json')));}}],build:{rollupOptions:{input:{graph:resolve('index.html'),workspace:resolve('workspace.html'),recovery:resolve('recovery/index.html')}}}});
           EOF
           npm audit --json > audit.json || { status=$?; test "$status" -eq 1; }
           npx vite build
@@ -117,6 +119,7 @@ jobs:
           EOF
           mkdir -p browser-tests
           mv graph.spec.mjs workspace.spec.mjs browser-tests/
+          cp recovery/recovery.spec.mjs browser-tests/
           echo 'Discovering browser tests'
           node --version
           timeout 15s node -e "require('@playwright/test'); console.log('Playwright module loaded')"
@@ -134,5 +137,6 @@ jobs:
             ${{ runner.temp }}/dataos-spike/contract-workspace.png
             ${{ runner.temp }}/dataos-spike/product-workspace.png
             ${{ runner.temp }}/dataos-spike/draft-workspace.png
+            ${{ runner.temp }}/dataos-spike/recovery-*.png
             ${{ runner.temp }}/dataos-spike/test-results/
           if-no-files-found: warn
