@@ -12,6 +12,7 @@ interface LocalConfig {
   databasePath?: string
   role?: 'BUSINESS' | 'DATA_BP'
   syntheticContext?: boolean
+  syntheticProducts?: boolean
 }
 interface LocalFixtureService {
   readonly mode: 'LOCAL_FIXTURE'
@@ -52,9 +53,14 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     // The gateway accepts only this private in-process host capability.
     // No model argument or service request can supply a principal.
     const hostCapability = Object.freeze({})
+    // Explicit test composition only, never seed enterprise or default local stores.
+    if(config.syntheticProducts===true&&config.syntheticContext!==true)throw Error('INVALID_SYNTHETIC_PRODUCT_COMPOSITION')
+    const products=role==='DATA_BP'&&config.syntheticProducts===true?await import('./fixture-native-products.mjs'):undefined
+    if(products)products.seedFixtureNativeProducts(config.databasePath)
     const gateway = createSqliteReviewGateway({
       path: config.databasePath,
       authenticate: (context: unknown) => context === hostCapability ? principal : null,
+      ...(products?{authorizeProductMetadata:products.authorizeFixtureProductMetadata}:{}),
       ...(role==='DATA_BP'&&config.syntheticContext===true?{verifier:(await import('./fixture-verifier.mjs')).verifyFixtureSource}:{}),
     })
     ctx.effect(() => () => gateway.close(), 'workbench.localFixture.close')
@@ -78,9 +84,9 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
         const adapter = createNativeGatewayAdapter(gateway, actor =>
           actor.tenantId === principal.tenantId && actor.actorId === principal.actorId
           && actor.roles.length === 1 && actor.roles[0] === role ? hostCapability : null)
-        const {loadDemandState,loadInitialIntake,verifyIssue,...professional}=adapter
+        const {loadDemandState,loadInitialIntake,verifyIssue,discoverDemandProducts,resolveDemandProductPort,...professional}=adapter
         // Only the explicit synthetic composition has a fixture oracle.
-        return role === 'DATA_BP' ? {loadDemandState,loadInitialIntake,...professional,...(config.syntheticContext===true?{verifyIssue}:{})} : {loadDemandState,loadInitialIntake}
+        return role === 'DATA_BP' ? {loadDemandState,loadInitialIntake,...professional,...(products?{discoverDemandProducts,resolveDemandProductPort}:{}),...(config.syntheticContext===true?{verifyIssue}:{})} : {loadDemandState,loadInitialIntake}
       })(),
     }))
     const {createResumeRecovery,createResumeWakeController} = await import('./resume-dispatch.mjs')
