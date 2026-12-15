@@ -547,3 +547,41 @@ it('T02 native Mock LLM reads pinned original chat, verifies quotation and recov
   }
  }finally{await rm(dir,{recursive:true,force:true})}
 },300000)
+
+it('native Mock LLM proposes a new ODCS/ODPS pair in an empty registry, stops for human approval, and creates an Agreement after restart',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-native-proposal-'))
+ try{
+  let proposed:any,registered:any,draft:any
+  for(const phase of ['submit','bp-native-propose','bp-native-approve','bp-native-continue','bp-native-reopen']){
+   const patch=join(dir,phase+'.patch.yml')
+   await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db'),role:phase==='submit'?'BUSINESS':'DATA_BP',syntheticContext:true,syntheticProposal:true}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
+   const {stdout}=await runLoaderSmoke({label:'workbench-native-'+phase,tempDirPrefix:'workbench-native-run-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_NATIVE_PROPOSAL:phase==='bp-native-continue'?'continue':'propose'}})
+   if(phase==='submit')continue
+   const prefix='WORKBENCH_NATIVE_PROPOSAL '+phase+' '
+   const line=stdout.split('\n').find(v=>v.startsWith(prefix))
+   expect(line).toBeDefined()
+   const record=JSON.parse(line!.slice(prefix.length))
+   if(phase==='bp-native-propose'){
+    expect(record.calls).toEqual(['demand_load_intake','demand_load_state','intent_save_draft','product_discover','native_proposal_save'])
+    expect(record.proposal).toMatchObject({status:'PROPOSED',authorized:false,subject:{product:{ref:{id:'new-account-product',version:'1.0.0'}},contracts:[{ref:{id:'new-account-contract',version:'1.0.0'}}]}})
+    expect(record.beforeRegistration).toBe('NOT_FOUND')
+    expect(record.beforeApproval).toBe('NOT_FOUND')
+    proposed=record.proposal
+   }else if(phase==='bp-native-approve'){
+    expect(record.proposal).toEqual(proposed)
+    expect(record.approval).toMatchObject({status:'REGISTERED',authorized:false,productRef:proposed.subject.product.ref,contractRefs:[proposed.subject.contracts[0].ref]})
+    expect(record.noRelease).toBe('NOT_FOUND')
+    registered=record.approval
+   }else if(phase==='bp-native-continue'){
+    expect(record.calls).toEqual(['demand_load_state','native_proposal_get','agreement_save_draft'])
+    expect(record.draft).toMatchObject({authorized:false,status:'DRAFT',packages:[{kind:'DEVELOPMENT_INPUT',authorized:false}],productChangeSet:{version:1,changes:[{action:'CREATE',targetProductRef:registered.productRef,baseProductRef:null,baseReleaseHash:null}]}})
+    expect(record.persisted).toEqual(record.draft)
+    draft=record.draft
+   }else{
+    expect(record.proposal).toEqual(proposed)
+    expect(record.approval).toEqual(registered)
+    expect(record.draft).toEqual(draft)
+   }
+  }
+ }finally{await rm(dir,{recursive:true,force:true})}
+},600000)
