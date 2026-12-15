@@ -24,6 +24,7 @@ describe('DataOS Host authority', () => {
     expect(authority.lease({ ...peer })).toBeUndefined()
     authority.invalidate()
     expect(first.signal.aborted).toBe(true)
+    expect(await authority.gateway.resolveDemandProductPort(first.context, {})).toBeNull()
     const next = authority.lease(peer)
     if (!next) throw Error('missing renewed lease')
     revoke()
