@@ -285,6 +285,20 @@ CREATE TRIGGER native_release_no_delete BEFORE DELETE ON native_release BEGIN SE
 CREATE TRIGGER native_release_no_replace BEFORE INSERT ON native_release WHEN EXISTS(SELECT 1 FROM native_release WHERE tenant_id=NEW.tenant_id AND native_id=NEW.native_id AND version=NEW.version) BEGIN SELECT RAISE(ABORT,'immutable native release'); END;
 PRAGMA user_version=20;
 `;
+const migration21 = `
+CREATE TABLE native_change_reservation (
+ tenant_id TEXT NOT NULL, native_id TEXT NOT NULL, demand_id TEXT NOT NULL,
+ version TEXT NOT NULL, document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,native_id),
+ FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id),
+ CHECK(json_extract(document,'$.productRef.id') IS native_id),
+ CHECK(json_extract(document,'$.productRef.version') IS version)
+) STRICT;
+CREATE TRIGGER native_change_reservation_no_update BEFORE UPDATE ON native_change_reservation BEGIN SELECT RAISE(ABORT,'immutable reservation'); END;
+CREATE TRIGGER native_change_reservation_no_delete BEFORE DELETE ON native_change_reservation BEGIN SELECT RAISE(ABORT,'immutable reservation'); END;
+CREATE TRIGGER native_change_reservation_no_replace BEFORE INSERT ON native_change_reservation WHEN EXISTS(SELECT 1 FROM native_change_reservation WHERE tenant_id=NEW.tenant_id AND native_id=NEW.native_id) BEGIN SELECT RAISE(ABORT,'immutable reservation'); END;
+PRAGMA user_version=21;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -323,7 +337,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18 && version !== 19 && version !== 20) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18 && version !== 19 && version !== 20 && version !== 21) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
@@ -343,6 +357,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if (version < 18) db.exec(migration18)
       if (version < 19) db.exec(migration19)
       if (version < 20) db.exec(migration20)
+      if (version < 21) db.exec(migration21)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -457,7 +472,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       const latestRevision=db.prepare('SELECT max(revision) AS n FROM domain_artifact_revision WHERE tenant_id=? AND demand_id=? AND kind=? AND artifact_id=?').get(d.tenantId,d.demandId,ref.kind,ref.id).n
       return {kind:ref.kind,document,contentHash:row.content_hash,latestRevision}
     }
-    const baselineSubject=(p,id,revision,authorizeProduct)=>{
+    const baselineSubject=(p,id,revision,authorizeProduct,authorizeChange)=>{
         const d=domain.get(p,id)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
         const row=db.prepare('SELECT document,content_hash,revision FROM agreement_draft_revision WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,id)
@@ -494,7 +509,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         }
         let resolvedProductChanges
         if(draft.productChangeSet){
-          try{resolvedProductChanges=resolveChanges(p,d,draft.productChangeSet,draft.components,authorizeProduct)}catch{blockers.push('PRODUCT_REFERENCES_UNRESOLVED')}
+          try{resolvedProductChanges=resolveChanges(p,d,draft.productChangeSet,draft.components,authorizeProduct,authorizeChange)}catch{blockers.push('PRODUCT_REFERENCES_UNRESOLVED')}
         }
         const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:id,aggregateRevision:d.revision,draft,contentHash:row.content_hash,issues,requests,...(resolvedProductChanges?{resolvedProductChanges}:{}),...(resolvedArtifacts?{resolvedArtifacts}:{}),...(resolvedSupportingReferences?{resolvedSupportingReferences}:{})}
         return {subject,subjectHash:hash(subject),blockers,authorized:false}
@@ -577,14 +592,56 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if(nativeDocumentHash({tenantId:tenant,productRef,ports,profiles,upstreamReleases})!==release.subjectHash)fail('NATIVE_HASH_MISMATCH')
       return release
     }
-    const resolveChanges=(p,d,plan,components,authorize)=>{
+    const resolveChanges=(p,d,plan,components,authorize,authorizeChange)=>{
       consumptionScope(p,d.projectId,authorize)
       let validated
       try{validated=validateProductChangeSet(plan,components)}catch{fail('INVALID_PRODUCT_CHANGE_SET')}
       return validated.changes.map(change=>{
-        // First integration slice: released reuse only. Candidate creation/extension
-        // requires separate domain-owner delegation, reservation and release CAS.
-        if(change.action!=='REUSE')fail('PRODUCT_CHANGE_ACTION_UNAVAILABLE')
+        if(change.action!=='REUSE'){
+          if(typeof authorizeChange!=='function')fail('CAPABILITY_UNAVAILABLE')
+          const target=change.targetProductRef
+          const reservation=db.prepare('SELECT demand_id FROM native_change_reservation WHERE tenant_id=? AND native_id=?').get(d.tenantId,target.id)
+          if(reservation)fail('PRODUCT_CHANGE_RESERVED')
+          const existing=db.prepare('SELECT document FROM native_release WHERE tenant_id=? AND native_id=?').all(d.tenantId,target.id).map(x=>checkedRelease(d.tenantId,JSON.parse(x.document)))
+          // Until an explicit active-head lifecycle exists, only an unambiguous
+          // single published base is eligible for extension. Never sort version strings.
+          if(change.action==='CREATE'&&existing.length)fail('PRODUCT_ALREADY_PUBLISHED')
+          if(change.action==='EXTEND'&&(existing.length!==1||nativeDocumentHash(existing[0].productRef)!==nativeDocumentHash(change.baseProductRef)||existing[0].subjectHash!==change.baseReleaseHash))fail('STALE_CONFIRMATION')
+          const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,action:change.action,baseProductRef:change.baseProductRef,baseReleaseHash:change.baseReleaseHash,targetProductRef:target,bindings:change.bindings,components:components.filter(c=>change.bindings.some(b=>b.componentId===c.id))}
+          const subjectHash=nativeDocumentHash(subject)
+          const proof=authorizeChange(structuredClone({principal:p,subject,subjectHash}))
+          if(proof?.decision!=='ALLOW'||proof.tenantId!==p.tenantId||proof.actorId!==p.actorId||proof.subjectHash!==subjectHash||proof.domainId!==target.domainId||!text(proof.authorizationId))fail('FORBIDDEN')
+          const product=readPublishedDocument(d.tenantId,target)
+          const read=(id,version)=>{
+            const row=db.prepare("SELECT domain_id,content_hash FROM native_revision WHERE tenant_id=? AND kind='DataContract' AND native_id=? AND version=?").get(d.tenantId,id,version)
+            if(!row)return null
+            const ref={kind:'DataContract',domainId:row.domain_id,id,version,contentHash:row.content_hash}
+            // Initial delegated construction supports same-domain documents only.
+            if(ref.domainId!==target.domainId)fail('FORBIDDEN')
+            return {ref,document:readPublishedDocument(d.tenantId,ref)}
+          }
+          let ports
+          try{ports=resolveProductPorts({ref:target,document:product},d.tenantId,read)}catch{fail('NATIVE_PORT_REFERENCE_UNRESOLVED')}
+          // Require released inputs; candidate-to-candidate dependencies are not yet supported.
+          for(const input of ports.inputPorts){
+            if(product.inputPorts.find(x=>x.id===input.portId).deprecated===true)continue
+            const upstream=db.prepare('SELECT document FROM native_release WHERE tenant_id=?').all(d.tenantId).map(x=>checkedRelease(d.tenantId,JSON.parse(x.document))).filter(x=>x.ports.outputPorts.some(o=>nativeDocumentHash(o.contractRef)===nativeDocumentHash(input.contractRef)&&x.profiles.some(q=>q.portId===o.portId&&q.eligible)))
+            if(upstream.length!==1)fail('UPSTREAM_RELEASE_UNRESOLVED')
+            const output=upstream[0].ports.outputPorts.find(o=>nativeDocumentHash(o.contractRef)===nativeDocumentHash(input.contractRef)&&upstream[0].profiles.some(q=>q.portId===o.portId&&q.eligible))
+            if(!publishedPortAllowed(p,d.projectId,upstream[0],output.portId,authorize))fail('FORBIDDEN')
+          }
+          const bindings=change.bindings.map(b=>{
+            const port=ports.outputPorts.find(o=>o.portId===b.portId)
+            if(!port||product.outputPorts.find(o=>o.id===b.portId).deprecated===true)fail('NOT_FOUND')
+            const component=components.find(c=>c.id===b.componentId)
+            if(component.type!=='DATASET')fail('PRODUCT_CHANGE_PROFILE_UNAVAILABLE')
+            const contract=readPublishedDocument(d.tenantId,port.contractRef)
+            const profile=assessDatasetProfile({product,contract,portId:b.portId,lifecycle:component.lifecycle,stage:'HANDOFF'})
+            if(!profile.eligible)fail('PROFILE_INCOMPLETE')
+            return {...b,contractRef:port.contractRef,profile}
+          })
+          return {action:change.action,productRef:target,baseProductRef:change.baseProductRef,baseReleaseHash:change.baseReleaseHash,bindings,ports,status:'CANDIDATE',delegationId:proof.authorizationId}
+        }
         const ref=change.baseProductRef
         const row=db.prepare('SELECT document FROM native_release WHERE tenant_id=? AND native_id=? AND version=?').get(d.tenantId,ref.id,ref.version)
         if(!row)fail('NOT_FOUND')
@@ -648,6 +705,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           if(existing.subjectHash!==r.subjectHash)fail('STALE_CONFIRMATION')
           return existing
         }
+        if(db.prepare('SELECT 1 FROM native_change_reservation WHERE tenant_id=? AND native_id=?').get(p.tenantId,r.productRef.id))fail('PRODUCT_CHANGE_RELEASE_GATE_REQUIRED')
         const prepared=releaseSubject(p,r)
         if(prepared.subjectHash!==r.subjectHash)fail('STALE_CONFIRMATION')
         if(!prepared.eligible)fail('NATIVE_RELEASE_GATE_REQUIRED')
@@ -787,14 +845,14 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         }):[]
         return {demand,intent,issues,collaboration,authorized:false}
       })},
-      prepareAgreementBaseline(p,id,revision,authorizeProduct){return transaction(()=>baselineSubject(p,id,revision,authorizeProduct))},
-      baselineAgreement(p,r,authorize,authorizeProduct){
+      prepareAgreementBaseline(p,id,revision,authorizeProduct,authorizeChange){return transaction(()=>baselineSubject(p,id,revision,authorizeProduct,authorizeChange))},
+      baselineAgreement(p,r,authorize,authorizeProduct,authorizeChange){
         return transaction(()=>{
           const d=domain.get(p,r.demandId)
           if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
           return receipt(p,r,'agreement-baseline',d.demandId,()=>{
             if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
-            const review=baselineSubject(p,r.demandId,r.draftRevision,authorizeProduct)
+            const review=baselineSubject(p,r.demandId,r.draftRevision,authorizeProduct,authorizeChange)
             if(review.subjectHash!==r.subjectHash)fail('STALE_CONFIRMATION')
             if(review.blockers.some(b=>!['FORMAL_SPECIFICATION_VALIDATION_REQUIRED','HUMAN_AUTHORIZATION_REQUIRED'].includes(b)))fail('AGREEMENT_GATE_REQUIRED')
             if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
@@ -803,6 +861,10 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             if((review.subject.draft.formalAgreement||review.subject.draft.productChangeSet)&&proof.referencesResolved!==true)fail('FORBIDDEN')
             const doc={...review.subject.draft,...(review.subject.resolvedProductChanges?{resolvedProductChanges:review.subject.resolvedProductChanges}:{}),...(review.subject.draft.formalAgreement?{formalAgreement:{...review.subject.draft.formalAgreement,status:'BASELINED'},resolvedArtifacts:review.subject.resolvedArtifacts,resolvedSupportingReferences:review.subject.resolvedSupportingReferences}:{}),status:'BASELINED',authorized:true,subjectHash:review.subjectHash,authorizationId:proof.authorizationId,packages:review.subject.draft.packages.map(x=>({...x,authorized:false}))}
             const contentHash=hash(doc)
+            for(const change of review.subject.resolvedProductChanges??[]){
+              if(change.action==='REUSE')continue
+              db.prepare('INSERT INTO native_change_reservation VALUES(?,?,?,?,?)').run(d.tenantId,change.productRef.id,d.demandId,change.productRef.version,JSON.stringify({...change,agreementHash:contentHash}))
+            }
             db.prepare('INSERT INTO agreement_baseline VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.draftRevision,JSON.stringify(doc),contentHash)
             event({...d,status:'BASELINED'},'agreement.baselined',r,{revision:r.draftRevision,contentHash,authorizationId:proof.authorizationId})
             return {...doc,contentHash}
@@ -993,7 +1055,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(!row)fail('NOT_FOUND')
         return {...JSON.parse(row.document),contentHash:row.content_hash}
       },
-      saveAgreementDraft(p,r,authorizeProduct){return transaction(()=>{
+      saveAgreementDraft(p,r,authorizeProduct,authorizeChange){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
         return receipt(p,r,'agreement-draft',d.demandId,()=>{
@@ -1017,7 +1079,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           let productChangeSet
           if(Object.hasOwn(r,'productChangeSet')){
             if(nativeContracts)fail('CONFLICTING_PRODUCT_AUTHORITY')
-            resolveChanges(p,d,r.productChangeSet,components,authorizeProduct)
+            resolveChanges(p,d,r.productChangeSet,components,authorizeProduct,authorizeChange)
             productChangeSet=structuredClone(r.productChangeSet)
           }
           const doc={demandId:d.demandId,revision,intentRevision:intent.revision,intentHash:intent.content_hash,consumptionRequirements:JSON.parse(intent.content).consumptionRequirements,components,packages,...(productChangeSet?{productChangeSet}:{}),...(nativeContracts?{nativeContracts}:{}),...(formalAgreement?{formalAgreement}:{}),authorId:p.actorId,status:'DRAFT',authorized:false}
