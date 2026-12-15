@@ -97,7 +97,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
           && actor.roles.length === 1 && actor.roles[0] === role ? hostCapability : null)
         const {loadDemandState,loadInitialIntake,verifyIssue,discoverDemandProducts,resolveDemandProductPort,discoverDemandProductCandidates,readDemandSourceFragment,...professional}=adapter
         // Only the explicit synthetic composition has a fixture oracle.
-        return role === 'DATA_BP' ? {loadDemandState,loadInitialIntake,...professional,...(products?{discoverDemandProducts,resolveDemandProductPort,discoverDemandProductCandidates}:proposalPolicy?{discoverDemandProducts}:{}),...(config.syntheticContext===true?{verifyIssue,readDemandSourceFragment}:{})} : {loadDemandState,loadInitialIntake}
+        return role === 'DATA_BP' ? {loadDemandState,loadInitialIntake,...professional,...(products?{discoverDemandProducts,resolveDemandProductPort,discoverDemandProductCandidates}:proposalPolicy?{discoverDemandProducts}:{}),verifyIssue,readDemandSourceFragment} : {loadDemandState,loadInitialIntake}
       })(),
     }))
     }
