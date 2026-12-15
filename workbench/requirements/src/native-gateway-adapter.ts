@@ -18,6 +18,8 @@ export function createNativeGatewayAdapter(gateway: Gateway, resolveContext: (ac
     return result
   }
   return {
+    ...(typeof gateway.saveNativeProposal==='function'?{saveNativeProposal:command('saveNativeProposal')}:{}),
+    ...(typeof gateway.getNativeProposal==='function'?{getNativeProposal:command('getNativeProposal')}:{}),
     ...(typeof gateway.readDemandSourceFragment==='function'?{readDemandSourceFragment:command('readDemandSourceFragment')}:{}),
     ...(typeof gateway.discoverDemandProductCandidates==='function'?{discoverDemandProductCandidates:command('discoverDemandProductCandidates')}:{}),
     ...(typeof gateway.discoverDemandProducts==='function'?{discoverDemandProducts:command('discoverDemandProducts')}:{}),
