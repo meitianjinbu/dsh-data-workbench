@@ -410,7 +410,7 @@ it('G09 native mock investigation produces complete candidate artifacts and nati
  const dir=await mkdtemp(join(tmpdir(),'workbench-formal-agent-'))
  try{
   let candidate:unknown
-  for(const phase of ['submit','bp-investigate','bp-formal-reopen']){
+  for(const phase of ['submit','bp-investigate','bp-formal-reopen','bp-formal-deliver','bp-delivery-reopen']){
    const patch=join(dir,phase+'.patch.yml')
    await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db'),role:phase==='submit'?'BUSINESS':'DATA_BP',syntheticContext:true}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
    const {stdout}=await runLoaderSmoke({label:'workbench-formal-'+phase,tempDirPrefix:'workbench-formal-agent-run-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:120000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_INVESTIGATION:'1',WORKBENCH_EXPLICIT_SCOPE:'1',WORKBENCH_FORMAL_AGENT:'1'}})
@@ -426,14 +426,32 @@ it('G09 native mock investigation produces complete candidate artifacts and nati
     expect(record.state.issues[0]).toMatchObject({id:'grain',status:'INVESTIGATING'})
     candidate=JSON.parse(record.finalOutput)
     expect(candidate).toMatchObject({authorized:false,revision:1,formalAgreement:{status:'CANDIDATE',assessmentRef:{kind:'CapabilityAssessment'},proposalRef:{kind:'SolutionProposal'}},nativeContracts:{version:1,product:{kind:'DataProduct'},contracts:[{kind:'DataContract'}]}})
-   }else{
+   }else if(phase==='bp-formal-reopen'){
     const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_FORMAL_REOPEN '))
     expect(line).toBeDefined()
     const reopened=JSON.parse(line!.slice('WORKBENCH_FORMAL_REOPEN '.length))
     expect(reopened.draft).toEqual(candidate)
     expect(reopened.artifacts.map((x:{kind:string})=>x.kind)).toEqual(['BusinessIntent','SemanticSpecification','CapabilityAssessment','SolutionProposal'])
     expect(reopened.artifacts.every((x:{authorized:boolean})=>x.authorized===false)).toBe(true)
+   }else if(phase==='bp-formal-deliver'){
+    const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_FORMAL_DELIVERY '))
+    expect(line).toBeDefined()
+    const delivered=JSON.parse(line!.slice('WORKBENCH_FORMAL_DELIVERY '.length))
+    expect(delivered.issue).toMatchObject({status:'RESOLVED',authorized:true,resolution:{decisionId:'formal-grain-review'}})
+    expect(delivered.review.counterevidenceDispositions).toHaveLength(1)
+    expect(delivered.review.counterevidenceDispositions[0]).toMatchObject({rejectedEvidenceId:'grain-check',replacementEvidenceId:'grain-corrected'})
+    expect(delivered.baseline).toMatchObject({authorized:true,revision:2,status:'BASELINED',formalAgreement:{status:'BASELINED',decisionRefs:[{kind:'Decision',id:'formal-grain-review',revision:1}]}})
+    expect(delivered.baseline.resolvedArtifacts).toHaveLength(4)
+    expect(delivered.baseline.resolvedSupportingReferences.map((x:{ref:{kind:string;id:string}})=>x.ref.id).sort()).toEqual(['formal-grain-review','grain-corrected'])
+    expect(delivered.baseline.nativeContracts).toEqual((candidate as {nativeContracts:unknown}).nativeContracts)
+    expect(delivered.handoff).toMatchObject({authorized:true,status:'HANDED_OFF',developmentInput:{componentId:'dataset',target:'DATA',evidenceRefs:[{kind:'Evidence',id:'grain-corrected',revision:1}],decisionRefs:[{kind:'Decision',id:'formal-grain-review',revision:1}]}})
+    candidate={baseline:delivered.baseline,handoff:delivered.handoff,review:delivered.review}
+   }else{
+    const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_DELIVERY_REOPEN '))
+    expect(line).toBeDefined()
+    const reopened=JSON.parse(line!.slice('WORKBENCH_DELIVERY_REOPEN '.length))
+    expect(reopened).toEqual(candidate)
    }
   }
  }finally{await rm(dir,{recursive:true,force:true})}
-},360000)
+},600000)
