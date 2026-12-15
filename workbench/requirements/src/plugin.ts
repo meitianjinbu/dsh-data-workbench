@@ -15,11 +15,14 @@ interface LocalConfig {
   localDeliveryEvidence?: {controls:string;outputs:string}
   /** Opt-in SQLite outbox discovery for a long-lived local BP host. */
   resumeWatchIntervalMs?: number
+  /** Local loopback browser only. Omit to keep headless behavior unchanged. */
+  browserPort?: number
   syntheticContext?: boolean
   syntheticProducts?: boolean
   syntheticProposal?: boolean
 }
 interface LocalFixtureService {
+  readonly browserUrl?: string
   readonly mode: 'LOCAL_FIXTURE'
   readonly entry: {home(request?:unknown):Promise<unknown>;perform(method:string,request:unknown):Promise<unknown>;delivery(request:unknown):Promise<unknown>}
   readonly operations: Readonly<Partial<Record<string,(request:unknown)=>Promise<unknown>>>>
@@ -178,7 +181,10 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     })
     const {createWorkbenchEntry}=await import('./workbench-entry.mjs')
     const entry=createWorkbenchEntry({role,operations})
+    const browser=config.browserPort===undefined?undefined:await (await import('./browser-workbench.mjs')).startBrowserWorkbench({entry,port:config.browserPort})
+    if(browser)ctx.effect(()=>()=>browser.close(),'workbench.browser.close')
     ctx.provide('workbenchLocal', Object.freeze({
+      ...(browser?{browserUrl:browser.url}:{}),
       entry,
       operations,
       mode: 'LOCAL_FIXTURE' as const,
