@@ -311,6 +311,36 @@ CREATE TRIGGER native_change_completion_no_delete BEFORE DELETE ON native_change
 CREATE TRIGGER native_change_completion_no_replace BEFORE INSERT ON native_change_completion WHEN EXISTS(SELECT 1 FROM native_change_completion WHERE tenant_id=NEW.tenant_id AND native_id=NEW.native_id) BEGIN SELECT RAISE(ABORT,'immutable completion'); END;
 PRAGMA user_version=22;
 `;
+const migration23 = `
+CREATE TABLE native_change_reservation_next (
+ tenant_id TEXT NOT NULL,native_id TEXT NOT NULL,demand_id TEXT NOT NULL,version TEXT NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),generation INTEGER NOT NULL CHECK(generation>0),
+ PRIMARY KEY(tenant_id,native_id,generation),UNIQUE(tenant_id,native_id,demand_id),
+ FOREIGN KEY(tenant_id,demand_id) REFERENCES demand(tenant_id,demand_id),
+ CHECK(json_extract(document,'$.productRef.id') IS native_id),
+ CHECK(json_extract(document,'$.productRef.version') IS version)
+) STRICT;
+INSERT INTO native_change_reservation_next SELECT tenant_id,native_id,demand_id,version,document,1 FROM native_change_reservation;
+CREATE TABLE native_change_completion_next (
+ tenant_id TEXT NOT NULL,native_id TEXT NOT NULL,generation INTEGER NOT NULL,document TEXT NOT NULL CHECK(json_valid(document)),
+ PRIMARY KEY(tenant_id,native_id,generation),
+ FOREIGN KEY(tenant_id,native_id,generation) REFERENCES native_change_reservation_next(tenant_id,native_id,generation),
+ CHECK(json_extract(document,'$.productRef.id') IS native_id)
+) STRICT;
+INSERT INTO native_change_completion_next SELECT tenant_id,native_id,1,document FROM native_change_completion;
+DROP TABLE native_change_completion;
+DROP TABLE native_change_reservation;
+ALTER TABLE native_change_reservation_next RENAME TO native_change_reservation;
+ALTER TABLE native_change_completion_next RENAME TO native_change_completion;
+CREATE TRIGGER native_change_reservation_no_update BEFORE UPDATE ON native_change_reservation BEGIN SELECT RAISE(ABORT,'immutable reservation'); END;
+CREATE TRIGGER native_change_reservation_no_delete BEFORE DELETE ON native_change_reservation BEGIN SELECT RAISE(ABORT,'immutable reservation'); END;
+CREATE TRIGGER native_change_reservation_no_replace BEFORE INSERT ON native_change_reservation WHEN EXISTS(SELECT 1 FROM native_change_reservation WHERE tenant_id=NEW.tenant_id AND native_id=NEW.native_id AND (generation=NEW.generation OR demand_id=NEW.demand_id)) BEGIN SELECT RAISE(ABORT,'immutable reservation'); END;
+CREATE TRIGGER native_change_reservation_exclusive BEFORE INSERT ON native_change_reservation WHEN EXISTS(SELECT 1 FROM native_change_reservation r WHERE r.tenant_id=NEW.tenant_id AND r.native_id=NEW.native_id AND NOT EXISTS(SELECT 1 FROM native_change_completion c WHERE c.tenant_id=r.tenant_id AND c.native_id=r.native_id AND c.generation=r.generation)) BEGIN SELECT RAISE(ABORT,'active reservation'); END;
+CREATE TRIGGER native_change_completion_no_update BEFORE UPDATE ON native_change_completion BEGIN SELECT RAISE(ABORT,'immutable completion'); END;
+CREATE TRIGGER native_change_completion_no_delete BEFORE DELETE ON native_change_completion BEGIN SELECT RAISE(ABORT,'immutable completion'); END;
+CREATE TRIGGER native_change_completion_no_replace BEFORE INSERT ON native_change_completion WHEN EXISTS(SELECT 1 FROM native_change_completion WHERE tenant_id=NEW.tenant_id AND native_id=NEW.native_id AND generation=NEW.generation) BEGIN SELECT RAISE(ABORT,'immutable completion'); END;
+PRAGMA user_version=23;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -349,7 +379,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18 && version !== 19 && version !== 20 && version !== 21 && version !== 22) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18 && version !== 19 && version !== 20 && version !== 21 && version !== 22 && version !== 23) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
@@ -371,6 +401,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if (version < 20) db.exec(migration20)
       if (version < 21) db.exec(migration21)
       if (version < 22) db.exec(migration22)
+      if (version < 23) db.exec(migration23)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -605,10 +636,44 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if(nativeDocumentHash({tenantId:tenant,productRef,ports,profiles,upstreamReleases})!==release.subjectHash)fail('NATIVE_HASH_MISMATCH')
       return release
     }
+    const activeReservation=(tenant,id)=>db.prepare('SELECT r.* FROM native_change_reservation r WHERE r.tenant_id=? AND r.native_id=? AND NOT EXISTS(SELECT 1 FROM native_change_completion c WHERE c.tenant_id=r.tenant_id AND c.native_id=r.native_id AND c.generation=r.generation)').get(tenant,id)
+    const activeHead=(tenant,id)=>{
+      const completed=db.prepare('SELECT document FROM native_change_completion WHERE tenant_id=? AND native_id=? ORDER BY generation DESC LIMIT 1').get(tenant,id)
+      if(completed){
+        const doc=JSON.parse(completed.document)
+        const row=db.prepare('SELECT document FROM native_release WHERE tenant_id=? AND native_id=? AND version=?').get(tenant,id,doc.productRef.version)
+        if(!row)fail('ACTIVE_HEAD_UNRESOLVED')
+        const release=checkedRelease(tenant,JSON.parse(row.document))
+        if(release.subjectHash!==doc.releaseHash||nativeDocumentHash(release.productRef)!==nativeDocumentHash(doc.productRef))fail('ACTIVE_HEAD_UNRESOLVED')
+        return release
+      }
+      const rows=db.prepare('SELECT document FROM native_release WHERE tenant_id=? AND native_id=?').all(tenant,id)
+      if(rows.length>1)fail('ACTIVE_HEAD_UNRESOLVED')
+      return rows.length?checkedRelease(tenant,JSON.parse(rows[0].document)):null
+    }
+    const releasedChanges=(d,baseline,agreementHash)=>{
+      const result=[]
+      for(const change of baseline.resolvedProductChanges??[]){
+        const row=db.prepare('SELECT document FROM native_release WHERE tenant_id=? AND native_id=? AND version=?').get(d.tenantId,change.productRef.id,change.productRef.version)
+        if(!row)fail('PRODUCT_RELEASE_REQUIRED')
+        const release=checkedRelease(d.tenantId,JSON.parse(row.document))
+        if(nativeDocumentHash(release.productRef)!==nativeDocumentHash(change.productRef))fail('PRODUCT_RELEASE_REQUIRED')
+        if(change.action==='REUSE'){
+          if(release.subjectHash!==change.releaseHash)fail('PRODUCT_RELEASE_REQUIRED')
+        }else{
+          const completion=db.prepare('SELECT c.document FROM native_change_completion c JOIN native_change_reservation r USING(tenant_id,native_id,generation) WHERE r.tenant_id=? AND r.native_id=? AND r.demand_id=?').get(d.tenantId,change.productRef.id,d.demandId)
+          if(!completion)fail('PRODUCT_RELEASE_REQUIRED')
+          const doc=JSON.parse(completion.document)
+          if(doc.agreementHash!==agreementHash||doc.releaseHash!==release.subjectHash||nativeDocumentHash(doc.productRef)!==nativeDocumentHash(change.productRef))fail('PRODUCT_RELEASE_REQUIRED')
+        }
+        result.push({productRef:release.productRef,releaseHash:release.subjectHash})
+      }
+      return result
+    }
     const reservedReleaseSubject=(p,r)=>{
       nativeOwner(p,r?.productRef?.domainId)
       if(!text(r.demandId)||!text(r.agreementHash))fail('INVALID_INPUT')
-      const row=db.prepare('SELECT demand_id,document FROM native_change_reservation WHERE tenant_id=? AND native_id=?').get(p.tenantId,r.productRef.id)
+      const row=activeReservation(p.tenantId,r.productRef.id)
       if(!row||row.demand_id!==r.demandId)fail('NOT_FOUND')
       const reservation=JSON.parse(row.document)
       if(reservation.agreementHash!==r.agreementHash||nativeDocumentHash(reservation.productRef)!==nativeDocumentHash(r.productRef))fail('STALE_CONFIRMATION')
@@ -622,6 +687,8 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       const d=JSON.parse(drow.document)
       const prepared=releaseSubject(p,r)
       const blockers=[...prepared.blockers]
+      const head=activeHead(p.tenantId,r.productRef.id)
+      if(change.action==='CREATE'?head!==null:!head||head.subjectHash!==change.baseReleaseHash||nativeDocumentHash(head.productRef)!==nativeDocumentHash(change.baseProductRef))blockers.push('ACTIVE_HEAD_CHANGED')
       if(nativeDocumentHash(prepared.subject.ports)!==nativeDocumentHash(change.ports))blockers.push('PORTS_CHANGED')
       const required=[...new Set(change.bindings.map(b=>b.componentId))]
       const states=componentState(d).filter(s=>required.includes(s.componentId))
@@ -637,13 +704,12 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(change.action!=='REUSE'){
           if(typeof authorizeChange!=='function')fail('CAPABILITY_UNAVAILABLE')
           const target=change.targetProductRef
-          const reservation=db.prepare('SELECT demand_id FROM native_change_reservation WHERE tenant_id=? AND native_id=?').get(d.tenantId,target.id)
+          const reservation=activeReservation(d.tenantId,target.id)
           if(reservation)fail('PRODUCT_CHANGE_RESERVED')
-          const existing=db.prepare('SELECT document FROM native_release WHERE tenant_id=? AND native_id=?').all(d.tenantId,target.id).map(x=>checkedRelease(d.tenantId,JSON.parse(x.document)))
-          // Until an explicit active-head lifecycle exists, only an unambiguous
-          // single published base is eligible for extension. Never sort version strings.
-          if(change.action==='CREATE'&&existing.length)fail('PRODUCT_ALREADY_PUBLISHED')
-          if(change.action==='EXTEND'&&(existing.length!==1||nativeDocumentHash(existing[0].productRef)!==nativeDocumentHash(change.baseProductRef)||existing[0].subjectHash!==change.baseReleaseHash))fail('STALE_CONFIRMATION')
+          const head=activeHead(d.tenantId,target.id)
+          if(change.action==='CREATE'&&head)fail('PRODUCT_ALREADY_PUBLISHED')
+          if(change.action==='EXTEND'&&(!head||nativeDocumentHash(head.productRef)!==nativeDocumentHash(change.baseProductRef)||head.subjectHash!==change.baseReleaseHash))fail('STALE_CONFIRMATION')
+          if(db.prepare('SELECT 1 FROM native_release WHERE tenant_id=? AND native_id=? AND version=?').get(d.tenantId,target.id,target.version))fail('PRODUCT_ALREADY_PUBLISHED')
           const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,action:change.action,baseProductRef:change.baseProductRef,baseReleaseHash:change.baseReleaseHash,targetProductRef:target,bindings:change.bindings,components:components.filter(c=>change.bindings.some(b=>b.componentId===c.id))}
           const subjectHash=nativeDocumentHash(subject)
           const proof=authorizeChange(structuredClone({principal:p,subject,subjectHash}))
@@ -737,7 +803,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       prepareReservedNativeRelease(p,r){return transaction(()=>reservedReleaseSubject(p,r))},
       publishReservedNativeRelease(p,r,authorize){return transaction(()=>{
         nativeOwner(p,r?.productRef?.domainId)
-        const existing=db.prepare('SELECT document FROM native_change_completion WHERE tenant_id=? AND native_id=?').get(p.tenantId,r.productRef.id)
+        const existing=db.prepare('SELECT c.document FROM native_change_completion c JOIN native_change_reservation r USING(tenant_id,native_id,generation) WHERE r.tenant_id=? AND r.native_id=? AND r.demand_id=?').get(p.tenantId,r.productRef.id,r.demandId)
         if(existing){
           const completed=JSON.parse(existing.document)
           if(completed.demandId!==r.demandId||completed.agreementHash!==r.agreementHash||completed.approvalSubjectHash!==r.subjectHash||nativeDocumentHash(completed.productRef)!==nativeDocumentHash(r.productRef))fail('STALE_CONFIRMATION')
@@ -756,19 +822,14 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         const doc={...release,subjectHash:nativeDocumentHash(release),authorizationId:proof.authorizationId,actorId:p.actorId,verification:{subjectHash:v.subjectHash,independent:true,status:'PASS',evidenceRef:v.evidenceRef,portIds:expected},status:'PUBLISHED',authorized:true}
         db.prepare("INSERT INTO native_release(tenant_id,native_id,version,document) VALUES(?,?,?,?)").run(p.tenantId,doc.productRef.id,doc.productRef.version,JSON.stringify(doc))
         const completion={productRef:doc.productRef,demandId:r.demandId,agreementHash:r.agreementHash,approvalSubjectHash:prepared.subjectHash,releaseHash:doc.subjectHash,status:'COMPLETED'}
-        db.prepare('INSERT INTO native_change_completion VALUES(?,?,?)').run(p.tenantId,doc.productRef.id,JSON.stringify(completion))
+        const reservation=activeReservation(p.tenantId,doc.productRef.id)
+        db.prepare('INSERT INTO native_change_completion VALUES(?,?,?,?)').run(p.tenantId,doc.productRef.id,reservation.generation,JSON.stringify(completion))
         return doc
       })},
       getNativeActiveHead(p,ref){return transaction(()=>{
         nativeOwner(p,ref?.domainId)
-        const completed=db.prepare('SELECT document FROM native_change_completion WHERE tenant_id=? AND native_id=?').get(p.tenantId,ref.id)
-        if(completed){
-          const doc=JSON.parse(completed.document)
-          return checkedRelease(p.tenantId,releaseRecord(p,doc.productRef))
-        }
-        const rows=db.prepare('SELECT document FROM native_release WHERE tenant_id=? AND native_id=?').all(p.tenantId,ref.id)
-        if(rows.length!==1)fail('ACTIVE_HEAD_UNRESOLVED')
-        const release=checkedRelease(p.tenantId,JSON.parse(rows[0].document))
+        const release=activeHead(p.tenantId,ref.id)
+        if(!release)fail('NOT_FOUND')
         nativeOwner(p,release.productRef.domainId)
         return release
       })},
@@ -780,7 +841,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           if(existing.subjectHash!==r.subjectHash)fail('STALE_CONFIRMATION')
           return existing
         }
-        if(db.prepare('SELECT 1 FROM native_change_reservation WHERE tenant_id=? AND native_id=?').get(p.tenantId,r.productRef.id))fail('PRODUCT_CHANGE_RELEASE_GATE_REQUIRED')
+        if(activeReservation(p.tenantId,r.productRef.id)||activeHead(p.tenantId,r.productRef.id))fail('PRODUCT_CHANGE_RELEASE_GATE_REQUIRED')
         const prepared=releaseSubject(p,r)
         if(prepared.subjectHash!==r.subjectHash)fail('STALE_CONFIRMATION')
         if(!prepared.eligible)fail('NATIVE_RELEASE_GATE_REQUIRED')
@@ -938,7 +999,8 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             const contentHash=hash(doc)
             for(const change of review.subject.resolvedProductChanges??[]){
               if(change.action==='REUSE')continue
-              db.prepare('INSERT INTO native_change_reservation VALUES(?,?,?,?,?)').run(d.tenantId,change.productRef.id,d.demandId,change.productRef.version,JSON.stringify({...change,agreementHash:contentHash}))
+              const generation=db.prepare('SELECT coalesce(max(generation),0)+1 AS n FROM native_change_reservation WHERE tenant_id=? AND native_id=?').get(d.tenantId,change.productRef.id).n
+              db.prepare('INSERT INTO native_change_reservation VALUES(?,?,?,?,?,?)').run(d.tenantId,change.productRef.id,d.demandId,change.productRef.version,JSON.stringify({...change,agreementHash:contentHash}),generation)
             }
             db.prepare('INSERT INTO agreement_baseline VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.draftRevision,JSON.stringify(doc),contentHash)
             event({...d,status:'BASELINED'},'agreement.baselined',r,{revision:r.draftRevision,contentHash,authorizationId:proof.authorizationId})
@@ -960,7 +1022,11 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           const currentComponents=componentState(d)
           if(currentComponents.some(x=>x.status==='INVALIDATED'))fail('COMPONENT_REPAIR_REQUIRED')
           if(verification.componentStateHash!==hash(currentComponents))fail('STALE_CONFIRMATION')
-          const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:r.agreementHash,verification,currentComponents}
+          const baselineRow=db.prepare('SELECT document,content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId)
+          if(!baselineRow||baselineRow.content_hash!==r.agreementHash)fail('STALE_CONFIRMATION')
+          const productReleases=releasedChanges(d,JSON.parse(baselineRow.document),r.agreementHash)
+          if(productReleases.length&&nativeDocumentHash(productReleases)!==nativeDocumentHash(verification.productReleases??[]))fail('STALE_CONFIRMATION')
+          const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:r.agreementHash,verification,currentComponents,...(productReleases.length?{productReleases}:{})}
           const subjectHash=hash(subject)
           if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
           const proof=authorize(structuredClone({principal:p,subject,subjectHash}))
@@ -1058,7 +1124,8 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             const handoffs=db.prepare('SELECT document FROM component_handoff WHERE tenant_id=? AND demand_id=? ORDER BY component_id').all(d.tenantId,d.demandId).map(x=>JSON.parse(x.document))
             const currentComponents=componentState(d)
             if(currentComponents.some(x=>x.status==='INVALIDATED'))fail('COMPONENT_REPAIR_REQUIRED')
-            const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:row.content_hash,baseline,handoffs,currentComponents}
+            const productReleases=releasedChanges(d,baseline,row.content_hash)
+            const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:row.content_hash,baseline,handoffs,currentComponents,...(productReleases.length?{productReleases}:{})}
             const subjectHash=hash(subject)
             if(typeof verify!=='function')fail('CAPABILITY_UNAVAILABLE')
             const proof=verify(structuredClone({principal:p,subject,subjectHash}))
@@ -1068,7 +1135,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             let comparison
             try{comparison=compareConsumption({expected:proof.expected,actual:proof.actual,keys:proof.keys,componentResults:results})}catch{fail('INVALID_VERIFICATION_INPUT')}
             const revision=db.prepare('SELECT coalesce(max(revision),0)+1 AS n FROM consumption_verification WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
-            const doc={revision,agreementHash:row.content_hash,subjectHash,componentStateHash:hash(currentComponents),evidenceRef:proof.evidenceRef,inputHash:hash([proof.expected,proof.actual,proof.keys,results]),componentResults:results,...comparison,authorized:false}
+            const doc={revision,agreementHash:row.content_hash,subjectHash,componentStateHash:hash(currentComponents),evidenceRef:proof.evidenceRef,inputHash:hash([proof.expected,proof.actual,proof.keys,results]),componentResults:results,...comparison,...(productReleases.length?{productReleases}:{}),authorized:false}
             db.prepare('INSERT INTO consumption_verification VALUES(?,?,?,?)').run(d.tenantId,d.demandId,revision,JSON.stringify(doc))
             event(d,comparison.consumptionStatus==='FAIL'?'counterexample.reported':'consumption.verified',r,{revision,agreementHash:row.content_hash,consumptionStatus:comparison.consumptionStatus,componentStatus:comparison.componentStatus})
             return doc
@@ -1102,7 +1169,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
               if(!bindings.length)continue
               readPublishedDocument(d.tenantId,change.productRef)
               if(change.action!=='REUSE'){
-                const reservation=db.prepare('SELECT demand_id,document FROM native_change_reservation WHERE tenant_id=? AND native_id=?').get(d.tenantId,change.productRef.id)
+                const reservation=activeReservation(d.tenantId,change.productRef.id)
                 if(!reservation||reservation.demand_id!==d.demandId||JSON.parse(reservation.document).agreementHash!==row.content_hash)fail('PRODUCT_CHANGE_RESERVED')
               }
               const outputContractRefs=bindings.map(b=>{
