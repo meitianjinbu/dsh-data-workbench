@@ -2,7 +2,7 @@ name: DataOS V5 component spike
 on:
   push:
     branches: [spike/dataos-v5-component-smoke]
-    paths: ['.github/workflows/dataos-v5-component-smoke.yml', 'workbench/ux-spike/**']
+    paths: ['.github/workflows/dataos-v5-component-smoke.yml', 'workbench/ux-spike/**', '!workbench/ux-spike/**/*.md', '!workbench/ux-spike/*.md']
 concurrency:
   group: dataos-v5-spike-${{ github.ref }}
   cancel-in-progress: true
