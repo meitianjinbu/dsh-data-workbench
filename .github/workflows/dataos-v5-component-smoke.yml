@@ -3,6 +3,9 @@ on:
   push:
     branches: [spike/dataos-v5-component-smoke]
     paths: ['.github/workflows/dataos-v5-component-smoke.yml', 'workbench/ux-spike/**']
+concurrency:
+  group: dataos-v5-spike-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -72,6 +75,18 @@ jobs:
           }
           createRoot(document.getElementById('root')).render(<App/>);
           EOF
+          cp -R "$GITHUB_WORKSPACE/workbench" .
+          npm install --save-exact ajv@8 ajv-formats@3
+          node workbench/ux-spike/build-workspace-fixture.mjs "$PWD/workspace-fixture.json"
+          cp workbench/ux-spike/workspace.jsx workbench/ux-spike/workspace.css workbench/ux-spike/workspace.spec.mjs .
+          cat > workspace.html <<'EOF'
+          <!doctype html><html lang="zh"><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module" src="/workspace.jsx"></script></body></html>
+          EOF
+          cat > vite.config.mjs <<'EOF'
+          import {defineConfig} from 'vite';
+          import {resolve} from 'node:path';
+          export default defineConfig({build:{rollupOptions:{input:{graph:resolve('index.html'),workspace:resolve('workspace.html')}}}});
+          EOF
           npm audit --json > audit.json || { status=$?; test "$status" -eq 1; }
           npx vite build
           npx playwright install --with-deps chromium
@@ -97,7 +112,7 @@ jobs:
           import {defineConfig} from '@playwright/test';
           export default defineConfig({testDir:'.',webServer:{command:'npx vite preview --host 127.0.0.1 --port 4173 --strictPort',url:'http://127.0.0.1:4173',timeout:30000},use:{browserName:'chromium',viewport:{width:1280,height:800}},reporter:'list'});
           EOF
-          npx playwright test graph.spec.mjs
+          npx playwright test graph.spec.mjs workspace.spec.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -106,4 +121,7 @@ jobs:
             ${{ runner.temp }}/dataos-spike/package-lock.json
             ${{ runner.temp }}/dataos-spike/graph.png
             ${{ runner.temp }}/dataos-spike/audit.json
+            ${{ runner.temp }}/dataos-spike/contract-workspace.png
+            ${{ runner.temp }}/dataos-spike/product-workspace.png
+            ${{ runner.temp }}/dataos-spike/test-results/
           if-no-files-found: warn
