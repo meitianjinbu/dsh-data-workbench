@@ -76,3 +76,15 @@ export function resolveNativeDelivery(envelope,components,refs,tenantId){
  const unique=[...new Map(contracts.map(c=>[identity(c),c])).values()];
  return structuredClone({product:envelope.product,contracts:unique});
 }
+
+// Independent native revisions preserve standard documents and keep authority
+// outside their descriptive metadata. Scope is supplied by a trusted host.
+export function prepareNativeRevision(value,tenantId,domainId){
+ if(!text(tenantId)||!text(domainId)||!record(value))fail();
+ if(value.kind==='DataProduct')document(value,'DataProduct','v1.1.0');
+ else if(value.kind==='DataContract')document(value,'DataContract','v3.2.0');
+ else fail();
+ if(value.tenant!==undefined&&value.tenant!==tenantId)fail();
+ if(value.domain!==undefined&&value.domain!==domainId)fail();
+ return {ref:{kind:value.kind,domainId,id:value.id,version:value.version,contentHash:nativeDocumentHash(value)},document:structuredClone(value),status:'CANDIDATE',authorized:false};
+}
