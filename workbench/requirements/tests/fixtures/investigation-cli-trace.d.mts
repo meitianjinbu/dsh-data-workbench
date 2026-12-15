@@ -1,0 +1,1 @@
+export declare function collectCliTrace(stdout:string):{sessionId:string;traceHash:string;toolTrace:Array<{type:'tool_call'|'tool_result';[key:string]:unknown}>;finalOutput:unknown;classification:'CLI_TRACE_ONLY';inputTokens:null;outputTokens:null;elapsedMs:null}
