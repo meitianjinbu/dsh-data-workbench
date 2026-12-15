@@ -523,3 +523,27 @@ for(const action of ['CREATE','EXTEND'] as const)it('native Mock LLM persists a 
   }
  }finally{await rm(dir,{recursive:true,force:true})}
 },300000)
+
+it('T02 native Mock LLM reads pinned original chat, verifies quotation and recovers evidence across processes',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-source-provenance-'))
+ try{
+  let evidence:unknown
+  for(const phase of ['submit','bp-source-investigate','bp-source-reopen']){
+   const patch=join(dir,phase+'.patch.yml')
+   await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db'),role:phase==='submit'?'BUSINESS':'DATA_BP',syntheticContext:true}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
+   const {stdout}=await runLoaderSmoke({label:'workbench-source-'+phase,tempDirPrefix:'workbench-source-run-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_SOURCE_PROVENANCE:'1'}})
+   if(phase==='submit')continue
+   const prefix=phase==='bp-source-investigate'?'WORKBENCH_SOURCE_INVESTIGATION ':'WORKBENCH_SOURCE_REOPEN '
+   const line=stdout.split('\n').find(v=>v.startsWith(prefix))
+   expect(line).toBeDefined()
+   const record=JSON.parse(line!.slice(prefix.length))
+   if(phase==='bp-source-investigate'){
+    expect(record.calls).toEqual(['demand_load_intake','source_fragment_read','intent_save_draft','issue_report','verification_execute','demand_load_state'])
+    expect(record.evidence).toMatchObject([{sourceId:'fixture-renewal-chat',revision:1,method:'INTAKE_EXACT_QUOTE',outcome:'PASS',assurance:'INDEPENDENT_CHECK',authorized:false,locator:'utf16:0:11'}])
+    expect(JSON.parse(record.evidence[0].rule)).toMatchObject({quote:'销售按CRM客户统计。',version:'1',type:'INTAKE_EXACT_QUOTE'})
+    expect(record.sessionId).toEqual(expect.any(String))
+    evidence=record.evidence
+   }else expect(record.evidence).toEqual(evidence)
+  }
+ }finally{await rm(dir,{recursive:true,force:true})}
+},300000)
