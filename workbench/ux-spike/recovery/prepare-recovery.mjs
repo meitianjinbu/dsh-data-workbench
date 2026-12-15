@@ -20,6 +20,56 @@ window.dataosRecoveryGraph={
    csTab('schema');
  }
 };
+
+const recoveryReviewOriginal=csReview;
+let recoveryValidationRequest=0;
+function recoveryCandidateSnapshot(){
+ const c=cs();
+ return {caseId:fx.id,revision:c.revision,product:c.product,contract:c.contract};
+}
+function recoveryEvidenceCurrent(e){
+ return !!e&&e.snapshot===JSON.stringify(recoveryCandidateSnapshot());
+}
+csValidate=async function(){
+ if(!csCanEdit())return notify('仅 BP 可校验未冻结候选');
+ const request=++recoveryValidationRequest;
+ const snapshot=JSON.stringify(recoveryCandidateSnapshot());
+ csCheck=null;
+ const c=cs();
+ c.reviewed=null;
+ csMessage='正在执行原生标准与夹具规则校验…';
+ render();
+ try{
+   const response=await fetch('/spike/recovery-validation',{method:'POST',headers:{'Content-Type':'application/json'},body:snapshot});
+   if(!response.ok)throw Error('VALIDATION_UNAVAILABLE');
+   const e=await response.json();
+   if(request!==recoveryValidationRequest||!recoveryEvidenceCurrent({snapshot})||!csCanEdit())return;
+   if(e.fixture!==true||e.authorized!==false||e.caseId!==fx.id||e.revision!==cs().revision)throw Error('INVALID_RESPONSE');
+   csCheck={id:fx.id,revision:cs().revision,ok:e.ok===true&&e.odps?.valid===true&&e.odcs?.valid===true&&e.references===true&&e.semantic===true,snapshot,native:e};
+   csMessage='ODPS '+(e.odps.valid?'PASS':'FAIL')+' · ODCS '+(e.odcs.valid?'PASS':'FAIL')+' · 引用 '+(e.references?'PASS':'FAIL')+' · 业务夹具 '+(e.semantic?'PASS':'FAIL')+' · 不代表授权';
+   csLog(csMessage);
+ }catch{
+   if(request!==recoveryValidationRequest||!recoveryEvidenceCurrent({snapshot}))return;
+   csCheck=null;csMessage='校验服务不可用，候选保留；请重试。';
+ }
+ render();
+};
+csReview=function(){
+ if(!csCheck?.ok||!recoveryEvidenceCurrent(csCheck))return notify('先通过当前候选的原生与夹具校验');
+ recoveryReviewOriginal();
+};
+const recoveryStudioOriginal=views.contractStudio;
+views.contractStudio=function(){
+ const html=recoveryStudioOriginal();
+ if(csView!=='validate'&&csView!=='validation'&&csView!=='check')return html;
+ const e=csCheck?.native;
+ const evidence=e&&recoveryEvidenceCurrent(csCheck)
+   ? [['ODPS 原生结构',e.odps.valid],['ODCS 原生结构',e.odcs.valid],['声明引用',e.references],['业务规则（夹具）',e.semantic]]
+       .map(([label,pass])=>'<div class="cs-inline"><strong>'+label+'</strong>'+tag(pass?'PASS':'FAIL')+'</div>').join('')
+   : '<div class="cs-detail" role="status">'+esc(csMessage||'当前候选尚无校验证据')+'</div>';
+ return html.replace('运行夹具检查','运行夹具检查')+ '<section class="card" aria-label="原生校验证据">'+evidence+'<small>仅候选校验，不代表正式授权或消费验收。</small></section>';
+};
+
 const recoveryRenderWithComponents=render;
 render=function(){
  window.dispatchEvent(new Event('dataos:before-render'));
