@@ -53,3 +53,26 @@ export function validateNativeContracts(envelope,components,tenantId){
  for(const c of components)if(['DATASET','METRIC'].includes(c.type)&&!bound.has(c.id))fail();
  return structuredClone(envelope);
 }
+
+// Handoff sidecar: preserve the closed V1.1 DevelopmentInputPackage schema.
+// Derive from the immutable baseline, never from host- or model-supplied refs.
+// These are exact output bindings only; upstream dependencies require separate resolution.
+export function deriveNativeDelivery(envelope,components,componentId,tenantId){
+ const component=components.find(c=>c.id===componentId);
+ if(!component)fail();
+ if(envelope===undefined)return null;
+ const {product,bindings}=validateNativeContracts(envelope,components,tenantId);
+ const selected=bindings.filter(b=>b.componentId===componentId);
+ if(!selected.length)return null;
+ return {version:1,componentId,componentRevision:component.revision,
+  productRef:{id:product.id,version:product.version,contentHash:nativeDocumentHash(product)},
+  outputContractRefs:selected.map(b=>({portId:b.portId,id:b.contractId,version:b.contractVersion,contentHash:b.contractHash}))};
+}
+export function resolveNativeDelivery(envelope,components,refs,tenantId){
+ if(!record(refs))fail();
+ const expected=deriveNativeDelivery(envelope,components,refs.componentId,tenantId);
+ if(!expected||nativeDocumentHash(expected)!==nativeDocumentHash(refs))fail();
+ const contracts=refs.outputContractRefs.map(ref=>envelope.contracts.find(c=>c.id===ref.id&&c.version===ref.version));
+ const unique=[...new Map(contracts.map(c=>[identity(c),c])).values()];
+ return structuredClone({product:envelope.product,contracts:unique});
+}
