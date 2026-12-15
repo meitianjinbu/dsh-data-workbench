@@ -6,7 +6,7 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const text = value => typeof value === 'string' && value.trim().length > 0
 const fail = code => { throw new ReviewGatewayError(code) }
 
-export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata, authorizeProductChange } = {}) {
+export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata, authorizeProductChange, authorizeNativeRelease, authorizeReservedNativeRelease } = {}) {
   if (typeof authenticate !== 'function') fail('ADAPTER_REQUIRED')
   const store = createSqliteDemandStore(path)
   async function identity(context, role) {
@@ -14,7 +14,7 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
     if (!object(p) || !text(p.tenantId) || !text(p.actorId) ||
         !Array.isArray(p.roles) || !p.roles.length || !p.roles.every(text)) fail('UNAUTHENTICATED')
     if (role && !p.roles.includes(role)) fail('FORBIDDEN')
-    return { tenantId: p.tenantId, actorId: p.actorId, roles: [...p.roles], ...(p.projectIds === undefined ? {} : {projectIds: structuredClone(p.projectIds)}) }
+    return { tenantId: p.tenantId, actorId: p.actorId, roles: [...p.roles], ...(p.projectIds === undefined ? {} : {projectIds: structuredClone(p.projectIds)}), ...(p.domainIds === undefined ? {} : {domainIds: structuredClone(p.domainIds)}) }
   }
   function requestFields(request, fields) {
     if (!object(request) || !fields.every(field => text(request[field]))) fail('INVALID_INPUT')
@@ -24,6 +24,51 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       demandId: request.demandId, payload }
   }
   return {
+    // Domain-owner host API only. Never add these to the native Agent adapter.
+    async registerNativeRevision(context,request){
+      requestFields(request,['domainId'])
+      if(!object(request.document))fail('INVALID_INPUT')
+      const r=structuredClone(request)
+      return store.registerNativeRevision(await identity(context,'DATA_OWNER'),{domainId:r.domainId,document:r.document})
+    },
+    async getNativeRevision(context,request){
+      if(!object(request?.ref))fail('INVALID_INPUT')
+      const r=structuredClone(request)
+      return store.getNativeRevision(await identity(context,'DATA_OWNER'),r.ref)
+    },
+    async prepareNativeRelease(context,request){
+      if(!object(request?.productRef))fail('INVALID_INPUT')
+      const r=structuredClone(request)
+      return store.prepareNativeRelease(await identity(context,'DATA_OWNER'),{productRef:r.productRef})
+    },
+    async publishNativeRelease(context,request){
+      requestFields(request,['subjectHash'])
+      if(!object(request.productRef))fail('INVALID_INPUT')
+      const r=structuredClone(request)
+      return store.publishNativeRelease(await identity(context,'DATA_OWNER'),{productRef:r.productRef,subjectHash:r.subjectHash},authorizeNativeRelease)
+    },
+    async prepareReservedNativeRelease(context,request){
+      requestFields(request,['demandId','agreementHash'])
+      if(!object(request.productRef))fail('INVALID_INPUT')
+      const r=structuredClone(request)
+      return store.prepareReservedNativeRelease(await identity(context,'DATA_OWNER'),{productRef:r.productRef,demandId:r.demandId,agreementHash:r.agreementHash})
+    },
+    async publishReservedNativeRelease(context,request){
+      requestFields(request,['demandId','agreementHash','subjectHash'])
+      if(!object(request.productRef))fail('INVALID_INPUT')
+      const r=structuredClone(request)
+      return store.publishReservedNativeRelease(await identity(context,'DATA_OWNER'),{productRef:r.productRef,demandId:r.demandId,agreementHash:r.agreementHash,subjectHash:r.subjectHash},authorizeReservedNativeRelease)
+    },
+    async getNativeRelease(context,request){
+      if(!object(request?.productRef))fail('INVALID_INPUT')
+      const r=structuredClone(request)
+      return store.getNativeRelease(await identity(context,'DATA_OWNER'),r.productRef)
+    },
+    async getNativeActiveHead(context,request){
+      if(!object(request?.productRef))fail('INVALID_INPUT')
+      const r=structuredClone(request)
+      return store.getNativeActiveHead(await identity(context,'DATA_OWNER'),r.productRef)
+    },
     // Project-scoped metadata only. Host policy is injected, never supplied by AI.
     async discoverDemandProducts(context,request){
       requestFields(request,['demandId'])
