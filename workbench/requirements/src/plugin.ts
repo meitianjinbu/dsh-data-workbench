@@ -56,6 +56,8 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     // The gateway accepts only this private in-process host capability.
     // No model argument or service request can supply a principal.
     const hostCapability = Object.freeze({})
+    const {createHostConfirmation}=await import('./host-confirmation.mjs')
+    const confirmation=createHostConfirmation(principal)
     // Explicit test composition only, never seed enterprise or default local stores.
     if(config.syntheticProducts===true&&config.syntheticContext!==true)throw Error('INVALID_SYNTHETIC_PRODUCT_COMPOSITION')
     const products=role==='DATA_BP'&&config.syntheticProducts===true?await import('./fixture-native-products.mjs'):undefined
@@ -65,6 +67,8 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     const gateway = createSqliteReviewGateway({
       path: config.databasePath,
       authenticate: (context: unknown) => context === hostCapability ? principal : null,
+      authorizeNativeProposalReview:confirmation.authorizeNativeProposalReview,
+      authorizeNativeProposalApproval:confirmation.authorizeNativeProposalApproval,
       ...(proposalPolicy?{authorizeProductMetadata:proposalPolicy.authorizeMetadata,authorizeProductChange:proposalPolicy.authorizeChange}:{}),
       ...(products?{authorizeProductMetadata:products.authorizeFixtureProductMetadata,authorizeCandidateMetadata:products.authorizeFixtureCandidateMetadata,authorizeProductChange:products.authorizeFixtureProductChange}:{}),
       ...(role==='DATA_BP'&&config.syntheticContext===true?{verifier:(await import('./fixture-verifier.mjs')).verifyFixtureSource,loadSourceMaterial:(await import('./fixture-source-material.mjs')).loadFixtureSourceMaterial}:{}),
@@ -124,7 +128,12 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
       },'workbench.nativeRecovery.clear')
     })
     const {createHostOperations}=await import('./host-operations.mjs')
-    const operations=createHostOperations({gateway,context:hostCapability,role,projectId:'local-project'})
+    const baseOperations=createHostOperations({gateway,context:hostCapability,role,projectId:'local-project'})
+    const operations=Object.freeze({
+      ...baseOperations,
+      ...(role==='DATA_BP'?{reviewNativeProposal:(request:unknown)=>confirmation.run('reviewNativeProposal',request,baseOperations.reviewNativeProposal)}:{}),
+      ...(role==='DATA_OWNER'?{approveNativeProposal:(request:unknown)=>confirmation.run('approveNativeProposal',request,baseOperations.approveNativeProposal)}:{}),
+    })
     ctx.provide('workbenchLocal', Object.freeze({
       operations,
       mode: 'LOCAL_FIXTURE' as const,
