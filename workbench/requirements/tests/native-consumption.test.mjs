@@ -194,9 +194,16 @@ test('agent product gateway derives project from assigned demand, not model inpu
  }finally{gateway.close();rmSync(dir,{recursive:true,force:true})}
 });
 
+import {DatabaseSync} from 'node:sqlite';
 test('host native registration and publication require authenticated domain owner and injected release authority',async()=>{
- const proof=({principal,subjectHash,subject})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,sourcesCurrent:true,authorizationId:'host-release',verification:{subjectHash,independent:true,status:'PASS',evidenceRef:'fixture:host-proof',portIds:subject.profiles.map(p=>p.portId)}});
- const g=createSqliteReviewGateway({path:':memory:',authenticate:ctx=>ctx,authorizeNativeRelease:proof});
+ const proof=({principal,subjectHash,subject,qualityEvidence})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,sourcesCurrent:true,authorizationId:'host-release',qualityEvidenceHash:qualityEvidence?.batchHash,verification:{subjectHash,independent:true,status:'PASS',evidenceRef:'fixture:host-proof',portIds:subject.profiles.map(p=>p.portId)}});
+ const data=new DatabaseSync(':memory:');
+ data.exec("CREATE TABLE duplicates(account_id TEXT)");
+ let source={id:'renewal-snapshot',version:'1',contentHash:'a'.repeat(64)};
+ const g=createSqliteReviewGateway({path:':memory:',authenticate:ctx=>ctx,authorizeNativeRelease:proof,
+   resolveQualitySource:()=>source,
+   executeQualityRule:async({rule,sourceRef})=>({ruleHash:rule.ruleHash,sourceRef,value:data.prepare(rule.query).get()['COUNT(*)'],executionRef:'fixture:sqlite-real-rule'})
+ });
  try{
   await assert.rejects(()=>g.registerNativeRevision(bp,{domainId:'sales',document:product,roles:['DATA_OWNER']}),e=>e.code==='FORBIDDEN');
   await assert.rejects(()=>g.registerNativeRevision({...owner,domainIds:['finance']},{domainId:'sales',document:product}),e=>e.code==='FORBIDDEN');
@@ -205,12 +212,26 @@ test('host native registration and publication require authenticated domain owne
   const prepared=await g.prepareNativeRelease(owner,{productRef:ref});
   assert.equal(prepared.eligible,true);
   await assert.rejects(()=>g.publishNativeRelease(owner,{productRef:ref,subjectHash:'wrong'}),e=>e.code==='STALE_CONFIRMATION');
+  await assert.rejects(()=>g.publishNativeRelease(owner,{productRef:ref,subjectHash:prepared.subjectHash}),e=>e.code==='QUALITY_EVIDENCE_REQUIRED');
+  const passed=await g.executeNativeReleaseQuality(owner,{productRef:ref});
+  assert.equal(passed.status,'PASS');
+  data.exec("INSERT INTO duplicates VALUES ('a')");
+  source={...source,version:'2',contentHash:'b'.repeat(64)};
+  await assert.rejects(()=>g.publishNativeRelease(owner,{productRef:ref,subjectHash:prepared.subjectHash}),e=>e.code==='QUALITY_EVIDENCE_STALE');
+  const failed=await g.executeNativeReleaseQuality(owner,{productRef:ref});
+  assert.equal(failed.status,'FAIL');
+  await assert.rejects(()=>g.publishNativeRelease(owner,{productRef:ref,subjectHash:prepared.subjectHash}),e=>e.code==='QUALITY_EVIDENCE_FAILED');
+  data.exec('DELETE FROM duplicates');
+  source={...source,version:'3',contentHash:'c'.repeat(64)};
+  const repaired=await g.executeNativeReleaseQuality(owner,{productRef:ref});
   const release=await g.publishNativeRelease(owner,{productRef:ref,subjectHash:prepared.subjectHash});
+  assert.equal(release.verification.qualityEvidenceHash,repaired.batchHash);
+  assert.deepEqual(await g.getNativeQualityEvidence(owner,{productRef:ref,batchHash:failed.batchHash}),failed);
   assert.equal(release.status,'PUBLISHED');
   assert.deepEqual(await g.getNativeRelease(owner,{productRef:ref}),release);
   await assert.rejects(()=>g.getNativeRelease({...owner,domainIds:[]},{productRef:ref}),e=>e.code==='FORBIDDEN');
   await assert.rejects(()=>g.getNativeRelease({...owner,tenantId:'b'},{productRef:ref}),e=>e.code==='NOT_FOUND');
- }finally{g.close()}
+ }finally{g.close();data.close()}
  const noAuth=createSqliteReviewGateway({path:':memory:',authenticate:ctx=>ctx});
  try{
   await noAuth.registerNativeRevision(owner,{domainId:'sales',document:contract});
