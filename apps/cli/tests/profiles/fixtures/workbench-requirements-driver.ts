@@ -76,16 +76,23 @@ try {
         artifacts.push(JSON.parse(result.value))
       }
       process.stdout.write('WORKBENCH_FORMAL_REOPEN '+JSON.stringify({draft,artifacts})+'\n')
-    }else if(phase==='bp-formal-deliver'||phase==='bp-delivery-reopen'){
+    }else if(phase==='bp-formal-deliver'||phase==='bp-delivery-reopen'||phase==='bp-consumption-feedback'||phase==='bp-fulfillment-reopen'){
       // Test-only trusted human host; never expose these authorizers as agent tools.
       const config=JSON.parse(await readFile(subjectPatch,'utf8'))
       const path=config.flatMap((x:any)=>x.insert??[]).find((x:any)=>x.id==='workbench-local-fixture')?.config?.databasePath
       if(typeof path!=='string')throw Error('Missing fixture database path')
       const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project']}
+      let repaired=false
       const gateway=createSqliteReviewGateway({path,authenticate:actor=>actor===bp?bp:null,
         authorizeResolution:({principal,subjectHash,decisionId,reviewHash}:any)=>({actorId:principal.actorId,subjectHash,decisionId,reviewHash,humanConfirmed:true,sourcesCurrent:true,authorizationId:'fixture-resolution'}),
         authorizeBaseline:({principal,subjectHash}:any)=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,referencesResolved:true,authorizationId:'fixture-baseline'}),
-        authorizeHandoff:({principal,subjectHash}:any)=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'fixture-handoff',ownerRole:'DATA_OWNER',developmentContext:{bindings:[],deferredIssueIds:[],evidenceRefs:[{kind:'Evidence',id:'grain-corrected',revision:1}]}})
+        authorizeHandoff:({principal,subjectHash}:any)=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'fixture-handoff',ownerRole:'DATA_OWNER',developmentContext:{bindings:[],deferredIssueIds:[],evidenceRefs:[{kind:'Evidence',id:'grain-corrected',revision:1}]}}),
+        // Independent fixture oracle: one active CRM account, not two active contracts.
+        // A structurally passing component can still produce the wrong business count.
+        verifyConsumption:({subjectHash,subject}:any)=>({subjectHash,independent:true,sourcesCurrent:true,evidenceRef:repaired?'fixture:account-consumption:2':'fixture:account-consumption:1',keys:['month'],expected:[{month:'2026-11',renewalCustomers:1}],actual:[{month:'2026-11',renewalCustomers:repaired?1:2}],componentResults:subject.baseline.components.map((x:any)=>({componentId:x.id,status:'PASS'}))}),
+        assessImpact:({principal,subjectHash}:any)=>({actorId:principal.actorId,subjectHash,evidenceRef:'fixture:grain-impact:1',impacts:[{componentId:'dataset',reason:'Contract count differs from distinct CRM account count'}]}),
+        authorizeRepair:({principal,subjectHash}:any)=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'fixture-repair',implementationRef:'fixture:distinct-accounts:2'}),
+        authorizeFulfillment:({principal,subjectHash}:any)=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,sourcesCurrent:true,authorizationId:'fixture-fulfillment'})
       })
       const demandId='local-demand',issueId='grain'
       try{
@@ -110,6 +117,32 @@ try {
           const baseline=await gateway.baselineAgreement(bp,command('formal-baseline',{draftRevision:next.revision,subjectHash:preflight.subjectHash}));revision++
           const handoff=await gateway.handoffComponent(bp,command('formal-handoff',{componentId:'dataset',agreementHash:baseline.contentHash}))
           process.stdout.write('WORKBENCH_FORMAL_DELIVERY '+JSON.stringify({issue,review,baseline,handoff})+'\n')
+        }else if(phase==='bp-consumption-feedback'){
+          const baseline=await gateway.getAgreementBaseline(bp,{demandId})
+          let revision=(await gateway.getDemand(bp,{demandId})).revision
+          const command=(key:string,extra:object={})=>({demandId,agreementHash:baseline.contentHash,commandId:key,idempotencyKey:key,expectedRevision:revision,...extra})
+          const expectFailure=async(code:string,fn:()=>Promise<unknown>)=>{
+            try{await fn()}catch(error){if((error as {code?:string}).code===code)return;throw error}
+            throw Error('Expected rejection: '+code)
+          }
+          const failed=await gateway.recordConsumptionVerification(bp,command('consumption-first'));revision++
+          if(failed.consumptionStatus!=='FAIL'||failed.componentStatus!=='PASS')throw Error('Business counterexample not detected')
+          await expectFailure('VERIFICATION_FAILED',()=>gateway.fulfillDemand(bp,command('fulfill-too-early',{verificationRevision:failed.revision})))
+          const invalidations=await gateway.invalidateComponents(bp,command('invalidate-grain',{verificationRevision:failed.revision}));revision++
+          await expectFailure('COMPONENT_REPAIR_REQUIRED',()=>gateway.recordConsumptionVerification(bp,command('verify-before-repair')))
+          const repair=await gateway.rehandoffComponent(bp,command('repair-grain',{componentId:'dataset',verificationRevision:failed.revision}));revision++
+          repaired=true
+          const passed=await gateway.recordConsumptionVerification(bp,command('consumption-corrected'));revision++
+          await expectFailure('STALE_CONFIRMATION',()=>gateway.fulfillDemand(bp,command('fulfill-stale',{verificationRevision:failed.revision})))
+          const fulfillment=await gateway.fulfillDemand(bp,command('fulfill-corrected',{verificationRevision:passed.revision}))
+          process.stdout.write('WORKBENCH_CONSUMPTION_FEEDBACK '+JSON.stringify({baseline,failed,invalidations,repair,passed,fulfillment})+'\n')
+        }else if(phase==='bp-fulfillment-reopen'){
+          const baseline=await gateway.getAgreementBaseline(bp,{demandId})
+          const verifications=await gateway.listConsumptionVerifications(bp,{demandId})
+          const invalidations=await gateway.listComponentInvalidations(bp,{demandId})
+          const fulfillment=await gateway.getFulfillment(bp,{demandId})
+          const status=(await gateway.getDemand(bp,{demandId})).status
+          process.stdout.write('WORKBENCH_FULFILLMENT_REOPEN '+JSON.stringify({baseline,verifications,invalidations,fulfillment,status})+'\n')
         }else{
           const baseline=await gateway.getAgreementBaseline(bp,{demandId})
           const handoffs=await gateway.listComponentHandoffs(bp,{demandId})
