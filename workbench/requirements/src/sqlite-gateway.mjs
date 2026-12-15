@@ -159,18 +159,18 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
     async saveAgreementDraft(context,request){
       requestFields(request,['demandId','commandId','idempotencyKey','intentHash'])
       const command=structuredClone(request)
-      return store.saveAgreementDraft(await identity(context,'DATA_BP'),command)
+      return store.saveAgreementDraft(await identity(context,'DATA_BP'),command,authorizeProductMetadata)
     },
     async prepareAgreementBaseline(context,request){
       requestFields(request,['demandId'])
       const {demandId,draftRevision}=request
-      return store.prepareAgreementBaseline(await identity(context,'DATA_BP'),demandId,draftRevision)
+      return store.prepareAgreementBaseline(await identity(context,'DATA_BP'),demandId,draftRevision,authorizeProductMetadata)
     },
     async baselineAgreement(context,request){
       requestFields(request,['demandId','commandId','idempotencyKey','subjectHash'])
       const {demandId,commandId,idempotencyKey,subjectHash,draftRevision,expectedRevision}=request
       if(![draftRevision,expectedRevision].every(n=>Number.isSafeInteger(n)&&n>0))fail('INVALID_INPUT')
-      return store.baselineAgreement(await identity(context,'DATA_BP'),{demandId,commandId,idempotencyKey,subjectHash,draftRevision,expectedRevision},authorizeBaseline)
+      return store.baselineAgreement(await identity(context,'DATA_BP'),{demandId,commandId,idempotencyKey,subjectHash,draftRevision,expectedRevision},authorizeBaseline,authorizeProductMetadata)
     },
     async saveIntentDraft(context,request) {
       requestFields(request,['demandId','commandId','idempotencyKey'])
