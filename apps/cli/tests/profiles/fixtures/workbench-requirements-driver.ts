@@ -35,7 +35,26 @@ try {
       mode:string
     }}).workbenchLocal
     if(!local||local.mode!=='LOCAL_FIXTURE')throw new Error('Trusted local fixture service not mounted')
-    if(phase==='bp-product-reuse'){
+    if(phase==='bp-source-investigate'||phase==='bp-source-reopen'){
+      const demandId='local-demand'
+      if(phase==='bp-source-investigate'){
+        await local.claim({demandId,expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
+        const calls:string[]=[]
+        const turn=await runFixtureTurn(ctx,{task:'Read and independently verify the exact original chat quotation for local-demand.',onEvent(_id,event){
+          if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
+        }})
+        if(!turn.output||calls.at(-1)!=='demand_load_state')throw Error('Source investigation incomplete: '+JSON.stringify(calls))
+        await local.bindDemandSession({demandId,sessionId:turn.sessionId})
+        const state=JSON.parse(turn.output)
+        process.stdout.write('WORKBENCH_SOURCE_INVESTIGATION '+JSON.stringify({calls,evidence:state.evidence,sessionId:turn.sessionId})+'\n')
+      }else{
+        const config=JSON.parse(await readFile(subjectPatch,'utf8'))
+        const path=config.flatMap((x:any)=>x.insert??[]).find((x:any)=>x.id==='workbench-local-fixture')?.config?.databasePath
+        const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project']}
+        const gateway=createSqliteReviewGateway({path,authenticate:()=>bp})
+        try{const evidence=await gateway.listIssueEvidence(bp,{demandId,issueId:'source-quote'});process.stdout.write('WORKBENCH_SOURCE_REOPEN '+JSON.stringify({evidence})+'\n')}finally{gateway.close()}
+      }
+    }else if(phase==='bp-product-reuse'){
       const demandId='local-demand'
       if(!tools.includes('product_discover')||!tools.includes('product_port_resolve'))throw Error('Product metadata tools unavailable')
       if(tools.some(name=>['publishNativeRelease','publishReservedNativeRelease','registerNativeRevision','baselineAgreement'].includes(name)))throw Error('Host authority exposed to model')
@@ -345,7 +364,7 @@ try {
       await writeFile('workbench-history-'+phase+'.json',JSON.stringify(history),{mode:0o600})
       process.stdout.write('WORKBENCH_AGENT_PROBE '+JSON.stringify({sessionId:turn.sessionId,inbox,calls,completed,usage:turn.usage,output})+'\n')
     }else{
-    if(phase==='submit')await local.submit({demandId:'local-demand',title:'续约率', projectId:'local-project',commandId:'local-command',idempotencyKey:'local-key',intake:{message:process.env.WORKBENCH_EXPLICIT_SCOPE==='1'?'销售团队按CRM客户统计每月续约客户数，不需要财务金额。':'按月分析续约率，供 BI 使用',sourceRefs:[],attachments:[]}})
+    if(phase==='submit')await local.submit({demandId:'local-demand',title:'续约率', projectId:'local-project',commandId:'local-command',idempotencyKey:'local-key',intake:{message:process.env.WORKBENCH_EXPLICIT_SCOPE==='1'?'销售团队按CRM客户统计每月续约客户数，不需要财务金额。':'按月分析续约率，供 BI 使用',sourceRefs:[],attachments:process.env.WORKBENCH_SOURCE_PROVENANCE==='1'?[(await import('../../../../../workbench/requirements/src/fixture-source-material.mjs')).fixtureSourceRef]:[]}})
     const response=await ctx.tools.execute({
      calls:[{type:'tool-call',id:brandString<ToolCallId>('local-'+phase),name:'requirement_context_analyze',arguments:JSON.stringify({demandId:'local-demand'})}],
      signal:new AbortController().signal
