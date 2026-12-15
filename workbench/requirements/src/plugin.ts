@@ -14,7 +14,7 @@ interface LocalConfig {
   localInvestigationPath?: string
   localDeliveryEvidence?: {controls:string;outputs:string}
   /** Opt-in local Poppler/Tesseract executors; no auto-install. */
-  localOriginalExtraction?: {ocrLanguage?:string}
+  localOriginalExtraction?: {ocrLanguage?:string;imageExecutable?:'magick'|'convert';renderedPdfVerification?:boolean}
   /** Opt-in SQLite outbox discovery for a long-lived local BP host. */
   resumeWatchIntervalMs?: number
   /** Local loopback browser only. Omit to keep headless behavior unchanged. */
@@ -81,7 +81,19 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     if(config.localInvestigationPath!==undefined&&config.syntheticContext===true)throw Error('CONFLICTING_INVESTIGATION_PROVIDERS')
     const localInvestigation=config.localInvestigationPath===undefined?undefined:await (await import('./local-investigation.mjs')).loadLocalInvestigation(config.localInvestigationPath)
     const originalProviders=ctx.get('workbenchDeliveryProviders')??{}
-    const localOriginal=config.localOriginalExtraction===undefined?undefined:(await import('./local-original-extraction.mjs')).createLocalOriginalExtraction({ocrLanguage:config.localOriginalExtraction.ocrLanguage,cropImage:originalProviders.cropOriginalImage,imageDimensions:originalProviders.originalImageDimensions,verifyPage:originalProviders.verifyOriginalPage,verifyRegion:originalProviders.verifyOriginalRegion})
+    const imageAdapters=config.localOriginalExtraction===undefined?undefined:await import('./local-image-provider.mjs')
+    const localImages=imageAdapters?.createLocalImageProvider({executable:config.localOriginalExtraction?.imageExecutable})
+    const localOriginal=config.localOriginalExtraction===undefined?undefined:(await import('./local-original-extraction.mjs')).createLocalOriginalExtraction({
+      ocrLanguage:config.localOriginalExtraction.ocrLanguage,
+      cropImage:originalProviders.cropOriginalImage??localImages?.cropImage,
+      imageDimensions:originalProviders.originalImageDimensions??localImages?.imageDimensions,
+      verifyPage:originalProviders.verifyOriginalPage??(config.localOriginalExtraction.renderedPdfVerification===true?async(input:unknown)=>{
+        const officeKit=(ctx as Context & {officeKit?:unknown}).get('officeKit' as never)
+        if(!officeKit)throw Error('CAPABILITY_UNAVAILABLE')
+        return imageAdapters!.createRenderedPageVerifier({officeKit,ocrLanguage:config.localOriginalExtraction?.ocrLanguage})(input)
+      }:undefined),
+      verifyRegion:originalProviders.verifyOriginalRegion,
+    })
     const gateway = createSqliteReviewGateway({
       attachments:ctx.get('attachments'),extractOriginal:originalProviders.extractOriginal??localOriginal?.extractOriginal,verifyOriginal:originalProviders.verifyOriginal??localOriginal?.verifyOriginal,
       path: config.databasePath,

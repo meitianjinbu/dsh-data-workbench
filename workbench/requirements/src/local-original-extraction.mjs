@@ -5,7 +5,8 @@ const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
 const MAX_OUTPUT=65536
 /** Local host adapter only. Fixed argv, no shell, source via stdin, bounded
  * stdout and wall time; await child close on cancellation. */
-export function runLocalParser(executable,args,bytes,signal){
+export function runLocalParser(executable,args,bytes,signal,{binary=false,maxOutput=MAX_OUTPUT}={}){
+ if(!Number.isSafeInteger(maxOutput)||maxOutput<1||maxOutput>8*1024*1024)fail('INVALID_PARSER_CONFIGURATION')
  signal?.throwIfAborted()
  return new Promise((resolve,reject)=>{
   const child=spawn(executable,args,{stdio:['pipe','pipe','ignore'],shell:false,windowsHide:true})
@@ -18,11 +19,11 @@ export function runLocalParser(executable,args,bytes,signal){
   if(signal?.aborted)abort()
   child.on('error',error=>{failure??=error})
   child.stdin.on('error',error=>{failure??=error})
-  child.stdout.on('data',chunk=>{size+=chunk.length;if(size>MAX_OUTPUT)stop(Error('PARSER_OUTPUT_TOO_LARGE'));else if(!failure)chunks.push(chunk)})
+  child.stdout.on('data',chunk=>{size+=chunk.length;if(size>maxOutput)stop(Error('PARSER_OUTPUT_TOO_LARGE'));else if(!failure)chunks.push(chunk)})
   child.on('close',code=>{
    finished=true;clearTimeout(timer);signal?.removeEventListener('abort',abort)
    if(failure||code!==0)reject(failure??Error('PARSER_FAILED'))
-   else resolve(Buffer.concat(chunks).toString('utf8'))
+   else{const output=Buffer.concat(chunks);resolve(binary?output:output.toString('utf8'))}
   })
   child.stdin.end(bytes)
  })
