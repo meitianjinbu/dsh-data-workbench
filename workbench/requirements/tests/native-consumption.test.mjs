@@ -269,3 +269,60 @@ test('assigned BP can discover only explicitly delegated registered candidate ve
   await assert.rejects(()=>gateway.discoverDemandProductCandidates({...bp,projectIds:['p2']},{demandId:'candidate-d'}),e=>e.code==='FORBIDDEN');
  }finally{gateway.close();rmSync(dir,{recursive:true,force:true})}
 });
+
+test('N03 one demand coordinates two product releases; partial publication cannot fulfill consumption',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'native-multi-product-')),path=join(dir,'db.sqlite');
+ let s=createSqliteDemandStore(path);
+ try{
+  const base=await setup(s);
+  const target=s.registerNativeRevision(owner,{domainId:'sales',document:{...product,version:'2.0.0'}}).ref;
+  const otherContract={...contract,id:'finance-renewal'};
+  s.registerNativeRevision(owner,{domainId:'sales',document:otherContract});
+  const created=s.registerNativeRevision(owner,{domainId:'sales',document:{...product,id:'finance-product',outputPorts:[{id:'monthly',name:'monthly',contractId:otherContract.id,version:otherContract.version}]}}).ref;
+  const template=JSON.parse(readFileSync(new URL('./fixtures/v11-delivery-scenarios.json',import.meta.url),'utf8')).cases[0].component;
+  const components=[{...template,id:'sales-data',action:'EXTEND'},{...template,id:'finance-data',action:'CREATE',consumptionRefs:['finance-review'],dependsOn:['sales-data']}];
+  const changes=components.map((component,i)=>({action:component.action,baseProductRef:i===0?base.productRef:null,baseReleaseHash:i===0?base.subjectHash:null,targetProductRef:i===0?target:created,bindings:[{componentId:component.id,componentRevision:component.revision,portId:'monthly',consumptionRefs:component.consumptionRefs}]}));
+  const business={tenantId:'a',actorId:'requester',roles:['BUSINESS'],projectIds:['p1']};
+  const command=id=>({demandId:'multi',commandId:id,idempotencyKey:id});
+  const delegate=({principal,subject,subjectHash})=>({decision:'ALLOW',tenantId:principal.tenantId,actorId:principal.actorId,subjectHash,domainId:subject.targetProductRef.domainId,authorizationId:'fixture-delegate'});
+  const permit=({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,referencesResolved:true,authorizationId:'fixture'});
+  const handoffPermit=x=>({...permit(x),dependenciesReady:true,ownerRole:'DATA_OWNER'});
+  const releasePermit=({principal,subjectHash,subject,qualityEvidence})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,sourcesCurrent:true,authorizationId:'release-owner',qualityEvidenceHash:qualityEvidence.batchHash,verification:{subjectHash,independent:true,status:'PASS',evidenceRef:'fixture:implementation',portIds:subject.release.profiles.map(p=>p.portId)}});
+  s.submit(business,{...command('submit'),payload:{title:'Sales and finance renewal',projectId:'p1',intake:{message:'Compare sales and finance renewal',sourceRefs:[],attachments:[]}}});
+  s.advance(bp,{...command('claim'),expectedRevision:1,payload:{next:'ANALYZING'}});
+  const intent=s.saveIntentDraft(bp,{...command('intent'),expectedRevision:2,intent:{goal:'Renewal comparison',consumptionRequirements:[{scenario:'Sales review'},{scenario:'Finance review'}]}});
+  s.saveAgreementDraft(bp,{...command('draft'),expectedRevision:3,intentRevision:1,intentHash:intent.contentHash,components,productChangeSet:{version:1,changes}},allow,delegate);
+  s.advance(bp,{...command('review'),expectedRevision:4,payload:{next:'READY_FOR_REVIEW'}});
+  const prepared=s.prepareAgreementBaseline(bp,'multi',1,allow,delegate);
+  const baseline=s.baselineAgreement(bp,{...command('baseline'),expectedRevision:5,draftRevision:1,subjectHash:prepared.subjectHash},permit,allow,delegate);
+  assert.equal(baseline.resolvedProductChanges.length,2);
+  const handoff=(id,revision)=>s.handoffComponent(bp,{...command('handoff-'+id),componentId:id,agreementHash:baseline.contentHash,expectedRevision:revision},handoffPermit);
+  assert.throws(()=>handoff('finance-data',6),e=>e.code==='DEPENDENCY_NOT_READY');
+  handoff('sales-data',6);
+  handoff('finance-data',7);
+  const publish=async ref=>{
+   const req={productRef:ref,demandId:'multi',agreementHash:baseline.contentHash};
+   const prepared=s.prepareReservedNativeRelease(owner,req);
+   assert.equal(prepared.eligible,true);
+   await recordFixtureQuality(s,owner,req);
+   return s.publishReservedNativeRelease(owner,{...req,subjectHash:prepared.subjectHash},releasePermit,fixtureQualityPolicy);
+  };
+  const first=await publish(target);
+  const consume={...command('consume'),agreementHash:baseline.contentHash,expectedRevision:8};
+  assert.throws(()=>s.recordConsumptionVerification(bp,consume,()=>{throw Error('verifier must not run')}),e=>e.code==='PRODUCT_RELEASE_REQUIRED');
+  assert.equal(s.get(bp,'multi').revision,8);
+  s.close();s=createSqliteDemandStore(path);
+  const second=await publish(created);
+  const verification=s.recordConsumptionVerification(bp,consume,({subject,subjectHash})=>{
+   assert.deepEqual(subject.productReleases.map(x=>x.releaseHash),[first.subjectHash,second.subjectHash]);
+   return {subjectHash,independent:true,sourcesCurrent:true,evidenceRef:'fixture:multi-consumption',componentResults:components.map(c=>({componentId:c.id,status:'PASS'})),keys:['month'],expected:[{month:'2026-11',sales:1,finance:7000}],actual:[{month:'2026-11',sales:1,finance:7000}]};
+  });
+  assert.equal(verification.consumptionStatus,'PASS');
+  assert.equal(verification.productReleases.length,2);
+  const fulfilled=s.fulfillDemand(bp,{...command('fulfill'),agreementHash:baseline.contentHash,expectedRevision:9,verificationRevision:verification.revision},permit);
+  assert.equal(fulfilled.status,'FULFILLED');
+  s.close();s=createSqliteDemandStore(path);
+  assert.deepEqual(s.getFulfillment(bp,'multi'),fulfilled);
+  assert.deepEqual(s.listConsumptionVerifications(bp,'multi'),[verification]);
+ }finally{s.close();rmSync(dir,{recursive:true,force:true})}
+});
