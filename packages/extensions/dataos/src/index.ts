@@ -1,7 +1,7 @@
 /** DataOS Host Remote. Explicit deployment authority is required; no local-owner fallback. */
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService, type TypertResource } from '@deepseek-ai/dsh-typert-protocol'
-import type { PortFrame, PortRequest, DataOSRemoteAuthority } from './types.ts'
+import type { PortFrame, PortRequest, DataOSRemoteAuthority, CandidateRequest, CandidateResult } from './types.ts'
 export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -27,6 +27,28 @@ export default class DataOSRemote extends TypertRemoteService {
     ctx.effect(() => () => this.lifetime.abort(), 'dataos: remote lifetime')
     ctx.effect(() => ctx.typert.resources.register('dataosDemand', { field: 'demandId' }), 'dataos: demand resource')
     ctx.effect(() => ctx.typert.resources.register('dataosProduct', { resolve: () => undefined }), 'dataos: product resource')
+  }
+
+  /** Validate against the pinned schema after reauthorizing the exact baseline. */
+  @Remote({ resources: {
+    dataosDemand: (request: CandidateRequest) => request.port.demandId,
+    dataosProduct: (request: CandidateRequest) => JSON.stringify([request.port.productRef.domainId, request.port.productRef.id]),
+  } })
+  async validateCandidate(request: CandidateRequest, signal: AbortSignal): Promise<CandidateResult> {
+    const unavailable: CandidateResult = { status: 'unavailable', authorized: false }
+    const peer = this.ctx.invocation?.peer
+    if (!peer) return unavailable
+    const authority = this.ctx.dataosAuthority
+    const lease = authority.lease(peer)
+    if (!lease) return unavailable
+    const generation = AbortSignal.any([signal, peer.signal, lease.signal, this.lifetime.signal])
+    if (generation.aborted) return unavailable
+    try {
+      const result = await authority.validateCandidate(lease.context, request, generation)
+      return generation.aborted ? unavailable : result
+    } catch {
+      return unavailable
+    }
   }
 
   /** Read published metadata and clear it on any trusted authorization invalidation. */
