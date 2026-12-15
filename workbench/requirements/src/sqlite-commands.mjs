@@ -638,7 +638,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     }
     const activeReservation=(tenant,id)=>db.prepare('SELECT r.* FROM native_change_reservation r WHERE r.tenant_id=? AND r.native_id=? AND NOT EXISTS(SELECT 1 FROM native_change_completion c WHERE c.tenant_id=r.tenant_id AND c.native_id=r.native_id AND c.generation=r.generation)').get(tenant,id)
     const activeHead=(tenant,id)=>{
-      const completed=db.prepare('SELECT document FROM native_change_completion WHERE tenant_id=? AND native_id=? ORDER BY generation DESC LIMIT 1').get(tenant,id)
+      const completed=db.prepare("SELECT document FROM native_change_completion WHERE tenant_id=? AND native_id=? AND json_extract(document,'$.status')='COMPLETED' ORDER BY generation DESC LIMIT 1").get(tenant,id)
       if(completed){
         const doc=JSON.parse(completed.document)
         const row=db.prepare('SELECT document FROM native_release WHERE tenant_id=? AND native_id=? AND version=?').get(tenant,id,doc.productRef.version)
@@ -651,7 +651,29 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if(rows.length>1)fail('ACTIVE_HEAD_UNRESOLVED')
       return rows.length?checkedRelease(tenant,JSON.parse(rows[0].document)):null
     }
+    const assertChangeNotCancelled=(d,agreementHash)=>{
+      const cancelled=db.prepare("SELECT 1 FROM native_change_completion c JOIN native_change_reservation r USING(tenant_id,native_id,generation) WHERE r.tenant_id=? AND r.demand_id=? AND json_extract(c.document,'$.agreementHash')=? AND json_extract(c.document,'$.status')='CANCELLED' LIMIT 1").get(d.tenantId,d.demandId,agreementHash)
+      if(cancelled)fail('PRODUCT_CHANGE_CANCELLED')
+    }
+    const cancellationSubject=(p,r)=>{
+      nativeOwner(p,r?.productRef?.domainId)
+      if(!text(r.demandId)||!text(r.agreementHash)||!text(r.reason)||r.reason.length>2048)fail('INVALID_INPUT')
+      readNative(p,r.productRef)
+      const row=activeReservation(p.tenantId,r.productRef.id)
+      if(!row||row.demand_id!==r.demandId)fail('NOT_FOUND')
+      const reservation=JSON.parse(row.document)
+      if(reservation.agreementHash!==r.agreementHash||nativeDocumentHash(reservation.productRef)!==nativeDocumentHash(r.productRef))fail('STALE_CONFIRMATION')
+      const baseline=db.prepare('SELECT content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(p.tenantId,r.demandId)
+      if(!baseline||baseline.content_hash!==r.agreementHash)fail('STALE_CONFIRMATION')
+      const drow=getDemand.get(p.tenantId,r.demandId)
+      if(!drow)fail('NOT_FOUND')
+      const d=JSON.parse(drow.document)
+      if(!['BASELINED','HANDED_OFF'].includes(d.status))fail('INVALID_TRANSITION')
+      const subject={tenantId:p.tenantId,demandId:r.demandId,agreementHash:r.agreementHash,generation:row.generation,reservation,aggregateRevision:d.revision,componentStates:componentState(d),reason:r.reason}
+      return {subject,subjectHash:nativeDocumentHash(subject),authorized:false}
+    }
     const releasedChanges=(d,baseline,agreementHash)=>{
+      assertChangeNotCancelled(d,agreementHash)
       const result=[]
       for(const change of baseline.resolvedProductChanges??[]){
         const row=db.prepare('SELECT document FROM native_release WHERE tenant_id=? AND native_id=? AND version=?').get(d.tenantId,change.productRef.id,change.productRef.version)
@@ -664,7 +686,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           const completion=db.prepare('SELECT c.document FROM native_change_completion c JOIN native_change_reservation r USING(tenant_id,native_id,generation) WHERE r.tenant_id=? AND r.native_id=? AND r.demand_id=?').get(d.tenantId,change.productRef.id,d.demandId)
           if(!completion)fail('PRODUCT_RELEASE_REQUIRED')
           const doc=JSON.parse(completion.document)
-          if(doc.agreementHash!==agreementHash||doc.releaseHash!==release.subjectHash||nativeDocumentHash(doc.productRef)!==nativeDocumentHash(change.productRef))fail('PRODUCT_RELEASE_REQUIRED')
+          if(doc.status!=='COMPLETED'||doc.agreementHash!==agreementHash||doc.releaseHash!==release.subjectHash||nativeDocumentHash(doc.productRef)!==nativeDocumentHash(change.productRef))fail('PRODUCT_RELEASE_REQUIRED')
         }
         result.push({productRef:release.productRef,releaseHash:release.subjectHash})
       }
@@ -685,6 +707,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       const drow=getDemand.get(p.tenantId,r.demandId)
       if(!drow)fail('NOT_FOUND')
       const d=JSON.parse(drow.document)
+      assertChangeNotCancelled(d,r.agreementHash)
       const prepared=releaseSubject(p,r)
       const blockers=[...prepared.blockers]
       const head=activeHead(p.tenantId,r.productRef.id)
@@ -800,12 +823,33 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         const declared=product.outputPorts.find(o=>o.id===port.portId)
         return {productRef:release.productRef,releaseHash:release.subjectHash,portId:port.portId,contractRef:port.contractRef,contract,productContext:{name:product.name??product.id,description:product.description??{},portDescription:declared?.description??''},authorized:false,dataAccessGranted:false}
       })},
+      prepareNativeChangeCancellation(p,r){return transaction(()=>cancellationSubject(p,r))},
+      cancelNativeChange(p,r,authorize){return transaction(()=>{
+        nativeOwner(p,r?.productRef?.domainId)
+        if(!text(r.demandId)||!text(r.agreementHash)||!text(r.reason)||!text(r.subjectHash))fail('INVALID_INPUT')
+        const existing=db.prepare('SELECT c.document FROM native_change_completion c JOIN native_change_reservation r USING(tenant_id,native_id,generation) WHERE r.tenant_id=? AND r.native_id=? AND r.demand_id=?').get(p.tenantId,r.productRef.id,r.demandId)
+        if(existing){
+          const doc=JSON.parse(existing.document)
+          if(doc.status!=='CANCELLED')fail('PRODUCT_ALREADY_PUBLISHED')
+          if(doc.agreementHash!==r.agreementHash||doc.approvalSubjectHash!==r.subjectHash||doc.reason!==r.reason||nativeDocumentHash(doc.productRef)!==nativeDocumentHash(r.productRef))fail('STALE_CONFIRMATION')
+          return doc
+        }
+        const prepared=cancellationSubject(p,r)
+        if(prepared.subjectHash!==r.subjectHash)fail('STALE_CONFIRMATION')
+        if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
+        const proof=authorize(structuredClone({principal:p,...prepared}))
+        if(!proof||proof.actorId!==p.actorId||proof.subjectHash!==prepared.subjectHash||proof.humanConfirmed!==true||proof.workStopped!==true||!text(proof.authorizationId))fail('FORBIDDEN')
+        const doc={productRef:prepared.subject.reservation.productRef,demandId:r.demandId,agreementHash:r.agreementHash,approvalSubjectHash:r.subjectHash,reason:r.reason,actorId:p.actorId,authorizationId:proof.authorizationId,status:'CANCELLED'}
+        db.prepare('INSERT INTO native_change_completion VALUES(?,?,?,?)').run(p.tenantId,doc.productRef.id,prepared.subject.generation,JSON.stringify(doc))
+        return doc
+      })},
       prepareReservedNativeRelease(p,r){return transaction(()=>reservedReleaseSubject(p,r))},
       publishReservedNativeRelease(p,r,authorize){return transaction(()=>{
         nativeOwner(p,r?.productRef?.domainId)
         const existing=db.prepare('SELECT c.document FROM native_change_completion c JOIN native_change_reservation r USING(tenant_id,native_id,generation) WHERE r.tenant_id=? AND r.native_id=? AND r.demand_id=?').get(p.tenantId,r.productRef.id,r.demandId)
         if(existing){
           const completed=JSON.parse(existing.document)
+          if(completed.status==='CANCELLED')fail('PRODUCT_CHANGE_CANCELLED')
           if(completed.demandId!==r.demandId||completed.agreementHash!==r.agreementHash||completed.approvalSubjectHash!==r.subjectHash||nativeDocumentHash(completed.productRef)!==nativeDocumentHash(r.productRef))fail('STALE_CONFIRMATION')
           const release=releaseRecord(p,r.productRef)
           if(!release)fail('NOT_FOUND')
@@ -1054,6 +1098,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         return receipt(p,r,'component-rehandoff',d.demandId,()=>{
           if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
           if(d.status!=='HANDED_OFF')fail('INVALID_TRANSITION')
+          assertChangeNotCancelled(d,r.agreementHash)
           const state=componentState(d).find(x=>x.componentId===r.componentId)
           if(!state||state.status!=='INVALIDATED')fail('INVALID_TRANSITION')
           if(state.invalidation.verificationRevision!==r.verificationRevision||state.handoff.agreementHash!==r.agreementHash)fail('STALE_CONFIRMATION')
@@ -1157,6 +1202,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             const row=db.prepare('SELECT document,content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId)
             if(!row||row.content_hash!==r.agreementHash)fail('STALE_CONFIRMATION')
             const baseline=JSON.parse(row.document)
+            assertChangeNotCancelled(d,row.content_hash)
             const component=baseline.components.find(c=>c.id===r.componentId)
             if(!component)fail('NOT_FOUND')
             if(db.prepare('SELECT 1 FROM component_handoff WHERE tenant_id=? AND demand_id=? AND component_id=?').get(d.tenantId,d.demandId,r.componentId))fail('ALREADY_HANDED_OFF')
