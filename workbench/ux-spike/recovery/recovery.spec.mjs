@@ -86,9 +86,33 @@ test('native schema pass cannot authorize wrong semantic candidate; transport fa
  await click(page,'运行夹具检查');await expect(evidence).toContainText('校验服务不可用');
  expect(await page.evaluate(()=>cs().contract.schema[0].properties[1].description)).toBe('合同粒度');
  await page.unroute('**/spike/recovery-validation');
- await click(page,'Schema');await click(page,'生成字段候选');await click(page,'纳入草稿');await click(page,'验证');await click(page,'运行夹具检查');
+ await click(page,'结构与语义');await click(page,'生成字段候选');await click(page,'纳入草稿');await click(page,'验证');await click(page,'运行夹具检查');
  await expect(evidence).toContainText('业务规则（夹具）PASS');await click(page,'BP 确认候选');
  expect(await page.evaluate(()=>cs().reviewed===cs().revision)).toBe(true);
  await page.screenshot({path:'recovery-native-validation.png'});
+ expect(errors).toEqual([]);
+});
+
+test('late native validation cannot confirm another project or changed candidate',async({page})=>{
+ const errors=await start(page);
+ await page.evaluate(()=>{recoveryProject('A01');fx.goal='测试目标';fx.route='extend';fx.answer='客户';fx.decision=true;render();switchRole('bp');csOpen()});
+ await click(page,'生成字段候选');await click(page,'纳入草稿');await click(page,'验证');
+ let release,entered;
+ const gate=new Promise(r=>{release=r;});
+ const started=new Promise(r=>{entered=r;});
+ await page.route('**/spike/recovery-validation',async route=>{
+   const response=await route.fetch();entered();await gate;await route.fulfill({response});
+ });
+ await click(page,'运行夹具检查');await started;
+ await page.evaluate(()=>{recoveryProject('A02');fx.goal='另一项目';fx.route='extend';fx.answer='订单';fx.decision=true;render();csOpen()});
+ await click(page,'验证');
+ const arrived=page.waitForResponse(r=>r.url().endsWith('/spike/recovery-validation'));
+ release();await arrived;
+ await expect(page.getByRole('region',{name:'原生校验证据'})).not.toContainText('业务规则（夹具）PASS');
+ await click(page,'BP 确认候选');expect(await page.evaluate(()=>cs().reviewed)).toBe(null);
+ expect(await page.evaluate(()=>fx.id)).toBe('A02');
+ await page.unroute('**/spike/recovery-validation');
+ await click(page,'结构与语义');await click(page,'生成字段候选');await click(page,'纳入草稿');await click(page,'验证');await click(page,'运行夹具检查');
+ await expect(page.getByRole('region',{name:'原生校验证据'})).toContainText('业务规则（夹具）PASS');
  expect(errors).toEqual([]);
 });
