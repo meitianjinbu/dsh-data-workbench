@@ -29,7 +29,7 @@ jobs:
           npm init -y
           npm install --save-exact ajv@8 ajv-formats@3 yaml@2
           node workbench/ux-spike/standard-smoke.mjs
-          node --test workbench/ux-spike/resource-address.test.mjs workbench/ux-spike/port-projection.test.mjs workbench/ux-spike/draft-service.test.mjs workbench/ux-spike/native-registration.test.mjs
+          node --test workbench/ux-spike/resource-address.test.mjs workbench/ux-spike/port-projection.test.mjs workbench/ux-spike/draft-service.test.mjs workbench/ux-spike/native-registration.test.mjs workbench/ux-spike/recovery/validation-service.test.mjs
   graph:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -89,7 +89,8 @@ jobs:
           import {defineConfig} from 'vite';
           import {resolve} from 'node:path';
           import {draftMiddleware} from './workbench/ux-spike/draft-middleware.mjs';
-          export default defineConfig({plugins:[{name:'fixture-review',configurePreviewServer(server){server.middlewares.use(draftMiddleware(resolve('workspace-fixture.json')));}}],build:{rollupOptions:{input:{graph:resolve('index.html'),workspace:resolve('workspace.html'),recovery:resolve('recovery/index.html')}}}});
+          import {recoveryValidationMiddleware} from './workbench/ux-spike/recovery/validation-service.mjs';
+          export default defineConfig({plugins:[{name:'fixture-review',configurePreviewServer(server){server.middlewares.use(draftMiddleware(resolve('workspace-fixture.json')));server.middlewares.use(recoveryValidationMiddleware);}}],build:{rollupOptions:{input:{graph:resolve('index.html'),workspace:resolve('workspace.html'),recovery:resolve('recovery/index.html')}}}});
           EOF
           npm audit --json > audit.json || { status=$?; test "$status" -eq 1; }
           npx vite build
