@@ -3,12 +3,13 @@ import { createSqliteDemandStore } from './sqlite-commands.mjs'
 import { ReviewGatewayError } from './review-gateway.mjs'
 import {executeContractQuality} from './contract-execution.mjs'
 import {nativeDocumentHash} from './native-contracts.mjs'
+import {readIntakeFragment} from './source-provenance.mjs'
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const text = value => typeof value === 'string' && value.trim().length > 0
 const fail = code => { throw new ReviewGatewayError(code) }
 
-export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata, authorizeCandidateMetadata, authorizeProductChange, authorizeNativeRelease, authorizeReservedNativeRelease, authorizeNativeChangeCancellation, resolveQualitySource, executeQualityRule } = {}) {
+export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata, authorizeCandidateMetadata, authorizeProductChange, authorizeNativeRelease, authorizeReservedNativeRelease, authorizeNativeChangeCancellation, resolveQualitySource, executeQualityRule, loadSourceMaterial } = {}) {
   if (typeof authenticate !== 'function') fail('ADAPTER_REQUIRED')
   const store = createSqliteDemandStore(path)
   async function identity(context, role) {
@@ -25,7 +26,21 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
     return { commandId: request.commandId, idempotencyKey: request.idempotencyKey,
       demandId: request.demandId, payload }
   }
+  async function readFragment(p,r,signal){
+    signal?.throwIfAborted()
+    const d=store.get(p,r.demandId)
+    if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+    const intake=store.getInitialIntake(p,r.demandId)
+    const result=await readIntakeFragment({principal:p,demandId:r.demandId,intake,request:r,load:loadSourceMaterial,signal})
+    if(store.get(p,r.demandId).bpId!==p.actorId)fail('FORBIDDEN')
+    return result
+  }
   return {
+    async readDemandSourceFragment(context,request,signal){
+      requestFields(request,['demandId','sourceId','version'])
+      const r=structuredClone(request)
+      return readFragment(await identity(context,'DATA_BP'),r,signal)
+    },
     // Domain-owner host API only. Never add these to the native Agent adapter.
     async registerNativeRevision(context,request){
       requestFields(request,['domainId'])
@@ -337,8 +352,20 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
     async verifyIssueEvidence(context,request,signal) {
       const p=await identity(context,'DATA_BP')
       requestFields(request,['demandId','issueId','evidenceId','commandId','idempotencyKey'])
-      if(typeof verifier!=='function')fail('CAPABILITY_UNAVAILABLE')
-      return store.verifyIssueEvidence(p,structuredClone(request),verifier,signal)
+      const r=structuredClone(request)
+      let rule
+      try{rule=JSON.parse(r.candidate?.rule??'null')}catch{}
+      const exact=rule?.type==='INTAKE_EXACT_QUOTE'
+      if(!exact&&typeof verifier!=='function')fail('CAPABILITY_UNAVAILABLE')
+      const selected=exact?async({candidate,principal,demandId,signal})=>{
+        if(typeof candidate.rule!=='string'||candidate.rule.length>32768||!text(rule.version)||rule.version!==String(candidate.revision)||!text(rule.quote)||rule.quote.length>8192||!/^[a-f0-9]{64}$/.test(rule.contentHash??''))fail('INVALID_CANDIDATE')
+        const match=/^utf16:(\d+):(\d+)$/.exec(candidate.locator)
+        if(!match)fail('INVALID_SOURCE_RANGE')
+        const fragment=await readFragment(principal,{demandId,sourceId:candidate.sourceId,version:rule.version,start:Number(match[1]),end:Number(match[2])},signal)
+        if(fragment.contentHash!==rule.contentHash)fail('SOURCE_HASH_MISMATCH')
+        return {access:'ALLOW',sourceId:candidate.sourceId,revision:candidate.revision,independent:true,method:'INTAKE_EXACT_QUOTE',locator:fragment.locator,rule:candidate.rule,outcome:fragment.text===rule.quote?'PASS':'FAIL'}
+      }:verifier
+      return store.verifyIssueEvidence(p,r,selected,signal)
     },
     async listIssueEvidence(context,request) {
       requestFields(request,['demandId','issueId'])
