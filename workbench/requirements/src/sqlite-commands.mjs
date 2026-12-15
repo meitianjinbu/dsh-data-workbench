@@ -901,6 +901,72 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         return {action:change.action,productRef:ref,releaseHash:release.subjectHash,bindings}
       })
     }
+    const fulfillmentSubject=(d,r)=>{
+      if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+      if(d.status!=='HANDED_OFF')fail('INVALID_TRANSITION')
+      const row=db.prepare('SELECT revision,document FROM consumption_verification WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,d.demandId)
+      if(!row||row.revision!==r.verificationRevision)fail('STALE_CONFIRMATION')
+      const verification=JSON.parse(row.document)
+      if(verification.agreementHash!==r.agreementHash)fail('STALE_CONFIRMATION')
+      if(verification.componentStatus!=='PASS'||verification.consumptionStatus!=='PASS')fail('VERIFICATION_FAILED')
+      const currentComponents=componentState(d)
+      if(currentComponents.some(x=>x.status==='INVALIDATED'))fail('COMPONENT_REPAIR_REQUIRED')
+      if(verification.componentStateHash!==hash(currentComponents))fail('STALE_CONFIRMATION')
+      const baselineRow=db.prepare('SELECT document,content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId)
+      if(!baselineRow||baselineRow.content_hash!==r.agreementHash)fail('STALE_CONFIRMATION')
+      const productReleases=releasedChanges(d,JSON.parse(baselineRow.document),r.agreementHash)
+      if(productReleases.length&&nativeDocumentHash(productReleases)!==nativeDocumentHash(verification.productReleases??[]))fail('STALE_CONFIRMATION')
+      const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:r.agreementHash,verification,currentComponents,...(productReleases.length?{productReleases}:{})}
+      const subjectHash=hash(subject)
+      return {subject,subjectHash,row}
+    }
+    const repairSubject=(d,r)=>{
+      if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+      if(d.status!=='HANDED_OFF')fail('INVALID_TRANSITION')
+      assertChangeNotCancelled(d,r.agreementHash)
+      const state=componentState(d).find(x=>x.componentId===r.componentId)
+      if(!state||state.status!=='INVALIDATED')fail('INVALID_TRANSITION')
+      if(state.invalidation.verificationRevision!==r.verificationRevision||state.handoff.agreementHash!==r.agreementHash)fail('STALE_CONFIRMATION')
+      const agreement=db.prepare('SELECT document FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId)
+      if(!agreement)fail('NOT_FOUND')
+      if(unreadyDependencies(JSON.parse(agreement.document).components,r.componentId,componentState(d)).length)fail('DEPENDENCY_NOT_READY')
+      const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:r.agreementHash,state}
+      const subjectHash=hash(subject)
+      return {subject,subjectHash}
+    }
+    const handoffSubject=(d,r)=>{
+      if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+      if(!['BASELINED','HANDED_OFF'].includes(d.status))fail('INVALID_TRANSITION')
+      const row=db.prepare('SELECT document,content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId)
+      if(!row||row.content_hash!==r.agreementHash)fail('STALE_CONFIRMATION')
+      const baseline=JSON.parse(row.document)
+      assertChangeNotCancelled(d,row.content_hash)
+      const component=baseline.components.find(c=>c.id===r.componentId)
+      if(!component)fail('NOT_FOUND')
+      if(db.prepare('SELECT 1 FROM component_handoff WHERE tenant_id=? AND demand_id=? AND component_id=?').get(d.tenantId,d.demandId,r.componentId))fail('ALREADY_HANDED_OFF')
+      if(unreadyDependencies(baseline.components,component.id,componentState(d)).length)fail('DEPENDENCY_NOT_READY')
+      let nativeDelivery
+      try{nativeDelivery=deriveNativeDelivery(baseline.nativeContracts,baseline.components,component.id,d.tenantId)}catch{fail('INVALID_NATIVE_CONTRACTS')}
+      const nativeProductDelivery=[]
+      for(const change of baseline.resolvedProductChanges??[]){
+        const bindings=change.bindings.filter(b=>b.componentId===component.id)
+        if(!bindings.length)continue
+        readPublishedDocument(d.tenantId,change.productRef)
+        if(change.action!=='REUSE'){
+          const reservation=activeReservation(d.tenantId,change.productRef.id)
+          if(!reservation||reservation.demand_id!==d.demandId||JSON.parse(reservation.document).agreementHash!==row.content_hash)fail('PRODUCT_CHANGE_RESERVED')
+        }
+        const outputContractRefs=bindings.map(b=>{
+          readPublishedDocument(d.tenantId,b.contractRef)
+          const port=change.ports?.outputPorts.find(o=>o.portId===b.portId)
+          return {portId:b.portId,contractRef:b.contractRef,consumptionRefs:b.consumptionRefs,...(port?{inputContractRefs:port.inputContractRefs}:{})}
+        })
+        nativeProductDelivery.push({action:change.action,productRef:change.productRef,componentId:component.id,componentRevision:component.revision,outputContractRefs,status:change.action==='REUSE'?'PUBLISHED':'CANDIDATE',...(change.releaseHash?{releaseHash:change.releaseHash}:{}),dataAccessGranted:false})
+      }
+      const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:row.content_hash,component,packages:baseline.packages.filter(x=>x.componentId===component.id),...(nativeDelivery?{nativeDelivery}:{}),...(nativeProductDelivery.length?{nativeProductDelivery}:{})}
+      const subjectHash=hash(subject)
+      return {subject,subjectHash,row,baseline,component}
+    }
     return {
       ...domain,
       // Discover current actionable proposals, not registered or superseded history.
@@ -1380,26 +1446,17 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           })
         })
       },
+      prepareFulfillment(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const {subject,subjectHash}=fulfillmentSubject(d,r)
+        return {subject,subjectHash,authorized:false}
+      })},
       fulfillDemand(p,r,authorize){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
         return receipt(p,r,'demand-fulfillment',d.demandId,()=>{
-          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
-          if(d.status!=='HANDED_OFF')fail('INVALID_TRANSITION')
-          const row=db.prepare('SELECT revision,document FROM consumption_verification WHERE tenant_id=? AND demand_id=? ORDER BY revision DESC LIMIT 1').get(d.tenantId,d.demandId)
-          if(!row||row.revision!==r.verificationRevision)fail('STALE_CONFIRMATION')
-          const verification=JSON.parse(row.document)
-          if(verification.agreementHash!==r.agreementHash)fail('STALE_CONFIRMATION')
-          if(verification.componentStatus!=='PASS'||verification.consumptionStatus!=='PASS')fail('VERIFICATION_FAILED')
-          const currentComponents=componentState(d)
-          if(currentComponents.some(x=>x.status==='INVALIDATED'))fail('COMPONENT_REPAIR_REQUIRED')
-          if(verification.componentStateHash!==hash(currentComponents))fail('STALE_CONFIRMATION')
-          const baselineRow=db.prepare('SELECT document,content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId)
-          if(!baselineRow||baselineRow.content_hash!==r.agreementHash)fail('STALE_CONFIRMATION')
-          const productReleases=releasedChanges(d,JSON.parse(baselineRow.document),r.agreementHash)
-          if(productReleases.length&&nativeDocumentHash(productReleases)!==nativeDocumentHash(verification.productReleases??[]))fail('STALE_CONFIRMATION')
-          const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:r.agreementHash,verification,currentComponents,...(productReleases.length?{productReleases}:{})}
-          const subjectHash=hash(subject)
+          const {subject,subjectHash,row}=fulfillmentSubject(d,r)
           if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
           const proof=authorize(structuredClone({principal:p,subject,subjectHash}))
           if(!proof||proof.subjectHash!==subjectHash||proof.actorId!==p.actorId||proof.humanConfirmed!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId))fail('FORBIDDEN')
@@ -1436,21 +1493,17 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
         return componentState(d)
       })},
+      prepareRehandoffComponent(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const {subject,subjectHash}=repairSubject(d,r)
+        return {subject,subjectHash,authorized:false}
+      })},
       rehandoffComponent(p,r,authorize){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
         return receipt(p,r,'component-rehandoff',d.demandId,()=>{
-          if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
-          if(d.status!=='HANDED_OFF')fail('INVALID_TRANSITION')
-          assertChangeNotCancelled(d,r.agreementHash)
-          const state=componentState(d).find(x=>x.componentId===r.componentId)
-          if(!state||state.status!=='INVALIDATED')fail('INVALID_TRANSITION')
-          if(state.invalidation.verificationRevision!==r.verificationRevision||state.handoff.agreementHash!==r.agreementHash)fail('STALE_CONFIRMATION')
-          const agreement=db.prepare('SELECT document FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId)
-          if(!agreement)fail('NOT_FOUND')
-          if(unreadyDependencies(JSON.parse(agreement.document).components,r.componentId,componentState(d)).length)fail('DEPENDENCY_NOT_READY')
-          const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:r.agreementHash,state}
-          const subjectHash=hash(subject)
+          const {subject,subjectHash}=repairSubject(d,r)
           if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
           const proof=authorize(structuredClone({principal:p,subject,subjectHash}))
           if(!proof||proof.subjectHash!==subjectHash||proof.actorId!==p.actorId||proof.dependenciesReady!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId)||!text(proof.implementationRef))fail('FORBIDDEN')
@@ -1536,41 +1589,18 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
         return db.prepare('SELECT document FROM consumption_verification WHERE tenant_id=? AND demand_id=? ORDER BY revision').all(d.tenantId,id).map(x=>JSON.parse(x.document))
       },
+      prepareHandoffComponent(p,r){return transaction(()=>{
+        const d=domain.get(p,r.demandId)
+        if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+        const {subject,subjectHash}=handoffSubject(d,r)
+        return {subject,subjectHash,authorized:false}
+      })},
       handoffComponent(p,r,authorize){
         return transaction(()=>{
           const d=domain.get(p,r.demandId)
           if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
           return receipt(p,r,'component-handoff',d.demandId,()=>{
-            if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
-            if(!['BASELINED','HANDED_OFF'].includes(d.status))fail('INVALID_TRANSITION')
-            const row=db.prepare('SELECT document,content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId)
-            if(!row||row.content_hash!==r.agreementHash)fail('STALE_CONFIRMATION')
-            const baseline=JSON.parse(row.document)
-            assertChangeNotCancelled(d,row.content_hash)
-            const component=baseline.components.find(c=>c.id===r.componentId)
-            if(!component)fail('NOT_FOUND')
-            if(db.prepare('SELECT 1 FROM component_handoff WHERE tenant_id=? AND demand_id=? AND component_id=?').get(d.tenantId,d.demandId,r.componentId))fail('ALREADY_HANDED_OFF')
-            if(unreadyDependencies(baseline.components,component.id,componentState(d)).length)fail('DEPENDENCY_NOT_READY')
-            let nativeDelivery
-            try{nativeDelivery=deriveNativeDelivery(baseline.nativeContracts,baseline.components,component.id,d.tenantId)}catch{fail('INVALID_NATIVE_CONTRACTS')}
-            const nativeProductDelivery=[]
-            for(const change of baseline.resolvedProductChanges??[]){
-              const bindings=change.bindings.filter(b=>b.componentId===component.id)
-              if(!bindings.length)continue
-              readPublishedDocument(d.tenantId,change.productRef)
-              if(change.action!=='REUSE'){
-                const reservation=activeReservation(d.tenantId,change.productRef.id)
-                if(!reservation||reservation.demand_id!==d.demandId||JSON.parse(reservation.document).agreementHash!==row.content_hash)fail('PRODUCT_CHANGE_RESERVED')
-              }
-              const outputContractRefs=bindings.map(b=>{
-                readPublishedDocument(d.tenantId,b.contractRef)
-                const port=change.ports?.outputPorts.find(o=>o.portId===b.portId)
-                return {portId:b.portId,contractRef:b.contractRef,consumptionRefs:b.consumptionRefs,...(port?{inputContractRefs:port.inputContractRefs}:{})}
-              })
-              nativeProductDelivery.push({action:change.action,productRef:change.productRef,componentId:component.id,componentRevision:component.revision,outputContractRefs,status:change.action==='REUSE'?'PUBLISHED':'CANDIDATE',...(change.releaseHash?{releaseHash:change.releaseHash}:{}),dataAccessGranted:false})
-            }
-            const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:row.content_hash,component,packages:baseline.packages.filter(x=>x.componentId===component.id),...(nativeDelivery?{nativeDelivery}:{}),...(nativeProductDelivery.length?{nativeProductDelivery}:{})}
-            const subjectHash=hash(subject)
+            const {subject,subjectHash,row,baseline,component}=handoffSubject(d,r)
             if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
             const proof=authorize(structuredClone({principal:p,subject,subjectHash}))
             if(!proof||proof.subjectHash!==subjectHash||proof.actorId!==p.actorId||proof.dependenciesReady!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId)||!text(proof.ownerRole))fail('FORBIDDEN')
@@ -1750,6 +1780,15 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       // Host-side resolution eligibility only: human authorization and live source
       // verification remain mandatory before a formal state transition.
       inspectReviewedResolution(p,id,issueId,decisionId){return transaction(()=>reviewedResolution(p,id,issueId,decisionId))},
+      prepareReviewedResolution(p,r){return transaction(()=>{
+        const check=reviewedResolution(p,r.demandId,r.issueId,r.decisionId)
+        if(!check.reviewEligible)fail('ISSUE_GATE_REQUIRED')
+        const current=decisionSubject(p,r.demandId,r.issueId)
+        if(current.subject.aggregateRevision!==r.expectedRevision)fail('REVISION_CONFLICT')
+        const row=db.prepare('SELECT document FROM issue_review_decision WHERE tenant_id=? AND demand_id=? AND issue_id=? AND decision_id=?').get(p.tenantId,r.demandId,r.issueId,r.decisionId)
+        const review=JSON.parse(row.document)
+        return {...current,decisionId:r.decisionId,review,reviewHash:nativeDocumentHash(review),authorized:false}
+      })},
       // Host-only, synchronous trusted authorization/revalidation inside the transaction.
       // External network verification must be performed before this call; the host
       // must validate a current scoped attestation here. No model tool registration.

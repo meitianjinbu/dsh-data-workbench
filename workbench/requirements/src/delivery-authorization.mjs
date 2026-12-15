@@ -27,7 +27,7 @@ export function createDeliveryAuthorization({principal,providers={}}){
    const independent=providers[spec.provider](structuredClone(input))
    if(independent?.subjectHash!==input.subjectHash||!text(independent.evidenceRef))return null
    active.used=true
-   return {...structuredClone(independent),subjectHash:input.subjectHash,actorId:bound.actorId,humanConfirmed:true,authorizationId:active.authorizationId}
+   return {...structuredClone(independent),...(method==='resolveReviewedIssue'?{decisionId:input.decisionId,reviewHash:input.reviewHash}:{}),subjectHash:input.subjectHash,actorId:bound.actorId,humanConfirmed:true,authorizationId:active.authorizationId}
   }
  }
  for(const key of ['verifyConsumption','assessImpact','resolveQualitySource','executeQualityRule','authorizeNativeRelease','authorizeReservedNativeRelease','authorizeNativeChangeCancellation']){

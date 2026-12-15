@@ -259,6 +259,30 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       const {demandId}=request
       return store.getFulfillment(await identity(context),demandId)
     },
+    async prepareHandoffComponent(context,request){
+      requestFields(request,["demandId","componentId","agreementHash"])
+      const r=structuredClone(request)
+      if(!["expectedRevision"].every(k=>Number.isSafeInteger(r[k])&&r[k]>0))fail('INVALID_INPUT')
+      return store.prepareHandoffComponent(await identity(context,'DATA_BP'),r)
+    },
+    async prepareRehandoffComponent(context,request){
+      requestFields(request,["demandId","componentId","agreementHash"])
+      const r=structuredClone(request)
+      if(!["expectedRevision","verificationRevision"].every(k=>Number.isSafeInteger(r[k])&&r[k]>0))fail('INVALID_INPUT')
+      return store.prepareRehandoffComponent(await identity(context,'DATA_BP'),r)
+    },
+    async prepareFulfillment(context,request){
+      requestFields(request,["demandId","agreementHash"])
+      const r=structuredClone(request)
+      if(!["expectedRevision","verificationRevision"].every(k=>Number.isSafeInteger(r[k])&&r[k]>0))fail('INVALID_INPUT')
+      return store.prepareFulfillment(await identity(context,'DATA_BP'),r)
+    },
+    async prepareReviewedResolution(context,request){
+      requestFields(request,["demandId","issueId","decisionId"])
+      const r=structuredClone(request)
+      if(!["expectedRevision"].every(k=>Number.isSafeInteger(r[k])&&r[k]>0))fail('INVALID_INPUT')
+      return store.prepareReviewedResolution(await identity(context,'DATA_BP'),r)
+    },
     async getDeliveryWork(context,request){
       requestFields(request,['demandId'])
       return store.getDeliveryWork(await identity(context,'DATA_BP'),request.demandId)
