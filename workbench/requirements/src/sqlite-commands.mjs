@@ -547,8 +547,70 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       const subject={tenantId:p.tenantId,productRef:product.ref,ports,profiles,upstreamReleases}
       return {subject,subjectHash:nativeDocumentHash(subject),eligible:blockers.length===0,blockers,authorized:false}
     }
+    const consumptionScope=(p,projectId,authorize)=>{
+      if(!text(p?.tenantId)||!text(p?.actorId)||!Array.isArray(p.roles)||!p.roles.includes('DATA_BP')||!text(projectId)||!Array.isArray(p.projectIds)||!p.projectIds.includes(projectId))fail('FORBIDDEN')
+      if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
+    }
+    const publishedPortAllowed=(p,projectId,release,portId,authorize)=>{
+      const subject={principal:p,projectId,productRef:release.productRef,releaseHash:release.subjectHash,portId}
+      const proof=authorize(structuredClone(subject))
+      return proof?.decision==='ALLOW'&&proof.tenantId===p.tenantId&&proof.actorId===p.actorId&&proof.projectId===projectId&&proof.portId===portId&&proof.productRef&&nativeDocumentHash(proof.productRef)===nativeDocumentHash(release.productRef)
+    }
+    // Only invoked after the project-scoped authorization check. This is metadata
+    // discovery, not a credential, data-plane grant, or formal reuse decision.
+    const readPublishedDocument=(tenantId,ref)=>{
+      const row=db.prepare('SELECT * FROM native_revision WHERE tenant_id=? AND kind=? AND native_id=? AND version=?').get(tenantId,ref.kind,ref.id,ref.version)
+      if(!row||row.domain_id!==ref.domainId)fail('NOT_FOUND')
+      let result
+      try{result=prepareNativeRevision(JSON.parse(row.document),tenantId,row.domain_id)}catch{fail('INVALID_NATIVE_DOCUMENT')}
+      if(result.ref.contentHash!==row.content_hash||nativeDocumentHash(result.ref)!==nativeDocumentHash(ref))fail('NATIVE_HASH_MISMATCH')
+      return result.document
+    }
+    const checkedRelease=(tenantId,release)=>{
+      if(release?.tenantId!==tenantId||release.status!=='PUBLISHED'||release.authorized!==true)fail('INVALID_NATIVE_RELEASE')
+      const {tenantId:tenant,productRef,ports,profiles,upstreamReleases}=release
+      if(nativeDocumentHash({tenantId:tenant,productRef,ports,profiles,upstreamReleases})!==release.subjectHash)fail('NATIVE_HASH_MISMATCH')
+      return release
+    }
     return {
       ...domain,
+      discoverNativeProducts(p,r,authorize){return transaction(()=>{
+        consumptionScope(p,r?.projectId,authorize)
+        if(r.query!==undefined&&(!text(r.query)||r.query.length>256))fail('INVALID_INPUT')
+        const limit=r.limit??20
+        if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('INVALID_INPUT')
+        const query=r.query?.trim().toLowerCase()
+        const result=[]
+        const rows=db.prepare('SELECT document FROM native_release WHERE tenant_id=? ORDER BY native_id,version').iterate(p.tenantId)
+        for(const row of rows){
+          const release=checkedRelease(p.tenantId,JSON.parse(row.document))
+          const allowed=release.profiles.filter(q=>q.eligible&&publishedPortAllowed(p,r.projectId,release,q.portId,authorize))
+          if(!allowed.length)continue
+          const doc=readPublishedDocument(p.tenantId,release.productRef)
+          if(query&&![doc.id,doc.name,doc.description?.purpose].some(x=>text(x)&&x.toLowerCase().includes(query)))continue
+          const portIds=new Set(allowed.map(q=>q.portId))
+          result.push({productRef:release.productRef,releaseHash:release.subjectHash,name:doc.name??doc.id,purpose:doc.description?.purpose??'',outputPorts:release.ports.outputPorts.filter(o=>portIds.has(o.portId)).map(({portId,contractRef})=>({portId,contractRef})),authorized:false,dataAccessGranted:false})
+          if(result.length===limit)break
+        }
+        return result
+      })},
+      resolvePublishedPort(p,r,authorize){return transaction(()=>{
+        consumptionScope(p,r?.projectId,authorize)
+        const ref=r.productRef
+        if(ref?.kind!=='DataProduct'||!text(ref.id)||!text(ref.version)||!text(ref.contentHash)||!text(r.portId)||!text(r.releaseHash))fail('INVALID_INPUT')
+        const row=db.prepare('SELECT document FROM native_release WHERE tenant_id=? AND native_id=? AND version=?').get(p.tenantId,ref.id,ref.version)
+        if(!row)fail('NOT_FOUND')
+        const release=checkedRelease(p.tenantId,JSON.parse(row.document))
+        if(!publishedPortAllowed(p,r.projectId,release,r.portId,authorize))fail('FORBIDDEN')
+        if(nativeDocumentHash(ref)!==nativeDocumentHash(release.productRef)||r.releaseHash!==release.subjectHash)fail('STALE_CONFIRMATION')
+        const port=release.ports.outputPorts.find(o=>o.portId===r.portId)
+        if(!port||!release.profiles.some(q=>q.portId===port.portId&&q.eligible))fail('NOT_FOUND')
+        const product=readPublishedDocument(p.tenantId,release.productRef)
+        const contract=readPublishedDocument(p.tenantId,port.contractRef)
+        // Do not expose other, potentially unauthorized, output/input ports.
+        const declared=product.outputPorts.find(o=>o.id===port.portId)
+        return {productRef:release.productRef,releaseHash:release.subjectHash,portId:port.portId,contractRef:port.contractRef,contract,productContext:{name:product.name??product.id,description:product.description??{},portDescription:declared?.description??''},authorized:false,dataAccessGranted:false}
+      })},
       prepareNativeRelease(p,r){return transaction(()=>releaseSubject(p,r))},
       publishNativeRelease(p,r,authorize){return transaction(()=>{
         if(!text(r?.subjectHash))fail('INVALID_INPUT')
