@@ -61,7 +61,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
       path: config.databasePath,
       authenticate: (context: unknown) => context === hostCapability ? principal : null,
       ...(products?{authorizeProductMetadata:products.authorizeFixtureProductMetadata,authorizeCandidateMetadata:products.authorizeFixtureCandidateMetadata,authorizeProductChange:products.authorizeFixtureProductChange}:{}),
-      ...(role==='DATA_BP'&&config.syntheticContext===true?{verifier:(await import('./fixture-verifier.mjs')).verifyFixtureSource}:{}),
+      ...(role==='DATA_BP'&&config.syntheticContext===true?{verifier:(await import('./fixture-verifier.mjs')).verifyFixtureSource,loadSourceMaterial:(await import('./fixture-source-material.mjs')).loadFixtureSourceMaterial}:{}),
     })
     ctx.effect(() => () => gateway.close(), 'workbench.localFixture.close')
     if(role==='DATA_BP') {
