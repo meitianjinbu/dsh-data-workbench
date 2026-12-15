@@ -94,6 +94,25 @@ export function createReviewGateway({authenticate,runTransaction}={}) {
     [request.demandId,request.analysisId,request.expectedRevision,request.analysis,
      request.questions,request.commandId,request.idempotencyKey])
   },
+  async reportIssueDraft(hostContext,request){
+   validCommand(request,['demandId','issueId','commandId','idempotencyKey'])
+   if(!natural(request.expectedRevision)||!natural(request.intentRevision)||!validText(request.intentHash)||!validText(request.question))fail('INVALID_ISSUE_DRAFT')
+   return invoke(hostContext,'DATA_BP','SELECT workbench.write_issue_draft($1,$2,$3,$4,$5,$6::jsonb) AS payload',
+    [request.demandId,request.expectedRevision,request.commandId,request.idempotencyKey,'REPORT',{issueId:request.issueId,question:request.question,intentRevision:request.intentRevision,intentHash:request.intentHash}])
+  },
+  async advanceIssue(hostContext,request){
+   validCommand(request,['demandId','issueId','commandId','idempotencyKey','next','reason'])
+   if(!natural(request.expectedRevision)||!natural(request.expectedIssueRevision))fail('INVALID_INPUT')
+   if(['RESOLVED','DEFERRED','NOT_APPLICABLE','WAITING_DECISION'].includes(request.next))fail('ISSUE_GATE_REQUIRED')
+   if(!['INVESTIGATING','VERIFYING'].includes(request.next))fail('INVALID_TRANSITION')
+   return invoke(hostContext,'DATA_BP','SELECT workbench.write_issue_draft($1,$2,$3,$4,$5,$6::jsonb) AS payload',
+    [request.demandId,request.expectedRevision,request.commandId,request.idempotencyKey,'ADVANCE',{issueId:request.issueId,next:request.next,expectedIssueRevision:request.expectedIssueRevision,reason:request.reason}])
+  },
+  async listIssueDrafts(hostContext,request){
+   validCommand(request,['demandId'])
+   const payload=await invoke(hostContext,'DATA_BP','SELECT workbench.list_issue_drafts($1) AS payload',[request.demandId],x=>{if(!Array.isArray(x.issues))fail('INVALID_DB_RESPONSE')})
+   return payload.issues
+  },
   async saveDomainArtifact(hostContext,request){
    validCommand(request,['demandId','commandId','idempotencyKey','kind'])
    if(!natural(request.expectedRevision))fail('INVALID_INPUT')
