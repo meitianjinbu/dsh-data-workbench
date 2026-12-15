@@ -15,6 +15,7 @@ export function createNativeResumeReceiver({agents,sessions,resumeOptions,retain
    if(!agent){
     const options=await resumeOptions(context,event)
     const handle=await agents.resume({...options,resumeSessionId:sessionId,signal})
+    if(handle.agent.id!==sessionId||handle.agent.session.id!==sessionId){await handle.dispose();throw Error('SESSION_BINDING_CONFLICT')}
     try{retainHandle(handle)}catch(error){await handle.dispose();throw error}
     agent=handle.agent
    }

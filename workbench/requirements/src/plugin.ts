@@ -18,6 +18,8 @@ interface LocalConfig {
   localOriginalExtraction?: {ocrLanguage?:string;imageExecutable?:'magick'|'convert';renderedPdfVerification?:boolean}
   /** Opt-in SQLite outbox discovery for a long-lived local BP host. */
   resumeWatchIntervalMs?: number
+  /** Explicit host-owned local session registry; enable only for dedicated BP runtime. */
+  localSessionOwnershipPath?: string
   /** Local loopback browser only. Omit to keep headless behavior unchanged. */
   browserPort?: number
   syntheticContext?: boolean
@@ -149,6 +151,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     if(config.resumeWatchIntervalMs!==undefined&&(role!=='DATA_BP'||!Number.isSafeInteger(config.resumeWatchIntervalMs)||config.resumeWatchIntervalMs<1000||config.resumeWatchIntervalMs>60000))throw Error('INVALID_RESUME_WATCH')
     // Persisted recovery requires an explicit trusted host ownership policy.
     const ownedSessions = new Set<string>()
+    const localOwnership=config.localSessionOwnershipPath===undefined?undefined:(await import('./local-session-ownership.mjs')).createLocalSessionOwnership({path:config.localSessionOwnershipPath,principal})
     const resumeProvider=ctx.get('workbenchDeliveryProviders')??{}
     let recovery: (()=>Promise<unknown>) | undefined
     let isLive: ((sessionId:string)=>boolean) | undefined
@@ -157,13 +160,15 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
       const receiver = createNativeResumeReceiver({
         agents:native.agents,sessions:native.sessions,
         resumeOptions:async(_context:unknown,event:unknown)=>{
-          if(typeof resumeProvider.resumeOptions!=='function')throw Error('LIVE_SESSION_REQUIRED')
-          return resumeProvider.resumeOptions({principal,event})
+          if(typeof resumeProvider.resumeOptions==='function')return resumeProvider.resumeOptions({principal,event})
+          if(!localOwnership||!native.get('sessionPersistence' as never))throw Error('LIVE_SESSION_REQUIRED')
+          return {}
         },
         retainHandle:(handle:{dispose():Promise<void>})=>{retained.add(handle)},
       })
       const deliver=createBoundResumeDelivery({gateway,receive:receiver,authorizePersisted:async({binding,event,signal}:any)=>{
-        if(ownedSessions.has(event.sessionId))return true
+        if(ownedSessions.has(event.sessionId)&&native.agents.list().some(agent=>agent.session.id===event.sessionId))return true
+        if(localOwnership?.authorize({binding,event,signal}))return true
         if(typeof resumeProvider.authorizePersistedSession!=='function')return false
         return await resumeProvider.authorizePersistedSession({principal,binding,event,signal})===true
       }})
@@ -189,7 +194,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     const {createHostOperations}=await import('./host-operations.mjs')
     const baseOperations=createHostOperations({gateway,context:hostCapability,role,projectId:'local-project'})
     const answerAndSignal=async(request:unknown)=>{
-      const answer=await gateway.answerCollaboration(hostCapability,request)
+      const answer=await baseOperations.answerCollaboration(request)
       try{
         if(recovery)await recovery()
         else if(typeof resumeProvider.signalCollaborationCommitted==='function')await resumeProvider.signalCollaborationCommitted({principal,answer})
@@ -217,6 +222,7 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
         const {demandId,sessionId}=(request ?? {}) as {demandId?:string;sessionId?:string}
         if(!sessionId||!isLive?.(sessionId))throw Error('LIVE_SESSION_REQUIRED')
         const result=await gateway.bindDemandSession(hostCapability,{demandId,sessionId})
+        localOwnership?.register(result)
         ownedSessions.add(sessionId)
         return result
       },
