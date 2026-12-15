@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {createSqliteDemandStore} from '../src/sqlite-commands.mjs';
 const owner={tenantId:'a',actorId:'owner',roles:['DATA_OWNER'],domainIds:['sales']};
 const bp={tenantId:'a',actorId:'bp',roles:['DATA_BP'],projectIds:['p1','p2']};
@@ -35,5 +36,40 @@ test('N01 only released products are discoverable, two projects resolve same imm
   assert.throws(()=>s.resolvePublishedPort({...bp,projectIds:[]},req,allow),e=>e.code==='FORBIDDEN');
   assert.deepEqual(s.discoverNativeProducts(bp,{projectId:'p1'},()=>({decision:'DENY'})),[]);
   assert.deepEqual(s.discoverNativeProducts({...bp,tenantId:'b'},{projectId:'p1'},allow),[]);
+ }finally{s.close()}
+});
+
+test('N01 two demands baseline the same published product without creating data work; revoked metadata authorization blocks baseline',()=>{
+ const s=createSqliteDemandStore(':memory:');
+ try{
+  const release=setup(s);
+  const component=JSON.parse(readFileSync(new URL('./fixtures/v11-delivery-scenarios.json',import.meta.url),'utf8')).cases[1].component;
+  const business={tenantId:'a',actorId:'requester',roles:['BUSINESS'],projectIds:['p1','p2']};
+  const plan={version:1,changes:[{action:'REUSE',baseProductRef:release.productRef,baseReleaseHash:release.subjectHash,targetProductRef:release.productRef,bindings:[{componentId:component.id,componentRevision:component.revision,portId:'monthly',consumptionRefs:component.consumptionRefs}]}]};
+  for(const [id,projectId] of [['d1','p1'],['d2','p2']]){
+   const command=(suffix)=>({demandId:id,commandId:id+suffix,idempotencyKey:id+suffix});
+   s.submit(business,{...command('submit'),payload:{title:'Renewal',projectId,intake:{message:'Monthly renewal',sourceRefs:[],attachments:[]}}});
+   s.advance(bp,{...command('claim'),expectedRevision:1,payload:{next:'ANALYZING'}});
+   const intent=s.saveIntentDraft(bp,{...command('intent'),expectedRevision:2,intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Monthly review'}]}});
+   const input={...command('draft'),expectedRevision:3,intentRevision:1,intentHash:intent.contentHash,components:[component],productChangeSet:plan};
+   assert.throws(()=>s.saveAgreementDraft(bp,input),e=>e.code==='CAPABILITY_UNAVAILABLE');
+   assert.throws(()=>s.saveAgreementDraft(bp,{...input,productChangeSet:{...plan,changes:[{...plan.changes[0],baseReleaseHash:'0'.repeat(64)}]}},allow));
+   assert.equal(s.get(bp,id).revision,3);
+   const draft=s.saveAgreementDraft(bp,input,allow);
+   assert.deepEqual(draft.productChangeSet,plan);
+   assert.equal(draft.packages.length,0);
+   s.advance(bp,{...command('review'),expectedRevision:4,payload:{next:'READY_FOR_REVIEW'}});
+   const blocked=s.prepareAgreementBaseline(bp,id,1,()=>({decision:'DENY'}));
+   assert.ok(blocked.blockers.includes('PRODUCT_REFERENCES_UNRESOLVED'));
+   const prepared=s.prepareAgreementBaseline(bp,id,1,allow);
+   assert.equal(prepared.subject.resolvedProductChanges[0].bindings[0].contractRef.id,contract.id);
+   const req={...command('baseline'),expectedRevision:5,draftRevision:1,subjectHash:prepared.subjectHash};
+   const permit=({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,referencesResolved:true,authorizationId:'fixture'});
+   assert.throws(()=>s.baselineAgreement(bp,req,permit,()=>({decision:'DENY'})));
+   const baseline=s.baselineAgreement(bp,req,permit,allow);
+   assert.deepEqual(baseline.resolvedProductChanges,prepared.subject.resolvedProductChanges);
+   assert.equal(baseline.packages.length,0);
+  }
+  assert.deepEqual(s.getAgreementBaseline(bp,'d1').resolvedProductChanges,s.getAgreementBaseline(bp,'d2').resolvedProductChanges);
  }finally{s.close()}
 });
