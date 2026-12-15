@@ -9,7 +9,6 @@ interface Binding {
   readonly peer: Peer
   readonly principal: AnalysisPrincipal
   readonly expiresAt: number
-  readonly credential: object
   readonly revoked: AbortController
   readonly timer: ReturnType<typeof setTimeout>
   readonly disconnect: () => void
@@ -30,7 +29,7 @@ export interface DataOSAuthority {
 
 export function createDataOSAuthority(createGateway: (authenticate: (context: unknown) => AnalysisPrincipal | null) => Gateway): DataOSAuthority {
   const peers = new Map<Peer, Binding>()
-  const credentials = new WeakMap<object, Binding>()
+  const credentials = new WeakMap<object, { binding: Binding; signal: AbortSignal }>()
   let generation = new AbortController()
   let closed = false
   function active(binding: Binding): boolean {
@@ -41,13 +40,12 @@ export function createDataOSAuthority(createGateway: (authenticate: (context: un
     binding.revoked.abort()
     clearTimeout(binding.timer)
     binding.peer.signal.removeEventListener('abort', binding.disconnect)
-    credentials.delete(binding.credential)
     if (peers.get(binding.peer) === binding) peers.delete(binding.peer)
   }
   const gateway = createGateway(context => {
     if (typeof context !== 'object' || context === null) return null
-    const binding = credentials.get(context)
-    return binding && active(binding) ? binding.principal : null
+    const lease = credentials.get(context)
+    return lease && !lease.signal.aborted && active(lease.binding) ? lease.binding.principal : null
   })
   return {
     gateway,
@@ -57,13 +55,11 @@ export function createDataOSAuthority(createGateway: (authenticate: (context: un
       const principal = authenticatedPrincipal(input)
       const previous = peers.get(peer)
       if (previous) revoke(previous)
-      const credential = Object.freeze({})
       const revoked = new AbortController()
       const disconnect = () => revoke(binding)
       const timer = setTimeout(disconnect, Math.max(0, expiresAt - Date.now()))
-      const binding: Binding = { peer, principal, credential, revoked, expiresAt, timer, disconnect }
+      const binding: Binding = { peer, principal, revoked, expiresAt, timer, disconnect }
       peers.set(peer, binding)
-      credentials.set(credential, binding)
       peer.signal.addEventListener('abort', disconnect, { once: true })
       if (peer.signal.aborted) disconnect()
       return disconnect
@@ -71,7 +67,10 @@ export function createDataOSAuthority(createGateway: (authenticate: (context: un
     lease(peer) {
       const binding = peers.get(peer)
       if (!binding || !active(binding)) return undefined
-      return { context: binding.credential, signal: AbortSignal.any([binding.revoked.signal, generation.signal, peer.signal]) }
+      const signal = AbortSignal.any([binding.revoked.signal, generation.signal, peer.signal])
+      const context = Object.freeze({})
+      credentials.set(context, { binding, signal })
+      return { context, signal }
     },
     invalidate() {
       if (closed) return
