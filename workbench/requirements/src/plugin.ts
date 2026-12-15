@@ -13,6 +13,7 @@ interface LocalConfig {
   role?: 'BUSINESS' | 'DATA_BP' | 'DATA_OWNER'
   localInvestigationPath?: string
   localDeliveryEvidence?: {controls:string;outputs:string}
+  localAuthorizationEvidence?: {path:string;artifactRoot:string}
   /** Opt-in local Poppler/Tesseract executors; no auto-install. */
   localOriginalExtraction?: {ocrLanguage?:string;imageExecutable?:'magick'|'convert';renderedPdfVerification?:boolean}
   /** Opt-in SQLite outbox discovery for a long-lived local BP host. */
@@ -71,7 +72,8 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     const confirmation=createHostConfirmation(principal)
     const {createDeliveryAuthorization}=await import('./delivery-authorization.mjs')
     const localDelivery=config.localDeliveryEvidence===undefined?undefined:(await import('./local-delivery-evidence.mjs')).createLocalDeliveryEvidence(config.localDeliveryEvidence)
-    const deliveryAuthorization=createDeliveryAuthorization({principal,providers:{...localDelivery,...(ctx.get('workbenchDeliveryProviders')??{})}})
+    const localAuthorization=config.localAuthorizationEvidence===undefined?undefined:(await import('./local-authorization-evidence.mjs')).createLocalAuthorizationEvidence(config.localAuthorizationEvidence)
+    const deliveryAuthorization=createDeliveryAuthorization({principal,providers:{...localDelivery,...localAuthorization,...(ctx.get('workbenchDeliveryProviders')??{})}})
     // Explicit test composition only, never seed enterprise or default local stores.
     if(config.syntheticProducts===true&&config.syntheticContext!==true)throw Error('INVALID_SYNTHETIC_PRODUCT_COMPOSITION')
     const products=role==='DATA_BP'&&config.syntheticProducts===true?await import('./fixture-native-products.mjs'):undefined

@@ -1473,7 +1473,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             const proof=authorize(structuredClone({principal:p,...review}))
             if(!proof||proof.subjectHash!==review.subjectHash||proof.actorId!==p.actorId||proof.humanConfirmed!==true||proof.specificationValidated!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId))fail('FORBIDDEN')
             if((review.subject.draft.formalAgreement||review.subject.draft.productChangeSet)&&proof.referencesResolved!==true)fail('FORBIDDEN')
-            const doc={...review.subject.draft,...(review.subject.resolvedProductChanges?{resolvedProductChanges:review.subject.resolvedProductChanges}:{}),...(review.subject.draft.formalAgreement?{formalAgreement:{...review.subject.draft.formalAgreement,status:'BASELINED'},resolvedArtifacts:review.subject.resolvedArtifacts,resolvedSupportingReferences:review.subject.resolvedSupportingReferences}:{}),status:'BASELINED',authorized:true,subjectHash:review.subjectHash,authorizationId:proof.authorizationId,packages:review.subject.draft.packages.map(x=>({...x,authorized:false}))}
+            const doc={...review.subject.draft,...(review.subject.resolvedProductChanges?{resolvedProductChanges:review.subject.resolvedProductChanges}:{}),...(review.subject.draft.formalAgreement?{formalAgreement:{...review.subject.draft.formalAgreement,status:'BASELINED'},resolvedArtifacts:review.subject.resolvedArtifacts,resolvedSupportingReferences:review.subject.resolvedSupportingReferences}:{}),status:'BASELINED',authorized:true,subjectHash:review.subjectHash,authorizationId:proof.authorizationId,...(text(proof.evidenceRef)?{authorizationEvidenceRef:proof.evidenceRef}:{}),...(text(proof.reviewEvidenceHash)?{reviewEvidenceHash:proof.reviewEvidenceHash}:{}),packages:review.subject.draft.packages.map(x=>({...x,authorized:false}))}
             const contentHash=hash(doc)
             for(const change of review.subject.resolvedProductChanges??[]){
               if(change.action==='REUSE')continue
@@ -1500,7 +1500,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
           const proof=authorize(structuredClone({principal:p,subject,subjectHash}))
           if(!proof||proof.subjectHash!==subjectHash||proof.actorId!==p.actorId||proof.humanConfirmed!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId))fail('FORBIDDEN')
-          const doc={demandId:d.demandId,agreementHash:r.agreementHash,verificationRevision:row.revision,subjectHash,authorizationId:proof.authorizationId,status:'FULFILLED'}
+          const doc={demandId:d.demandId,agreementHash:r.agreementHash,verificationRevision:row.revision,subjectHash,authorizationId:proof.authorizationId,...(text(proof.evidenceRef)?{authorizationEvidenceRef:proof.evidenceRef}:{}),...(text(proof.reviewEvidenceHash)?{reviewEvidenceHash:proof.reviewEvidenceHash}:{}),status:'FULFILLED'}
           db.prepare('INSERT INTO demand_fulfillment VALUES(?,?,?,?)').run(d.tenantId,d.demandId,row.revision,JSON.stringify(doc))
           event({...d,status:'FULFILLED'},'requirement.fulfilled',r,doc)
           return doc
@@ -1571,7 +1571,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
           const proof=authorize(structuredClone({principal:p,subject,subjectHash}))
           if(!proof||proof.subjectHash!==subjectHash||proof.actorId!==p.actorId||proof.dependenciesReady!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId)||!text(proof.implementationRef))fail('FORBIDDEN')
-          const doc={componentId:r.componentId,verificationRevision:r.verificationRevision,agreementHash:r.agreementHash,subjectHash,authorizationId:proof.authorizationId,implementationRef:proof.implementationRef,status:'HANDED_OFF'}
+          const doc={componentId:r.componentId,verificationRevision:r.verificationRevision,agreementHash:r.agreementHash,subjectHash,authorizationId:proof.authorizationId,...(text(proof.evidenceRef)?{authorizationEvidenceRef:proof.evidenceRef}:{}),...(text(proof.reviewEvidenceHash)?{reviewEvidenceHash:proof.reviewEvidenceHash}:{}),implementationRef:proof.implementationRef,status:'HANDED_OFF'}
           db.prepare('INSERT INTO component_rehandoff VALUES(?,?,?,?,?)').run(d.tenantId,d.demandId,r.componentId,r.verificationRevision,JSON.stringify(doc))
           event(d,'component.rehanded_off',r,{componentId:r.componentId,verificationRevision:r.verificationRevision,implementationRef:proof.implementationRef})
           return doc
@@ -1679,7 +1679,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
                 }
               }catch{fail('INVALID_DEVELOPMENT_CONTEXT')}
             }
-            const doc={...subject,subjectHash,authorizationId:proof.authorizationId,ownerRole:proof.ownerRole,packages:subject.packages.map(x=>({...x,authorized:true})),...(developmentInput?{developmentInput}:{}),authorized:true,status:'HANDED_OFF'}
+            const doc={...subject,subjectHash,authorizationId:proof.authorizationId,...(text(proof.evidenceRef)?{authorizationEvidenceRef:proof.evidenceRef}:{}),...(text(proof.reviewEvidenceHash)?{reviewEvidenceHash:proof.reviewEvidenceHash}:{}),...(text(proof.implementationRef)?{implementationRef:proof.implementationRef}:{}),ownerRole:proof.ownerRole,packages:subject.packages.map(x=>({...x,authorized:true})),...(developmentInput?{developmentInput}:{}),authorized:true,status:'HANDED_OFF'}
             db.prepare('INSERT INTO component_handoff VALUES(?,?,?,?)').run(d.tenantId,d.demandId,component.id,JSON.stringify(doc))
             const count=db.prepare('SELECT count(*) AS n FROM component_handoff WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
             event({...d,status:count===baseline.components.length?'HANDED_OFF':d.status},'component.handed_off',r,{componentId:component.id,agreementHash:row.content_hash,authorizationId:proof.authorizationId})
@@ -1874,7 +1874,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             if(!proof||proof.subjectHash!==current.subjectHash||proof.actorId!==p.actorId||proof.decisionId!==r.decisionId||proof.humanConfirmed!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId))fail('FORBIDDEN')
             if(review.counterevidenceDispositions?.length&&proof.reviewHash!==reviewHash)fail('FORBIDDEN')
             const issue=current.subject.issue
-            const next={...issue,status:'RESOLVED',revision:issue.revision+1,resolution:{decisionId:r.decisionId,subjectHash:current.subjectHash,authorizationId:proof.authorizationId,...(review.counterevidenceDispositions?.length?{reviewHash}:{})},authorized:true}
+            const next={...issue,status:'RESOLVED',revision:issue.revision+1,resolution:{decisionId:r.decisionId,subjectHash:current.subjectHash,authorizationId:proof.authorizationId,...(text(proof.evidenceRef)?{authorizationEvidenceRef:proof.evidenceRef}:{}),...(text(proof.reviewEvidenceHash)?{reviewEvidenceHash:proof.reviewEvidenceHash}:{}),...(review.counterevidenceDispositions?.length?{reviewHash}:{})},authorized:true}
             db.prepare('UPDATE issue_draft SET document=? WHERE tenant_id=? AND demand_id=? AND issue_id=?').run(JSON.stringify(next),d.tenantId,d.demandId,issue.id)
             event(d,'issue.transitioned',r,{issueId:issue.id,from:issue.status,to:next.status,issueRevision:next.revision,decisionId:r.decisionId,authorizationId:proof.authorizationId})
             return next
