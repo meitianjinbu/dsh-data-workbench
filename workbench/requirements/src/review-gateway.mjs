@@ -8,6 +8,8 @@
  */
 import {deriveDraftPackages,isV11Component} from './delivery-derivation.mjs'
 import {validateNativeContracts,nativeDocumentHash,prepareNativeRevision} from './native-contracts.mjs'
+import {resolveProductPorts} from './native-port-resolution.mjs'
+import {assessDatasetProfile} from './contract-profile.mjs'
 import {validateDomainArtifact,resolveAgreementReferences} from './domain-artifacts.mjs'
 import {validateFormalAgreement} from './formal-delivery.mjs'
 import {resolveSupportingReferences} from './supporting-references.mjs'
@@ -86,6 +88,44 @@ export function createReviewGateway({authenticate,runTransaction,verifier,author
   if(nativeDocumentHash(expected.ref)!==nativeDocumentHash(ref)||!object(payload.ref)||nativeDocumentHash(payload.ref)!==nativeDocumentHash(ref))fail('NATIVE_HASH_MISMATCH')
   if(nativeDocumentHash(payload)!==nativeDocumentHash(expected))fail('INVALID_DB_RESPONSE')
  }
+ function nativeReleasePreparation(raw,principal,ref){
+  ownerDomain(principal,ref.domainId)
+  if(!object(raw.product)||!Array.isArray(raw.contracts)||!Array.isArray(raw.releases))fail('INVALID_DB_RESPONSE')
+  checkNativeResponse(raw.product,principal,ref)
+  const contracts=new Map()
+  for(const contract of raw.contracts){
+   if(contract?.ref?.kind!=='DataContract')fail('INVALID_DB_RESPONSE')
+   ownerDomain(principal,contract.ref.domainId)
+   checkNativeResponse(contract,principal,contract.ref)
+   const key=JSON.stringify([contract.ref.id,contract.ref.version])
+   if(contracts.has(key))fail('INVALID_DB_RESPONSE')
+   contracts.set(key,contract)
+  }
+  let ports
+  try{ports=resolveProductPorts(raw.product,principal.tenantId,(id,version)=>contracts.get(JSON.stringify([id,version])))}catch{fail('NATIVE_PORT_REFERENCE_UNRESOLVED')}
+  const product=raw.product.document,profiles=[],blockers=[],upstreamReleases=[]
+  for(const output of ports.outputPorts){
+   if(product.outputPorts.find(x=>x.id===output.portId).deprecated===true)continue
+   if(output.contractRef.domainId!==ref.domainId)blockers.push('OUTPUT_DOMAIN_MISMATCH')
+   const contract=contracts.get(JSON.stringify([output.contractRef.id,output.contractRef.version]))
+   const profile=assessDatasetProfile({product,contract:contract.document,portId:output.portId,lifecycle:'CONTINUOUS',stage:'PUBLISH'})
+   profiles.push({portId:output.portId,...profile})
+   if(!profile.eligible)blockers.push('PROFILE_INCOMPLETE')
+  }
+  for(const release of raw.releases){
+   if(release?.tenantId!==principal.tenantId||release.status!=='PUBLISHED'||release.authorized!==true||!Array.isArray(release.ports?.outputPorts)||!Array.isArray(release.profiles))fail('INVALID_NATIVE_RELEASE')
+   const {tenantId,productRef,ports,profiles,upstreamReleases}=release
+   if(nativeDocumentHash({tenantId,productRef,ports,profiles,upstreamReleases})!==release.subjectHash)fail('NATIVE_HASH_MISMATCH')
+  }
+  for(const input of ports.inputPorts){
+   if(product.inputPorts.find(x=>x.id===input.portId).deprecated===true)continue
+   const upstream=raw.releases.filter(x=>x.ports.outputPorts.some(o=>nativeDocumentHash(o.contractRef)===nativeDocumentHash(input.contractRef)&&x.profiles.some(q=>q.eligible&&q.portId===o.portId)))
+   if(upstream.length!==1)blockers.push('UPSTREAM_RELEASE_UNRESOLVED')
+   else upstreamReleases.push({portId:input.portId,productRef:upstream[0].productRef,subjectHash:upstream[0].subjectHash})
+  }
+  const subject={tenantId:principal.tenantId,productRef:ref,ports,profiles,upstreamReleases}
+  return {subject,subjectHash:nativeDocumentHash(subject),eligible:blockers.length===0,blockers,authorized:false}
+ }
  const decisionSnapshot=async(context,demandId,issueId,decisionId=null,pinnedPrincipal)=>{
   const raw=await invoke(context,'DATA_BP','SELECT workbench.issue_review_snapshot($1,$2,$3) AS payload',[demandId,issueId,decisionId],(p,principal)=>{
    if(!object(p.subject)||p.subject.tenantId!==principal.tenantId||p.subject.demandId!==demandId||p.subject.issue?.id!==issueId||!natural(p.subject.aggregateRevision)||!Array.isArray(p.subject.evidence)||!Array.isArray(p.subject.requests))fail('INVALID_DB_RESPONSE')
@@ -113,6 +153,15 @@ export function createReviewGateway({authenticate,runTransaction,verifier,author
   if(p.replayed&&!object(p.response))fail('INVALID_DB_RESPONSE')
  },pinnedPrincipal)
  return {
+  async prepareNativeRelease(context,request){
+   if(!object(request?.productRef))fail('INVALID_INPUT')
+   const {productRef:ref}=structuredClone(request)
+   if(ref.kind!=='DataProduct'||![ref.domainId,ref.id,ref.version,ref.contentHash].every(validText)||!/^[a-f0-9]{64}$/.test(ref.contentHash))fail('INVALID_INPUT')
+   const principal=structuredClone(verifyPrincipal(await authenticate(context)))
+   ownerDomain(principal,ref.domainId)
+   const raw=await invoke(context,'DATA_OWNER','SELECT workbench.native_release_snapshot($1::jsonb) AS payload',[ref],undefined,principal)
+   return nativeReleasePreparation(raw,principal,ref)
+  },
   async registerNativeRevision(context,request){
    validCommand(request,['domainId'])
    const r=structuredClone(request)
