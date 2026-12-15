@@ -10,7 +10,7 @@ const fail=()=>{throw new DemandCommandError('INVALID_INPUT')}
 const common=['listCollaborationTasks','listDemandTasks','getDemand','loadDemandState','getInitialIntake','getCollaboration','getFulfillment']
 const operations=Object.freeze({
  BUSINESS:[...common,'answerCollaboration'],
- DATA_BP:[...common,'answerCollaboration','advanceDemand','getAgreementDraft','getAgreementBaseline','listNativeProposalTasks','getNativeProposal','reviewNativeProposal','prepareIssueDecision','recordIssueReview','getIssueReview','inspectIssueResolution','inspectReviewedResolution','prepareReviewedResolution','resolveReviewedIssue','saveIssueObligations','listIssueDrafts','listIssueEvidence','readDemandSourceFragment','getDomainArtifact','prepareAgreementBaseline','baselineAgreement','getDeliveryWork','getComponentState','prepareHandoffComponent','prepareRehandoffComponent','prepareFulfillment','handoffComponent','listComponentHandoffs','recordConsumptionVerification','listConsumptionVerifications','invalidateComponents','listComponentInvalidations','rehandoffComponent','fulfillDemand'],
+ DATA_BP:[...common,'answerCollaboration','advanceDemand','getAgreementDraft','getAgreementBaseline','listNativeProposalTasks','getNativeProposal','reviewNativeProposal','prepareIssueDecision','recordIssueReview','getIssueReview','inspectIssueResolution','inspectReviewedResolution','prepareReviewedResolution','resolveReviewedIssue','saveIssueObligations','listIssueDrafts','listIssueEvidence','readDemandSourceFragment','readDemandOriginal','getDomainArtifact','prepareAgreementBaseline','baselineAgreement','getDeliveryWork','getComponentState','prepareHandoffComponent','prepareRehandoffComponent','prepareFulfillment','handoffComponent','listComponentHandoffs','recordConsumptionVerification','listConsumptionVerifications','invalidateComponents','listComponentInvalidations','rehandoffComponent','fulfillDemand'],
  DATA_OWNER:['prepareResponsibilityReview','recordResponsibilityReview','listNativeProposalTasks','getNativeProposal','approveNativeProposal','getNativeRevision','getNativeRelease','getNativeActiveHead','prepareNativeRelease','prepareReservedNativeRelease','executeNativeReleaseQuality','publishNativeRelease','publishReservedNativeRelease','prepareNativeChangeCancellation','cancelNativeChange','getNativeQualityEvidence']
 })
 export function createHostOperations({gateway,context,role,projectId}={}){
@@ -25,14 +25,14 @@ export function createHostOperations({gateway,context,role,projectId}={}){
  }
  if(role==='BUSINESS'&&typeof gateway.submitDemand==='function'){
   host.submit=async request=>{
-   if(!object(request)||Object.keys(request).some(k=>!['message','title','requestId','sourceRefs','attachments','materials'].includes(k))||!text(request.message))fail()
+   if(!object(request)||Object.keys(request).some(k=>!['message','title','requestId','sourceRefs','attachments','materials','originals'].includes(k))||!text(request.message))fail()
    if(request.requestId!==undefined&&!text(request.requestId))fail()
    if(request.title!==undefined&&!text(request.title))fail()
    const id=request.requestId??randomUUID()
    const title=request.title??Array.from(request.message.trim()).slice(0,120).join('')
    const sourceRefs=request.sourceRefs??[],attachments=request.attachments??[]
    if(!Array.isArray(sourceRefs)||!Array.isArray(attachments))fail()
-   return gateway.submitDemand(context,{demandId:id,title,projectId,commandId:id,idempotencyKey:id,intake:structuredClone({message:request.message,sourceRefs,attachments}),...(request.materials===undefined?{}:{materials:structuredClone(request.materials)})})
+   return gateway.submitDemand(context,{demandId:id,title,projectId,commandId:id,idempotencyKey:id,intake:structuredClone({message:request.message,sourceRefs,attachments}),...(request.materials===undefined?{}:{materials:structuredClone(request.materials)}),...(request.originals===undefined?{}:{originals:structuredClone(request.originals)})})
   }
  }
  return Object.freeze(host)

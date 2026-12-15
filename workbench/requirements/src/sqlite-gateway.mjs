@@ -3,6 +3,7 @@ import { createSqliteDemandStore } from './sqlite-commands.mjs'
 import { ReviewGatewayError } from './review-gateway.mjs'
 import {executeContractQuality} from './contract-execution.mjs'
 import {nativeDocumentHash} from './native-contracts.mjs'
+import {admitOriginals,readOriginal} from './original-attachment.mjs'
 import {readIntakeFragment} from './source-provenance.mjs'
 import {prepareLocalIntake,projectLocalIntake,loadLocalIntakeMaterial} from './local-source-material.mjs'
 
@@ -10,7 +11,7 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const text = value => typeof value === 'string' && value.trim().length > 0
 const fail = code => { throw new ReviewGatewayError(code) }
 
-export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata, authorizeCandidateMetadata, authorizeProductChange, authorizeNativeRelease, authorizeReservedNativeRelease, authorizeNativeChangeCancellation, resolveQualitySource, executeQualityRule, loadSourceMaterial, authorizeNativeProposalReview, authorizeNativeProposalApproval, resolveResponsibility, authorizeResponsibilityReview } = {}) {
+export function createSqliteReviewGateway({ path, authenticate, verifier, authorizeResolution, authorizeBaseline, authorizeHandoff, verifyConsumption, assessImpact, authorizeRepair, authorizeFulfillment, authorizeProductMetadata, authorizeCandidateMetadata, authorizeProductChange, authorizeNativeRelease, authorizeReservedNativeRelease, authorizeNativeChangeCancellation, resolveQualitySource, executeQualityRule, loadSourceMaterial, authorizeNativeProposalReview, authorizeNativeProposalApproval, resolveResponsibility, authorizeResponsibilityReview, attachments, extractOriginal, verifyOriginal } = {}) {
   if (typeof authenticate !== 'function') fail('ADAPTER_REQUIRED')
   const store = createSqliteDemandStore(path)
   async function identity(context, role) {
@@ -36,7 +37,23 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
     if(store.get(p,r.demandId).bpId!==p.actorId)fail('FORBIDDEN')
     return result
   }
+  async function original(p,r,signal){
+    const d=store.get(p,r.demandId)
+    if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+    return readOriginal({intake:store.getInitialIntake(p,r.demandId),request:r,attachments,signal})
+  }
   return {
+    async readDemandOriginal(context,request,signal){
+      requestFields(request,['demandId','sourceId','version','locator'])
+      const p=await identity(context,'DATA_BP'),r=structuredClone(request)
+      const material=await original(p,r,signal)
+      if(typeof extractOriginal!=='function')fail('CAPABILITY_UNAVAILABLE')
+      const result=await extractOriginal({...material,principal:p,demandId:r.demandId,signal})
+      signal?.throwIfAborted()
+      if(store.get(p,r.demandId).bpId!==p.actorId)fail('FORBIDDEN')
+      if(result?.locator!==material.locator||result.contentHash!==material.ref.contentHash||!text(result.method)||typeof result.text!=='string'||result.text.length>8192)fail('INVALID_SOURCE_EXTRACTION')
+      return {sourceId:r.sourceId,version:r.version,locator:material.locator,contentHash:material.ref.contentHash,text:result.text,method:result.method,assurance:'RETRIEVED_NOT_VERIFIED',authorized:false}
+    },
     async saveNativeProposal(context,request,signal){
       requestFields(request,['demandId','proposalId','domainId','commandId','idempotencyKey','intentHash'])
       const r=structuredClone(request)
@@ -186,9 +203,11 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       requestFields(request, ['demandId','title','commandId','idempotencyKey'])
       if (!object(request.intake) || !text(request.intake.message) ||
           !Array.isArray(request.intake.sourceRefs) || !Array.isArray(request.intake.attachments)) fail('INVALID_INTAKE')
-      const command = envelope(request, { title: request.title, projectId: request.projectId ?? null,
-        intake: prepareLocalIntake(request.intake,request.materials) })
-      return store.submit(await identity(context,'BUSINESS'), command)
+      const p=await identity(context,'BUSINESS')
+      if(request.originals!==undefined&&!p.projectIds?.includes(request.projectId))fail('FORBIDDEN')
+      const intake=await admitOriginals(prepareLocalIntake(request.intake,request.materials),request.originals,attachments)
+      const command=envelope(request,{title:request.title,projectId:request.projectId??null,intake})
+      return store.submit(p,command)
     },
     async advanceDemand(context, request) {
       requestFields(request, ['demandId','next','commandId','idempotencyKey'])
@@ -429,7 +448,8 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       let rule
       try{rule=JSON.parse(r.candidate?.rule??'null')}catch{}
       const exact=rule?.type==='INTAKE_EXACT_QUOTE'
-      if(!exact&&typeof verifier!=='function')fail('CAPABILITY_UNAVAILABLE')
+      const originalQuote=rule?.type==='INTAKE_ORIGINAL_QUOTE'
+      if(!exact&&!originalQuote&&typeof verifier!=='function')fail('CAPABILITY_UNAVAILABLE')
       const selected=exact?async({candidate,principal,demandId,signal})=>{
         if(typeof candidate.rule!=='string'||candidate.rule.length>32768||!text(rule.version)||rule.version!==String(candidate.revision)||!text(rule.quote)||rule.quote.length>8192||!/^[a-f0-9]{64}$/.test(rule.contentHash??''))fail('INVALID_CANDIDATE')
         const match=/^utf16:(\d+):(\d+)$/.exec(candidate.locator)
@@ -437,6 +457,16 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
         const fragment=await readFragment(principal,{demandId,sourceId:candidate.sourceId,version:rule.version,start:Number(match[1]),end:Number(match[2])},signal)
         if(fragment.contentHash!==rule.contentHash)fail('SOURCE_HASH_MISMATCH')
         return {access:'ALLOW',sourceId:candidate.sourceId,revision:candidate.revision,independent:true,method:'INTAKE_EXACT_QUOTE',locator:fragment.locator,rule:candidate.rule,outcome:fragment.text===rule.quote?'PASS':'FAIL'}
+      }:originalQuote?async({candidate,principal,demandId,signal})=>{
+        if(typeof verifyOriginal!=='function')fail('CAPABILITY_UNAVAILABLE')
+        if(rule.version!==String(candidate.revision)||!text(rule.quote)||rule.quote.length>8192||!/^[a-f0-9]{64}$/.test(rule.contentHash??''))fail('INVALID_CANDIDATE')
+        const material=await original(principal,{demandId,sourceId:candidate.sourceId,version:rule.version,locator:candidate.locator},signal)
+        if(material.ref.contentHash!==rule.contentHash)fail('SOURCE_HASH_MISMATCH')
+        const result=await verifyOriginal({...material,principal,demandId,quote:rule.quote,signal})
+        signal?.throwIfAborted()
+        if(store.get(principal,demandId).bpId!==principal.actorId)fail('FORBIDDEN')
+        if(result?.independent!==true||result.contentHash!==rule.contentHash||result.locator!==candidate.locator||!text(result.method)||!['PASS','FAIL'].includes(result.outcome))fail('UNVERIFIED_SOURCE')
+        return {access:'ALLOW',sourceId:candidate.sourceId,revision:candidate.revision,independent:true,method:result.method,locator:result.locator,rule:candidate.rule,outcome:result.outcome}
       }:verifier
       return store.verifyIssueEvidence(p,r,selected,signal)
     },

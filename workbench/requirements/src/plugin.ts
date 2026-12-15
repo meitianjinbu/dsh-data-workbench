@@ -67,7 +67,9 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     if(products)await products.seedFixtureNativeProducts(config.databasePath)
     if(config.syntheticProposal===true&&(config.syntheticContext!==true||config.syntheticProducts===true))throw Error('INVALID_SYNTHETIC_PROPOSAL_COMPOSITION')
     const proposalPolicy=role==='DATA_BP'&&config.syntheticProposal===true?await import('./fixture-proposal-policy.mjs'):undefined
+    const originalProviders=ctx.get('workbenchDeliveryProviders')??{}
     const gateway = createSqliteReviewGateway({
+      attachments:ctx.get('attachments'),extractOriginal:originalProviders.extractOriginal,verifyOriginal:originalProviders.verifyOriginal,
       path: config.databasePath,
       authenticate: (context: unknown) => context === hostCapability ? principal : null,
       ...deliveryAuthorization.gatewayOptions,
