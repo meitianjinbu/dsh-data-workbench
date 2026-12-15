@@ -13,6 +13,8 @@ interface LocalConfig {
   role?: 'BUSINESS' | 'DATA_BP' | 'DATA_OWNER'
   localInvestigationPath?: string
   localDeliveryEvidence?: {controls:string;outputs:string}
+  /** Opt-in SQLite outbox discovery for a long-lived local BP host. */
+  resumeWatchIntervalMs?: number
   syntheticContext?: boolean
   syntheticProducts?: boolean
   syntheticProposal?: boolean
@@ -117,6 +119,8 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     }
     const {createResumeRecovery,createResumeWakeController,createBoundResumeDelivery} = await import('./resume-dispatch.mjs')
     const {createNativeResumeReceiver} = await import('./native-resume-receiver.mjs')
+    const {createResumeWatch}=await import('./resume-watch.mjs')
+    if(config.resumeWatchIntervalMs!==undefined&&(role!=='DATA_BP'||!Number.isSafeInteger(config.resumeWatchIntervalMs)||config.resumeWatchIntervalMs<1000||config.resumeWatchIntervalMs>60000))throw Error('INVALID_RESUME_WATCH')
     // Persisted recovery requires an explicit trusted host ownership policy.
     const ownedSessions = new Set<string>()
     const resumeProvider=ctx.get('workbenchDeliveryProviders')??{}
@@ -141,13 +145,19 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
       isLive=sessionId=>native.agents.list().some(agent=>agent.session.id===sessionId)
       const controller=createResumeWakeController({recover,context:hostCapability})
       recovery=controller.wake
-      native.effect(()=>async()=>{
+      const watch=config.resumeWatchIntervalMs===undefined?undefined:createResumeWatch({wake:controller.wake,intervalMs:config.resumeWatchIntervalMs,onError:(error:unknown)=>ctx.logger('workbench').warn('Resume discovery failed: %s',String(error))})
+      native.effect(()=>{
+        if(watch)void watch.start()
+        return async()=>{
         recovery=undefined
         isLive=undefined
         ownedSessions.clear()
+        const closing=watch?.close()
         await controller.close()
+        await closing
         for(const handle of retained)await handle.dispose()
         retained.clear()
+        }
       },'workbench.nativeRecovery.clear')
     })
     const {createHostOperations}=await import('./host-operations.mjs')
