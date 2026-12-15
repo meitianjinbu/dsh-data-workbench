@@ -902,6 +902,30 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     }
     return {
       ...domain,
+      // Read-only task inbox. Unassigned drafts expose only claim metadata.
+      listDemandTasks(p,r={}) {
+        ensure()
+        if(!text(p?.tenantId)||!text(p?.actorId)||!Array.isArray(p.roles)||!Array.isArray(p.projectIds)||!p.projectIds.every(text))fail('FORBIDDEN')
+        const business=p.roles.includes('BUSINESS'),bp=p.roles.includes('DATA_BP')
+        if(!business&&!bp)fail('FORBIDDEN')
+        if(!r||typeof r!=='object'||Array.isArray(r)||Object.keys(r).some(k=>!['after','limit'].includes(k)))fail('INVALID_INPUT')
+        const limit=r.limit??20,after=r.after??''
+        if(!Number.isSafeInteger(limit)||limit<1||limit>100||typeof after!=='string'||after.length>1024)fail('INVALID_INPUT')
+        const rows=db.prepare(`SELECT demand_id,revision,
+          json_extract(document,'$.projectId') AS projectId,
+          json_extract(document,'$.title') AS title,
+          json_extract(document,'$.status') AS status,
+          json_extract(document,'$.bpId') AS bpId,
+          json_extract(document,'$.requesterId') AS requesterId
+          FROM demand WHERE tenant_id=? AND demand_id>?
+          AND json_extract(document,'$.projectId') IN (SELECT value FROM json_each(?))
+          AND ((?=1 AND json_extract(document,'$.requesterId')=?)
+            OR (?=1 AND (json_extract(document,'$.bpId')=? OR
+              (json_extract(document,'$.bpId') IS NULL AND json_extract(document,'$.status')='DRAFT'))))
+          ORDER BY demand_id LIMIT ?`).all(p.tenantId,after,JSON.stringify(p.projectIds),Number(business),p.actorId,Number(bp),p.actorId,limit+1)
+        const items=rows.slice(0,limit).map(row=>({demandId:row.demand_id,projectId:row.projectId,title:row.title,status:row.status,revision:row.revision,action:bp&&row.bpId===null&&row.requesterId!==p.actorId?'CLAIM':bp&&row.bpId===null&&!business?'CLAIM':'OPEN'}))
+        return {items,nextCursor:rows.length>limit?items.at(-1).demandId:null}
+      },
       discoverNativeProductCandidates(p,r,authorizeCandidate,authorizePublished){return transaction(()=>{
         consumptionScope(p,r?.projectId,authorizeCandidate)
         if(!text(r.demandId))fail('INVALID_INPUT')
