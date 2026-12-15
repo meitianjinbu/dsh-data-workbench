@@ -25,6 +25,20 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
   }
   return {
     // Project-scoped metadata only. Host policy is injected, never supplied by AI.
+    async discoverDemandProducts(context,request){
+      requestFields(request,['demandId'])
+      const r=structuredClone(request),p=await identity(context,'DATA_BP')
+      const d=store.get(p,r.demandId)
+      if(d.bpId!==p.actorId)fail('FORBIDDEN')
+      return store.discoverNativeProducts(p,{projectId:d.projectId,query:r.query,limit:r.limit},authorizeProductMetadata)
+    },
+    async resolveDemandProductPort(context,request){
+      requestFields(request,['demandId','portId','releaseHash'])
+      const r=structuredClone(request),p=await identity(context,'DATA_BP')
+      const d=store.get(p,r.demandId)
+      if(d.bpId!==p.actorId)fail('FORBIDDEN')
+      return store.resolvePublishedPort(p,{projectId:d.projectId,productRef:r.productRef,portId:r.portId,releaseHash:r.releaseHash},authorizeProductMetadata)
+    },
     async discoverNativeProducts(context,request){
       requestFields(request,['projectId'])
       const r=structuredClone(request)
