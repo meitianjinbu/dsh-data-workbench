@@ -11,6 +11,7 @@ interface LocalConfig {
   mode?: 'LOCAL_FIXTURE'
   databasePath?: string
   role?: 'BUSINESS' | 'DATA_BP' | 'DATA_OWNER'
+  localInvestigationPath?: string
   syntheticContext?: boolean
   syntheticProducts?: boolean
   syntheticProposal?: boolean
@@ -67,12 +68,15 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     if(products)await products.seedFixtureNativeProducts(config.databasePath)
     if(config.syntheticProposal===true&&(config.syntheticContext!==true||config.syntheticProducts===true))throw Error('INVALID_SYNTHETIC_PROPOSAL_COMPOSITION')
     const proposalPolicy=role==='DATA_BP'&&config.syntheticProposal===true?await import('./fixture-proposal-policy.mjs'):undefined
+    if(config.localInvestigationPath!==undefined&&config.syntheticContext===true)throw Error('CONFLICTING_INVESTIGATION_PROVIDERS')
+    const localInvestigation=config.localInvestigationPath===undefined?undefined:await (await import('./local-investigation.mjs')).loadLocalInvestigation(config.localInvestigationPath)
     const originalProviders=ctx.get('workbenchDeliveryProviders')??{}
     const gateway = createSqliteReviewGateway({
       attachments:ctx.get('attachments'),extractOriginal:originalProviders.extractOriginal,verifyOriginal:originalProviders.verifyOriginal,
       path: config.databasePath,
       authenticate: (context: unknown) => context === hostCapability ? principal : null,
       ...deliveryAuthorization.gatewayOptions,
+      ...(localInvestigation&&role==='DATA_BP'?{verifier:localInvestigation.verifier}:{}),
       authorizeNativeProposalReview:confirmation.authorizeNativeProposalReview,
       authorizeNativeProposalApproval:confirmation.authorizeNativeProposalApproval,
       ...(proposalPolicy?{authorizeProductMetadata:proposalPolicy.authorizeMetadata,authorizeProductChange:proposalPolicy.authorizeChange}:{}),
@@ -88,11 +92,12 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
       })
     }
     if(role!=='DATA_OWNER') {
-    const connector=config.syntheticContext===true
+    const connector=localInvestigation?.connector??(config.syntheticContext===true
       ? (await import('./fixture-context.mjs')).createFixtureContext()
-      : {async search({signal}:{signal?:AbortSignal}){signal?.throwIfAborted();return []}}
+      : {async search({signal}:{signal?:AbortSignal}){signal?.throwIfAborted();return []}})
     await ctx.plugin(createRequirementAnalysisPlugin({
       connector,
+      ...(localInvestigation&&role==='DATA_BP'?{profileData:localInvestigation.profileData,trialData:localInvestigation.trialData}:{}),
       ...(role==='DATA_BP'&&config.syntheticContext===true
         ? {profileData:(await import('./fixture-data-profile.mjs')).profileFixtureSource,trialData:(await import('./fixture-data-profile.mjs')).trialFixtureContracts}
         : {}),
