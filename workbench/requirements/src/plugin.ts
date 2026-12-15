@@ -13,6 +13,8 @@ interface LocalConfig {
   role?: 'BUSINESS' | 'DATA_BP' | 'DATA_OWNER'
   localInvestigationPath?: string
   localDeliveryEvidence?: {controls:string;outputs:string}
+  /** Opt-in local Poppler/Tesseract executors; no auto-install. */
+  localOriginalExtraction?: {ocrLanguage?:string}
   /** Opt-in SQLite outbox discovery for a long-lived local BP host. */
   resumeWatchIntervalMs?: number
   /** Local loopback browser only. Omit to keep headless behavior unchanged. */
@@ -79,8 +81,9 @@ export async function apply(ctx: Context, config: LocalConfig = {}): Promise<voi
     if(config.localInvestigationPath!==undefined&&config.syntheticContext===true)throw Error('CONFLICTING_INVESTIGATION_PROVIDERS')
     const localInvestigation=config.localInvestigationPath===undefined?undefined:await (await import('./local-investigation.mjs')).loadLocalInvestigation(config.localInvestigationPath)
     const originalProviders=ctx.get('workbenchDeliveryProviders')??{}
+    const localOriginal=config.localOriginalExtraction===undefined?undefined:(await import('./local-original-extraction.mjs')).createLocalOriginalExtraction({ocrLanguage:config.localOriginalExtraction.ocrLanguage,cropImage:originalProviders.cropOriginalImage,imageDimensions:originalProviders.originalImageDimensions,verifyPage:originalProviders.verifyOriginalPage,verifyRegion:originalProviders.verifyOriginalRegion})
     const gateway = createSqliteReviewGateway({
-      attachments:ctx.get('attachments'),extractOriginal:originalProviders.extractOriginal,verifyOriginal:originalProviders.verifyOriginal,
+      attachments:ctx.get('attachments'),extractOriginal:originalProviders.extractOriginal??localOriginal?.extractOriginal,verifyOriginal:originalProviders.verifyOriginal??localOriginal?.verifyOriginal,
       path: config.databasePath,
       authenticate: (context: unknown) => context === hostCapability ? principal : null,
       ...deliveryAuthorization.gatewayOptions,
