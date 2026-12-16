@@ -24,6 +24,10 @@ export function LifecyclePanel({section,state,onDesign,onReview,onVerification}:
    <div style={{display:'flex',justifyContent:'space-between',gap:8}}><span>ODCS 候选结构</span><Tag tone={state.standard==='passed'?'success':'neutral'}>{standardLabels[state.standard]}</Tag></div>
    {['兼容性与变更检查','业务语义一致性','实际消费回归','运行 SLA 与数据质量'].map(label=><div key={label} style={{display:'flex',justifyContent:'space-between',gap:8}}><span>{label}</span><Tag>无可用证据</Tag></div>)}
    <small>结构校验不代表业务认可、发布授权或实际履约。运行验证需要独立证据。</small>
+   <section aria-label="需求级历史验收证据" style={{display:'grid',gap:8,borderTop:'1px solid var(--dsw-alias-border-l2)',paddingTop:12}}>
+    <strong>需求级历史验收证据</strong><small>读取自现有 SQLite 验收记录的授权快照；不是当前端口、候选契约或运行状态的验证结论。</small>
+    {state.verificationHistory===undefined?<p role="status">历史验收证据不可用。</p>:state.verificationHistory.records.length===0?<p role="status">当前需求尚无历史验收记录。</p>:<>{state.verificationHistory.records.map(item=><article key={item.revision} style={{display:'grid',gap:5,padding:'8px 0',borderBottom:'1px solid var(--dsw-alias-border-l2)'}}><strong>验证轮次 {item.revision}</strong><div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Tag>组件 {item.componentStatus}</Tag><Tag>消费 {item.consumptionStatus}</Tag></div><details><summary>历史承诺引用</summary><small style={{overflowWrap:'anywhere'}}>{item.agreementHash}</small></details></article>)}{state.verificationHistory.hasMore&&<small>仅显示最近20条。</small>}</>}
+   </section>
    <div><Button variant="outline" onClick={onReview}>进入候选审阅与 Host 校验</Button></div>
  </section>
  if(section==='evolution')return <section aria-label="版本演进" style={{display:'grid',gap:12}}>

@@ -1,5 +1,5 @@
 /** Native ODCS inspection and local candidate semantics. No publication authority. */
-import type { PortRequest } from '../types.ts'
+import type { PortRequest, DemandVerificationHistory, DemandVerificationSummary } from '../types.ts'
 type RecordValue = Record<string, unknown>
 export const record = (value: unknown): value is RecordValue => value !== null && typeof value === 'object' && !Array.isArray(value)
 const list = (value: unknown): unknown[] => Array.isArray(value) ? value : []
@@ -10,6 +10,7 @@ export interface PortView {
   contract: RecordValue
   /** Trusted deployment metadata, not part of the native contract. */
   editorUrl?: string
+  verificationHistory?:DemandVerificationHistory
 }
 export function canonical(value: unknown): string {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
@@ -20,6 +21,20 @@ export function canonical(value: unknown): string {
 export async function hash(value: unknown): Promise<string> {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical(value)))
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('')
+}
+/** Decode only safe, bounded historical summaries; never infer a current port PASS. */
+export function decodeVerificationHistory(value:unknown,demandId:string):DemandVerificationHistory|undefined{
+ if(!record(value)||value.demandId!==demandId||value.scope!=='DEMAND_HISTORY'||value.authorized!==false||typeof value.hasMore!=='boolean'||!Array.isArray(value.records)||value.records.length>20)return undefined
+ const records:DemandVerificationSummary[]=[]
+ let previous=Infinity
+ for(const row of value.records){
+  if(!record(row)||typeof row.revision!=='number'||!Number.isSafeInteger(row.revision)||row.revision<1||row.revision>=previous||
+   typeof row.agreementHash!=='string'||!/^[a-f0-9]{64}$/.test(row.agreementHash)||
+   !(row.componentStatus==='PASS'||row.componentStatus==='NOT_PASSED')||!(row.consumptionStatus==='PASS'||row.consumptionStatus==='FAIL'))return undefined
+  previous=row.revision
+  records.push({revision:row.revision,agreementHash:row.agreementHash,componentStatus:row.componentStatus,consumptionStatus:row.consumptionStatus})
+ }
+ return {demandId,scope:'DEMAND_HISTORY',records,hasMore:value.hasMore,authorized:false}
 }
 export async function decodePortView(json: string, query: PortRequest): Promise<PortView | undefined> {
   try {
@@ -32,7 +47,8 @@ export async function decodePortView(json: string, query: PortRequest): Promise<
     if (ref.kind !== 'DataContract' || value.contract.kind !== ref.kind || typeof ref.id !== 'string' ||
         typeof ref.version !== 'string' || typeof ref.contentHash !== 'string' ||
         value.contract.id !== ref.id || value.contract.version !== ref.version || await hash(value.contract) !== ref.contentHash) return undefined
-    return { productName: value.productName, port: { id: query.portId, description: value.port.description },
+    const history=decodeVerificationHistory(value.verificationHistory,query.demandId)
+    return { ...(history===undefined?{}:{verificationHistory:history}),productName: value.productName, port: { id: query.portId, description: value.port.description },
       contractRef: { id: ref.id, version: ref.version, contentHash: ref.contentHash }, contract: value.contract,
       ...(typeof value.editorUrl==='string'?{editorUrl:value.editorUrl}:{}) }
   } catch { return undefined }

@@ -1,10 +1,21 @@
 import {describe,expect,it} from 'vitest'
 import {lifecycleProjection} from '../src/client/lifecycle-projection.ts'
-import type {PortView} from '../src/client/contract-view.ts'
+import {decodeVerificationHistory,type PortView} from '../src/client/contract-view.ts'
 const editing={kind:'editing'} as const
 const baseHash='a'.repeat(64)
 const view:PortView={productName:'Orders',port:{id:'out',description:'Declared output'},contractRef:{id:'orders',version:'1.2.0',contentHash:baseHash},contract:{id:'orders',version:'1.2.0',kind:'DataContract',status:'active',schema:[{name:'orders',properties:[{name:'amount'}]}]}}
 describe('lifecycle projection from authorized facts',()=>{
+  it('shows historical demand evidence without promoting it to current consumption',()=>{
+    const payload={demandId:'d1',scope:'DEMAND_HISTORY',records:[{revision:2,agreementHash:'b'.repeat(64),componentStatus:'PASS',consumptionStatus:'PASS',private:'omit'}],hasMore:false,authorized:false}
+    const history=decodeVerificationHistory(payload,'d1')
+    expect(history?.records[0]).not.toHaveProperty('private')
+    expect(decodeVerificationHistory(payload,'other')).toBeUndefined()
+    expect(decodeVerificationHistory({...payload,authorized:true},'d1')).toBeUndefined()
+    expect(decodeVerificationHistory({...payload,records:[payload.records[0],payload.records[0]]},'d1')).toBeUndefined()
+    const p=lifecycleProjection({...view,...(history?{verificationHistory:history}:{})},editing,undefined)
+    expect(p.verificationHistory?.records[0]?.consumptionStatus).toBe('PASS')
+    expect(p.consumption).toBe('unknown');expect(p.runtime).toBe('unknown');expect(p.standard).toBe('unknown')
+  })
   it('distinguishes declared asset status, local candidate and unknown runtime evidence',()=>{
     const p=lifecycleProjection(view,editing,undefined)
     expect(p).toMatchObject({declaredStatus:'active',candidate:'editing',standard:'unknown',runtime:'unknown',consumers:'unavailable',history:'unavailable',fieldCount:1})

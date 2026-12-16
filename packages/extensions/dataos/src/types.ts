@@ -55,3 +55,18 @@ export interface DataOSRemoteAuthority {
   validateCandidate(context: object, request: CandidateRequest, signal: AbortSignal): Promise<CandidateResult>
   readPort(context: object, request: PortRequest, signal: AbortSignal): Promise<PortFrame>
 }
+
+/** Bounded historical demand-level summaries, not current port or release proof. */
+export interface DemandVerificationSummary {
+ revision:number
+ agreementHash:string
+ componentStatus:'PASS'|'NOT_PASSED'
+ consumptionStatus:'PASS'|'FAIL'
+}
+export interface DemandVerificationHistory {
+ demandId:string
+ scope:'DEMAND_HISTORY'
+ records:DemandVerificationSummary[]
+ hasMore:boolean
+ authorized:false
+}
