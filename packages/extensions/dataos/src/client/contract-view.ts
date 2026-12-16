@@ -9,13 +9,13 @@ export interface PortView {
   contractRef: { id: string; version: string; contentHash: string }
   contract: RecordValue
 }
-function canonical(value: unknown): string {
+export function canonical(value: unknown): string {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
   if (record(value)) return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}'
   if (value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) return JSON.stringify(value)
   throw Error('INVALID_JSON')
 }
-async function hash(value: unknown): Promise<string> {
+export async function hash(value: unknown): Promise<string> {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical(value)))
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('')
 }
@@ -63,8 +63,8 @@ export interface Change { path: string; kind: 'add' | 'remove' | 'replace'; befo
 function diff(before: unknown, after: unknown, path = ''): Change[] {
   if (Object.is(before, after)) return []
   if ((record(before) && record(after)) || (Array.isArray(before) && Array.isArray(after))) {
-    const a = Object.assign({}, before) as RecordValue
-    const b = Object.assign({}, after) as RecordValue
+    const a = Object.fromEntries(Object.entries(before)) as RecordValue
+    const b = Object.fromEntries(Object.entries(after)) as RecordValue
     return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().flatMap((key): Change[] => {
       const p = path + '/' + key.replaceAll('~', '~0').replaceAll('/', '~1')
       if (!Object.hasOwn(a, key)) return [{ path: p, kind: 'add', after: b[key] }]
@@ -75,6 +75,6 @@ function diff(before: unknown, after: unknown, path = ''): Change[] {
   return [{ path, kind: 'replace', before, after }]
 }
 export function candidateDiff(base: RecordValue, next: unknown): Change[] {
-  if (!record(next) || ['kind', 'id', 'version', 'apiVersion'].some(k => base[k] !== next[k])) throw Error('IDENTITY_CHANGE')
+  if (!record(next) || ['kind', 'id', 'version', 'apiVersion', 'tenant', 'domain'].some(k => base[k] !== next[k])) throw Error('IDENTITY_CHANGE')
   return diff(base, next)
 }
