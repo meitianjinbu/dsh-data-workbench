@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Button, Input, InlineEditor, JsonTree, DiffBlock, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { editFieldDescription, projectDraft } from './field-editor.ts'
+import { Button, Input, JsonTree, DiffBlock, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { applyFieldOperation, fieldParents, fieldValues, projectDraft, type FieldOperation } from './field-editor.ts'
+import { SchemaFieldForm } from './SchemaFieldForm.tsx'
 import { DeclaredRelations } from './DeclaredRelations.tsx'
 import { canLocatePublishedField } from './relation-projection.ts'
 import { candidateDiff, inspectContract, type Change, type PortView, type RuleView } from './contract-view.ts'
@@ -26,9 +27,10 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
 }) {
   const [section, select] = useState<Section>('structure')
   const [filter, setFilter] = useState('')
-  const [fieldEdit, setFieldEdit] = useState<{pointer:string; observed:string; description:string}>()
+  const [fieldEdit, setFieldEdit] = useState<{observed:string; operation:FieldOperation}>()
   const [history, setHistory] = useState(() => createEditHistory(JSON.stringify(view.contract, null, 2)))
   const draft = history.present
+  const [newParent,setNewParent]=useState('')
   const [navigationSuggestion, setNavigationSuggestion] = useState<string>()
   const [focusedField, setFocusedField] = useState<string>()
   const [focusRevision,setFocusRevision]=useState(0)
@@ -152,8 +154,8 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   }
   function revealField(pointer: string) {
     // A native navigation hint cannot interrupt editing or mutate a document.
-    setFilter('')
     if (!canNavigate(pointer)) return
+    setFilter('')
     setFocusedField(pointer)
     setFocusRevision(n=>n+1)
     select('structure')
@@ -165,9 +167,9 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   function saveField() {
     if (!fieldEdit || editLocked) return
     try {
-      changeDraft(editFieldDescription(view.contract,draft,fieldEdit.observed,fieldEdit.pointer,fieldEdit.description))
+      changeDraft(applyFieldOperation(view.contract,draft,fieldEdit.observed,fieldEdit.operation))
       setFieldEdit(undefined)
-    } catch { setError('字段编辑已过期或草稿无效，请重新选择字段。'); setFieldEdit(undefined) }
+    } catch (cause) { setError(cause instanceof Error?cause.message:'字段操作失败') }
   }
   const visible = fields.filter(x => [x.name, x.object, String(x.field.description ?? '')].some(s => s.toLowerCase().includes(filter.toLowerCase())))
   return <section aria-label="授权端口契约" style={{ overflow: 'auto', padding: 12, height: '100%' }}>
@@ -175,7 +177,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
     <nav aria-label="契约视图" style={{display:'flex',gap:4,flexWrap:'wrap',marginBottom:12}}>{(Object.keys(labels) as Section[]).map(key => <Button size="sm" variant={section===key?'outline':'ghost'} key={key} aria-pressed={section === key} disabled={fieldEdit!==undefined && section!==key} onClick={() => select(key)}>{labels[key]}</Button>)}</nav>
     <div aria-label="编辑工作流" style={{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap',marginBottom:12}}>
       <Tag tone="neutral">{fields.length} 字段</Tag><Tag tone="neutral">{quality.length} 质量规则</Tag><Tag tone="neutral">{sla.length} SLA</Tag>
-      <Button size="sm" disabled={editLocked || !history.past.length} onClick={()=>stepEdit('undo')}>撤销</Button><Button size="sm" disabled={editLocked || !history.future.length} onClick={()=>stepEdit('redo')}>重做</Button>
+      <Button size="sm" disabled={editLocked || !!fieldEdit || !history.past.length} onClick={()=>stepEdit('undo')}>撤销</Button><Button size="sm" disabled={editLocked || !!fieldEdit || !history.future.length} onClick={()=>stepEdit('redo')}>重做</Button>
       <Button size="sm" variant="primary" disabled={fieldEdit!==undefined} onClick={()=>select('review')}>审阅候选</Button>
     </div>
     {workspaceTools}
@@ -186,7 +188,18 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
       <Button type="button" disabled={!canNavigate(navigationSuggestion)} onClick={() => revealField(navigationSuggestion)}>查看目标字段</Button>
       <Button type="button" onClick={() => setNavigationSuggestion(undefined)}>忽略</Button>
     </div>}
-    {section === 'structure' && <><Input aria-label="查找字段" placeholder="搜索对象、字段、业务描述" value={filter} onChange={e => setFilter(e.target.value)} /><table><thead><tr><th>对象 / 字段</th><th>类型</th><th>说明</th></tr></thead><tbody>{visible.map(x => <tr key={x.pointer} ref={x.pointer === focusedField ? focusedRow : undefined} tabIndex={-1} data-focused={x.pointer === focusedField} style={x.pointer === focusedField ? {outline:'2px solid currentColor',outlineOffset:-2} : undefined}><td style={{ paddingInlineStart: 8 + x.depth * 16 }}>{x.object} / {x.name}</td><td>{String(x.field.logicalType ?? '—')}</td><td>{fieldEdit?.pointer===x.pointer && !editLocked ? <div><InlineEditor label={'编辑 '+x.name+' 的描述'} value={fieldEdit.description} onChange={description=>setFieldEdit(old=>old?{...old,description}:old)} onSave={saveField} onCancel={()=>setFieldEdit(undefined)}/><div style={{display:'flex',gap:4}}><Button size="sm" variant="primary" onClick={saveField}>应用</Button><Button size="sm" onClick={()=>setFieldEdit(undefined)}>取消</Button></div></div> : <div style={{display:'flex',gap:4,alignItems:'center',flexWrap:'wrap'}}><span>{String(x.field.description ?? '—')}</span><Button size="sm" disabled={editLocked || !projected || fieldEdit!==undefined} onClick={()=>setFieldEdit({pointer:x.pointer,observed:draft,description:String(x.field.description??'')})}>编辑</Button></div>}</td></tr>)}</tbody></table>{!visible.length && <p>无匹配字段</p>}</>}
+    {section === 'structure' && <>
+      <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',marginBottom:10}}>
+        <Input aria-label="查找字段" placeholder="搜索对象、字段、业务描述" value={filter} onChange={e=>setFilter(e.target.value)}/>
+        <label>新增字段到 <select value={newParent} disabled={editLocked||!projected||!!fieldEdit} onChange={e=>setNewParent(e.currentTarget.value)}><option value="">选择对象</option>{fieldParents(projected??view.contract).map(p=><option key={p.pointer} value={p.pointer}>{p.label}</option>)}</select></label>
+        <Button size="sm" variant="outline" disabled={editLocked||!projected||!!fieldEdit||!newParent||!fieldParents(projected??view.contract).some(p=>p.pointer===newParent)} onClick={()=>{setError('');setFieldEdit({observed:draft,operation:{kind:'add',pointer:newParent,values:fieldValues({})}})}}>新增字段</Button>
+      </div>
+      {fieldEdit&&<SchemaFieldForm operation={fieldEdit.operation} onChange={operation=>setFieldEdit(old=>old?{...old,operation}:old)} onApply={saveField} onCancel={()=>{setFieldEdit(undefined);setError('')}}/>}
+      <div style={{overflowX:'auto'}}><table style={{width:'100%',borderCollapse:'collapse'}}><thead><tr><th>对象 / 字段</th><th>逻辑类型</th><th>业务语义</th><th>操作</th></tr></thead><tbody>{visible.map(x=><tr key={x.pointer} ref={x.pointer===focusedField?focusedRow:undefined} tabIndex={-1} data-focused={x.pointer===focusedField} style={x.pointer===focusedField?{outline:'2px solid currentColor',outlineOffset:-2}:undefined}>
+        <td style={{paddingInlineStart:8+x.depth*16}}>{x.object} / <strong>{x.name}</strong></td><td>{String(x.field.logicalType??'—')}</td><td><div>{String(x.field.businessName??x.field.description??'—')}</div>{x.field.required===true&&<Tag>必填</Tag>}{x.field.unique===true&&<Tag>唯一</Tag>}</td>
+        <td><div style={{display:'flex',gap:4,flexWrap:'wrap'}}><Button size="sm" disabled={editLocked||!projected||!!fieldEdit} aria-label={'编辑 '+x.name} onClick={()=>{setError('');setFieldEdit({observed:draft,operation:{kind:'edit',pointer:x.pointer,values:fieldValues(x.field)}})}}>编辑</Button><Button size="sm" disabled={editLocked||!projected||!!fieldEdit} aria-label={'删除 '+x.name} onClick={()=>{setError('');setFieldEdit({observed:draft,operation:{kind:'remove',pointer:x.pointer}})}}>删除</Button></div></td>
+      </tr>)}</tbody></table></div>{!visible.length&&<p>无匹配字段</p>}
+    </>}
     {section === 'relations' && <DeclaredRelations port={port} view={view} canLocate={canNavigate} onLocate={revealField}/>}
     {section === 'quality' && <Rules items={quality} />}
     {section === 'sla' && <Rules items={sla} />}
