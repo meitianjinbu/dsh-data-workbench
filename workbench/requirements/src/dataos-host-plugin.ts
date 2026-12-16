@@ -6,6 +6,7 @@ import type { AnalysisPrincipal } from './analysis.mjs'
 import { createDataOSAuthority, type DataOSAuthority } from './dataos-authority.ts'
 import { validatePortCandidate } from './dataos-candidate.ts'
 import { nativeDocumentHash } from './native-contracts.mjs'
+import { readAnalysisFrame } from './dataos-analysis-reader.ts'
 import { readPortFrame, readPortBaselineFrame } from './dataos-port-reader.ts'
 import DataOSRemote from './dataos-remote.ts'
 import type {CandidateListResult,WorkListFrame} from '../../../packages/extensions/dataos/src/types.ts'
@@ -29,7 +30,7 @@ export function installDataOSAuthority(ctx:Context,options:HostOptions):DataOSAu
   }
   const {editorUrl,...gatewayOptions}=options
   return installDataOSAuthorityWithGateway(ctx,{
-    editorUrl,
+    ...(editorUrl===undefined?{}:{editorUrl}),
     createGateway(authenticate){return createSqliteReviewGateway({...gatewayOptions,authenticate})},
   })
 }
@@ -54,6 +55,7 @@ export function installDataOSAuthorityWithGateway(ctx:Context,composition:HostGa
   ctx.provide('dataosHostAuthority', authority)
   ctx.provide('dataosAuthority', {
     lease: peer => authority.lease(peer),
+    readAnalysis:(context,signal,sessionId)=>readAnalysisFrame(gateway,context,sessionId,signal),
     listAssignedWork:async(context,signal,sessionId):Promise<WorkListFrame>=>{
       try{
         signal.throwIfAborted()

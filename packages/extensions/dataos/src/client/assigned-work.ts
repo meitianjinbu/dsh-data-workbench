@@ -1,3 +1,4 @@
+import {decodeAnalysisSnapshot} from '../analysis-snapshot.ts'
 import {record} from './contract-view.ts'
 import type {AssignedWork,WorkListFrame} from '../types.ts'
 const text=(value:unknown):value is string=>typeof value==='string'&&value.trim().length>0&&value.length<=512
@@ -8,6 +9,13 @@ export function verifyAssignedWork(value:unknown):Extract<WorkListFrame,{status:
   if(!record(row)||!text(row.demandId)||!text(row.projectId)||!text(row.title)||!text(row.status)||typeof row.revision!=='number'||!Number.isSafeInteger(row.revision)||row.revision<1||!(row.sessionId===null||text(row.sessionId))||demands.has(row.demandId)||(row.sessionId!==null&&sessions.has(row.sessionId)))return undefined
   demands.add(row.demandId);if(row.sessionId!==null)sessions.add(row.sessionId)
   items.push({demandId:row.demandId,projectId:row.projectId,title:row.title,status:row.status,revision:row.revision,sessionId:row.sessionId})
+ }
+ if(value.analysis!==undefined){
+  const work=items[0]
+  if(value.hasMore||items.length!==1||!work)return undefined
+  const analysis=decodeAnalysisSnapshot(value.analysis,work)
+  if(!analysis)return undefined
+  return {status:'available',items,hasMore:false,analysis}
  }
  return {status:'available',items,hasMore:value.hasMore}
 }

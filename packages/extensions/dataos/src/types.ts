@@ -41,13 +41,14 @@ export type CandidateListResult =
 
 /** Assigned demand is a domain work reference, not a DSH session. */
 export interface AssignedWork {demandId:string;projectId:string;title:string;status:string;revision:number;sessionId:string|null}
-export type WorkListRequest = {scope:'assigned'}|{scope:'session';sessionId:string}
-export type WorkListFrame = {status:'available';items:AssignedWork[];hasMore:boolean}|{status:'unavailable'}
+export type WorkListRequest = {scope:'assigned'}|{scope:'session'|'analysis';sessionId:string}
+export type WorkListFrame = {status:'available';items:AssignedWork[];hasMore:boolean;analysis?:AnalysisSnapshot}|{status:'unavailable'}
 
 /** Host composition only; credentials never cross the wire. */
 export interface DataOSRemoteAuthority {
   lease(peer: PeerScope): { context: object; signal: AbortSignal } | undefined
   listAssignedWork?(context:object,signal:AbortSignal,sessionId?:string):Promise<WorkListFrame>
+  readAnalysis?(context:object,signal:AbortSignal,sessionId:string):Promise<WorkListFrame>
   listCandidates?(context:object,request:CandidateListRequest,signal:AbortSignal):Promise<CandidateListResult>
   recoverCandidate(context: object, request: CandidateRecoveryRequest, signal: AbortSignal): Promise<CandidateRecoveryResult>
   candidateRevision(context: object, request: PortRequest, signal: AbortSignal): Promise<CandidateRevisionResult>
@@ -83,6 +84,19 @@ export interface DemandDeliverySnapshot {
  agreementRevision:number
  scope:'DEMAND_DELIVERY_SNAPSHOT'
  components:DeliveryComponentSummary[]
+ hasMore:boolean
+ authorized:false
+}
+
+/** Assigned-BP, demand-level read snapshot; not an approval or live issue subscription. */
+export interface AnalysisSnapshot {
+ demandId:string
+ projectId:string
+ sessionId:string
+ revision:number
+ intent:{goal:string;scenarios:string[];revision:number}|null
+ issues:{id:string;question:string;status:string;stale:boolean;evidence:{evidenceId:string;sourceId:string;revision:number;outcome:'PASS'|'FAIL'}[];hasMoreEvidence:boolean}[]
+ collaboration:{id:string;question:string;status:string;stale:boolean;issueIds:string[]}[]
  hasMore:boolean
  authorized:false
 }

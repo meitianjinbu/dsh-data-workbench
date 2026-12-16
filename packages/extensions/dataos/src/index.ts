@@ -132,10 +132,10 @@ export default class DataOSRemote extends TypertRemoteService {
   async *followAssignedWork(request:WorkListRequest,signal:AbortSignal):AsyncIterable<WorkListFrame>{
     const unavailable:WorkListFrame={status:'unavailable'}
     const peer=this.ctx.invocation?.peer
-    if(!peer||!request||!(request.scope==='assigned'||(request.scope==='session'&&typeof request.sessionId==='string'&&request.sessionId.trim()&&request.sessionId.length<=256))){yield unavailable;return}
+    if(!peer||!request||!(request.scope==='assigned'||((request.scope==='session'||request.scope==='analysis')&&typeof request.sessionId==='string'&&request.sessionId.trim()&&request.sessionId.length<=256))){yield unavailable;return}
     const authority=this.ctx.dataosAuthority
     const lease=authority.lease(peer)
-    if(!lease||!authority.listAssignedWork){yield unavailable;return}
+    if(!lease||!authority.listAssignedWork||(request.scope==='analysis'&&!authority.readAnalysis)){yield unavailable;return}
     const lifetime=AbortSignal.any([signal,peer.signal,this.lifetime.signal])
     const generation=AbortSignal.any([lifetime,lease.signal])
     let wake:(()=>void)|undefined
@@ -145,7 +145,8 @@ export default class DataOSRemote extends TypertRemoteService {
       else generation.addEventListener('abort',wake,{once:true})
     })
     try{
-      const result=await Promise.race([invalidated,authority.listAssignedWork(lease.context,generation,request.scope==='session'?request.sessionId:undefined)])
+      const read=request.scope==='analysis'?authority.readAnalysis!(lease.context,generation,request.sessionId):authority.listAssignedWork(lease.context,generation,request.scope==='session'?request.sessionId:undefined)
+      const result=await Promise.race([invalidated,read])
       if(lifetime.aborted)return
       if(generation.aborted||result.status!=='available'){yield unavailable;return}
       yield result

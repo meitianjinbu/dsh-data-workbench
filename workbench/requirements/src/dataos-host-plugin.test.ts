@@ -18,7 +18,7 @@ describe('trusted native Host gateway composition',()=>{
   const denied=async()=>{throw Error('FORBIDDEN')}
   const close=vi.fn(async()=>{expect(authenticate(leasedContext)).toBeNull()})
   const gateway:HostReviewGateway={
-   resolveDemandProductPort:denied,getDemand:denied,getAgreementBaseline:denied,getComponentState:denied,listConsumptionVerifications:denied,
+   resolveDemandProductPort:denied,loadDemandState:denied,getDemand:denied,getAgreementBaseline:denied,getComponentState:denied,listConsumptionVerifications:denied,
    listContractChangeCandidates:denied,getContractChangeCandidate:denied,saveContractChangeCandidate:denied,
    listAssignedWork:async context=>{
     if(!authenticate(context))throw Error('FORBIDDEN')

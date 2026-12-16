@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createDataOSAuthority } from './dataos-authority.ts'
 function setup() {
   const authority = createDataOSAuthority(authenticate => ({
-    resolveDemandProductPort: async context => authenticate(context),
+    resolveDemandProductPort: async (context:unknown,_request:unknown) => authenticate(context),
   }))
   const peer = { signal: new AbortController().signal }
   const principal = { tenantId: 't', actorId: 'bp', roles: ['DATA_BP'], projectIds: ['p'] }
