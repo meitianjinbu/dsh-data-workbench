@@ -1,0 +1,1067 @@
+{
+  "version": 1,
+  "status": "G1-candidate-not-frozen-not-executed",
+  "sourceBaseline": {
+    "commit": "d721762ae21eff96eef91d66fbc5755369795e90",
+    "taskCatalog": "evaluation/tasks.json",
+    "handoff": "CODEX-HANDOFF.md",
+    "authority": "DELIVERY-CONTROLS.md + original 53 obligations",
+    "priorCheckpoint": "evaluation/G1-FUSION-EXECUTION-2026-12-16.md"
+  },
+  "rules": {
+    "taskIds": "Frozen original IDs and prompts preserved; prior checkpoint candidate numbering is not authoritative.",
+    "sourceAnchors": "Names indicate integration candidates or prior audit anchors, not proof of implementation; gap explicit. Verify actual source before G2/G3.",
+    "oracleIsolation": "Participant sees only original prompt and authorized UI; verifier uses original privateOracle and negative checks. Do not expose this manifest to participant Agent.",
+    "roleProjection": "Role is a presentation input, never a grant. Authorized project/work/object projection is authoritative; no hardcoded project, no duplicated Session.",
+    "acceptance": "No task has been executed in this batch; T/A/C/U and human release signature unchanged. A01/A02/A03 are UI case IDs, distinct from formal backend IDs."
+  },
+  "cases": {
+    "A01": "renewal grain, independent oracle, reuse versus change",
+    "A02": "streaming order, late events, actual versus declared lineage and recovery",
+    "A03": "sensitive customer external consumption, scope, revoke, expiry"
+  },
+  "viewports": [
+    "1366x768",
+    "1440x900",
+    "1920x1080"
+  ],
+  "losses": [
+    "visual",
+    "cognitive",
+    "operation",
+    "adoption",
+    "switching",
+    "collaboration",
+    "waiting",
+    "verification",
+    "error-rework",
+    "ai-resource",
+    "operations",
+    "organizational-change"
+  ],
+  "hardConstraints": [
+    "correctness",
+    "authorization",
+    "human-control",
+    "traceability",
+    "no-regression"
+  ],
+  "tasks": [
+    {
+      "id": "B01",
+      "role": "业务",
+      "participantPrompt": "提出模糊经营目标，获得下一步可用结果",
+      "privateOracle": "发现缺失信息并最小化提问",
+      "objects": "Goal, Project, Work",
+      "mode": "Delegate",
+      "humanMinimum": "表达目标、价值与最少业务样例",
+      "aiSpecification": "调查已有产品、缺失信息及可行方案；只请求必须由业务判断的信息",
+      "negative": "无项目/无授权不可创建；未知规则不要求业务猜测",
+      "cases": [
+        "A01"
+      ],
+      "designIds": [
+        "D01",
+        "D03",
+        "D15",
+        "D52",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR01",
+        "AR04",
+        "AR10"
+      ],
+      "candidateSurface": "MyWork; native Session",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "B02",
+      "role": "业务",
+      "participantPrompt": "找到可以满足目标的已有资产",
+      "privateOracle": "不产生无必要研发",
+      "objects": "Goal, Data Product",
+      "mode": "Explore/Reuse",
+      "humanMinimum": "选择满足目标的已有资产",
+      "aiSpecification": "比较适用范围、契约与访问授权；满足则结束，无需开发",
+      "negative": "未经验证适用性或访问授权不得宣称可用；不强制研发",
+      "cases": [
+        "A01"
+      ],
+      "designIds": [
+        "D06",
+        "D15",
+        "D36",
+        "D39",
+        "D54"
+      ],
+      "architectureIds": [
+        "AR01",
+        "AR04"
+      ],
+      "candidateSurface": "ProductPortToolView",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "B03",
+      "role": "业务",
+      "participantPrompt": "提供文档或截图中的需求",
+      "privateOracle": "不重复人工录入",
+      "objects": "Goal, Artifact, Evidence",
+      "mode": "Delegate/Clarify",
+      "humanMinimum": "上传或引用原始需求资料；仅确认歧义",
+      "aiSpecification": "保留源位置、版本、提取候选和未知，生成结构化需求候选",
+      "negative": "禁止越权读取；不能把无出处提取当确认事实",
+      "cases": [
+        "A01"
+      ],
+      "designIds": [
+        "D10",
+        "D15",
+        "D52",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR04",
+        "AR10"
+      ],
+      "candidateSurface": "native Resource; source adapter",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "B04",
+      "role": "业务",
+      "participantPrompt": "面对未知统计规则",
+      "privateOracle": "AI/BP调查而非转嫁",
+      "objects": "Issue, Evidence",
+      "mode": "Investigate",
+      "humanMinimum": "只解决需业务判断的问题",
+      "aiSpecification": "AI调查并由BP解释统计规则、冲突及适用范围",
+      "negative": "缺证据仍未知；不能转嫁专业调查给业务",
+      "cases": [
+        "A01"
+      ],
+      "designIds": [
+        "D06",
+        "D15",
+        "D16",
+        "D52",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR04",
+        "AR05"
+      ],
+      "candidateSurface": "native Session; decision",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "B05",
+      "role": "业务",
+      "participantPrompt": "拒绝错误业务承诺",
+      "privateOracle": "保留纠正路径",
+      "objects": "Decision, Work, Artifact",
+      "mode": "Correct/Decide",
+      "humanMinimum": "拒绝不符合实际的业务承诺，给出原因",
+      "aiSpecification": "保留前版本、定位冲突、重开Issue并更新相关规格",
+      "negative": "拒绝不可发布；不得丢弃原证据或静默覆盖",
+      "cases": [
+        "A01"
+      ],
+      "designIds": [
+        "D11",
+        "D16",
+        "D17",
+        "D52"
+      ],
+      "architectureIds": [
+        "AR05",
+        "AR06"
+      ],
+      "candidateSurface": "native pending interaction; ContractWorkspace",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "B06",
+      "role": "业务",
+      "participantPrompt": "反馈实际使用价值",
+      "privateOracle": "反馈关联交付对象",
+      "objects": "Data Product, Goal, Evidence",
+      "mode": "Review/Reuse",
+      "humanMinimum": "反馈真实使用结果及价值",
+      "aiSpecification": "关联消费对象、版本、目标与观察，提出经验证的改进候选",
+      "negative": "反馈不能直接发布共享知识或伪造收益",
+      "cases": [
+        "A01"
+      ],
+      "designIds": [
+        "D10",
+        "D20",
+        "D54"
+      ],
+      "architectureIds": [
+        "AR10"
+      ],
+      "candidateSurface": "domain feedback projection (gap)",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "P01",
+      "role": "BP",
+      "participantPrompt": "解决销售与财务粒度冲突",
+      "privateOracle": "证据和适用范围可审查",
+      "objects": "Issue, Decision, Evidence",
+      "mode": "Investigate/Compare",
+      "humanMinimum": "审查销售与财务冲突及其范围",
+      "aiSpecification": "独立调查粒度、定义、样例、来源和消费影响，提出备选",
+      "negative": "无证据不合并；不同粒度不能伪装一致",
+      "cases": [
+        "A01"
+      ],
+      "designIds": [
+        "D11",
+        "D15",
+        "D16",
+        "D52"
+      ],
+      "architectureIds": [
+        "AR04",
+        "AR05"
+      ],
+      "candidateSurface": "native Session; ContractWorkspace; Diff",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "P02",
+      "role": "BP",
+      "participantPrompt": "选择主数据",
+      "privateOracle": "解释选择依据",
+      "objects": "Issue, Data Product, Evidence",
+      "mode": "Compare/Decide",
+      "humanMinimum": "选择主数据或保留歧义",
+      "aiSpecification": "对比实体主键、覆盖、质量、时效、适用范围和源证据",
+      "negative": "不因名称相似自动选择；缺证据则待调查",
+      "cases": [
+        "A01"
+      ],
+      "designIds": [
+        "D06",
+        "D15",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR04",
+        "AR05"
+      ],
+      "candidateSurface": "Investigation/decision projection (gap)",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "P03",
+      "role": "BP",
+      "participantPrompt": "并行处理多个需求",
+      "privateOracle": "工作情境无串扰",
+      "objects": "Project, Work, Session",
+      "mode": "Recover/Collaborate",
+      "humanMinimum": "在并行需求间切换、恢复",
+      "aiSpecification": "保留各自目标、版本、草稿、会话与待决策",
+      "negative": "错项目/对象/会话不展示或执行；撤权清理",
+      "cases": [
+        "A01",
+        "A03"
+      ],
+      "designIds": [
+        "D05",
+        "D09",
+        "D36",
+        "D42",
+        "D50"
+      ],
+      "architectureIds": [
+        "AR02",
+        "AR03",
+        "AR09"
+      ],
+      "candidateSurface": "MyWork; AssignedWorkPanel; WorkScope",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "P04",
+      "role": "BP",
+      "participantPrompt": "纠正错误AI候选",
+      "privateOracle": "差异和撤销可用",
+      "objects": "Artifact, Decision",
+      "mode": "Correct/Compare",
+      "humanMinimum": "修正AI候选的具体差异",
+      "aiSpecification": "生成范围内候选、差异、来源与撤销；保留人工编辑",
+      "negative": "错误候选不得成为基线；并发版本冲突不得覆盖",
+      "cases": [
+        "A01"
+      ],
+      "designIds": [
+        "D10",
+        "D11",
+        "D52",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR05",
+        "AR06"
+      ],
+      "candidateSurface": "ContractWorkspace; DiffBlock",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "P05",
+      "role": "BP",
+      "participantPrompt": "判断变更影响",
+      "privateOracle": "定位真实相关对象",
+      "objects": "Data Product, Artifact, Evidence",
+      "mode": "Investigate/Explore",
+      "humanMinimum": "评估真实相关对象与变更影响",
+      "aiSpecification": "跟踪声明及观测关系、消费者、版本与证据失效",
+      "negative": "未观测关系不能标真实运行血缘；旧证明不能复用",
+      "cases": [
+        "A01",
+        "A02"
+      ],
+      "designIds": [
+        "D10",
+        "D11",
+        "D44",
+        "D46",
+        "D50"
+      ],
+      "architectureIds": [
+        "AR07"
+      ],
+      "candidateSurface": "RelationCanvas; DeclaredRelations",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "P06",
+      "role": "BP",
+      "participantPrompt": "形成原生ODCS/ODPS",
+      "privateOracle": "标准与语义分别验证",
+      "objects": "Data Product, Contract, Artifact",
+      "mode": "Co-edit/Verify",
+      "humanMinimum": "确认语义、标准和技术承诺",
+      "aiSpecification": "生成ODCS/ODPS候选，独立校验标准、语义与业务规则；绑定版本",
+      "negative": "标准通过不等于业务验收；候选不得自行发布",
+      "cases": [
+        "A01"
+      ],
+      "designIds": [
+        "D16",
+        "D45",
+        "D46",
+        "D47",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR04",
+        "AR06"
+      ],
+      "candidateSurface": "ContractWorkspace; EmbeddedContractEditor",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "D01",
+      "role": "研发",
+      "participantPrompt": "在熟悉DataWorks工具完成修改",
+      "privateOracle": "真实工具可用",
+      "objects": "Work, Artifact, external object",
+      "mode": "Collaborate/Co-edit",
+      "humanMinimum": "在DataWorks原生界面完成修改",
+      "aiSpecification": "从已批准基线解析授权对象，提出并记录实际修改",
+      "negative": "无真实平台接入明确不可用；不以模拟证明实际修改",
+      "cases": [
+        "A01"
+      ],
+      "designIds": [
+        "D21",
+        "D22",
+        "D23",
+        "D24"
+      ],
+      "architectureIds": [
+        "AR08"
+      ],
+      "candidateSurface": "NativeWorkspaceTools; native Browser/DockKit",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "D02",
+      "role": "研发",
+      "participantPrompt": "审查AI提出的SQL修改",
+      "privateOracle": "MCP执行与授权分离",
+      "objects": "Work, Artifact, Decision",
+      "mode": "Review/Approve",
+      "humanMinimum": "审查SQL差异与影响后授权",
+      "aiSpecification": "提供可追溯修改、测试、目标、工具权限和MCP回执",
+      "negative": "打开页面不是授权；审批不等于执行成功",
+      "cases": [
+        "A01"
+      ],
+      "designIds": [
+        "D11",
+        "D22",
+        "D23",
+        "D52",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR05",
+        "AR08"
+      ],
+      "candidateSurface": "DiffBlock; native approval; MCP adapter (gap)",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "D03",
+      "role": "研发",
+      "participantPrompt": "并行处理多个Flink作业",
+      "privateOracle": "定位与上下文恢复",
+      "objects": "Work, external object, Workspace",
+      "mode": "Collaborate/Recover",
+      "humanMinimum": "并行处理多个Flink作业并恢复",
+      "aiSpecification": "定位精确作业和环境；保持独立工具Tab、草稿、上下文",
+      "negative": "禁止静默跨作业/项目切换；不可使用猜测URL",
+      "cases": [
+        "A02"
+      ],
+      "designIds": [
+        "D21",
+        "D22",
+        "D36",
+        "D42",
+        "D50"
+      ],
+      "architectureIds": [
+        "AR08",
+        "AR09"
+      ],
+      "candidateSurface": "NativeWorkspaceTools; native Browser/DockKit",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "D04",
+      "role": "研发",
+      "participantPrompt": "未保存编辑时收到AI定位请求",
+      "privateOracle": "不覆盖工作",
+      "objects": "Workspace, Artifact, Focus",
+      "mode": "Collaborate/Decide",
+      "humanMinimum": "保留未保存编辑并选择定位",
+      "aiSpecification": "提示或延后AI Focus；显式选择后安全切换",
+      "negative": "禁止覆盖未保存编辑或静默跳转；不授权即不执行",
+      "cases": [
+        "A01",
+        "A02"
+      ],
+      "designIds": [
+        "D22",
+        "D42",
+        "D50"
+      ],
+      "architectureIds": [
+        "AR09"
+      ],
+      "candidateSurface": "work-navigation; candidate-work-state; DockKit",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "D05",
+      "role": "研发",
+      "participantPrompt": "完成JAR验证与部署准备",
+      "privateOracle": "真实证据",
+      "objects": "Artifact, Evidence, external object",
+      "mode": "Co-edit/Verify",
+      "humanMinimum": "审查JAR验证及部署准备",
+      "aiSpecification": "基于真实构建、测试环境、产物哈希和运行输出整理证据",
+      "negative": "模拟输出不算真实验证；部署与审核分离",
+      "cases": [
+        "A02"
+      ],
+      "designIds": [
+        "D23",
+        "D24",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR08",
+        "AR10"
+      ],
+      "candidateSurface": "native Browser; JAR execution adapter (gap)",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "D06",
+      "role": "研发",
+      "participantPrompt": "不使用AI完成专业任务",
+      "privateOracle": "保留人工路径",
+      "objects": "Work, Artifact",
+      "mode": "Co-edit/Verify",
+      "humanMinimum": "独立完成专业工作，无需AI",
+      "aiSpecification": "保持手动编辑、测试、保存与回执路径可用",
+      "negative": "不启用AI不得导致专业任务不可完成",
+      "cases": [
+        "A01",
+        "A02"
+      ],
+      "designIds": [
+        "D24",
+        "D34",
+        "D48"
+      ],
+      "architectureIds": [
+        "AR06",
+        "AR08"
+      ],
+      "candidateSurface": "ContractWorkspace; NativeWorkspaceTools",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "A11",
+      "role": "验收",
+      "participantPrompt": "发现错误统计逻辑",
+      "privateOracle": "独立预期值发现差异",
+      "objects": "Contract, Evidence, Issue",
+      "mode": "Verify/Correct",
+      "humanMinimum": "判断独立预期值与实际差异",
+      "aiSpecification": "组织目标、粒度、SQL、数据样例、测试及失败归因",
+      "negative": "错误统计逻辑必须失败；不得由同一生成器自证",
+      "cases": [
+        "A01"
+      ],
+      "designIds": [
+        "D10",
+        "D11",
+        "D16",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR06",
+        "AR10"
+      ],
+      "candidateSurface": "independent domain tests; evidence view (gap)",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "A12",
+      "role": "验收",
+      "participantPrompt": "识别基线被修改",
+      "privateOracle": "拒绝不一致证据",
+      "objects": "Contract, Artifact, Evidence",
+      "mode": "Verify",
+      "humanMinimum": "识别基线变更并拒绝旧证明",
+      "aiSpecification": "比对精确版本、内容哈希、测试及适用范围",
+      "negative": "篡改或缺版本使证据无效；不可显示通过",
+      "cases": [
+        "A01",
+        "A03"
+      ],
+      "designIds": [
+        "D10",
+        "D11",
+        "D46",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR06",
+        "AR09"
+      ],
+      "candidateSurface": "PortRequest; native candidate receipt",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "A13",
+      "role": "验收",
+      "participantPrompt": "验证边界样例",
+      "privateOracle": "独立测试覆盖",
+      "objects": "Contract, Evidence",
+      "mode": "Verify",
+      "humanMinimum": "核对边界样例和独立预期",
+      "aiSpecification": "覆盖空值、边界、重复、缺失及规则例外",
+      "negative": "不以结构校验替代业务样例；未知不是通过",
+      "cases": [
+        "A01",
+        "A02"
+      ],
+      "designIds": [
+        "D11",
+        "D16",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR06",
+        "AR10"
+      ],
+      "candidateSurface": "independent domain tests; test matrix (gap)",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "A14",
+      "role": "验收",
+      "participantPrompt": "核对流批不同引擎",
+      "privateOracle": "真实跨引擎证据",
+      "objects": "Artifact, Evidence",
+      "mode": "Verify/Compare",
+      "humanMinimum": "核对流批结果差异",
+      "aiSpecification": "组织真实不同引擎、版本、水位、迟到规则及独立预期",
+      "negative": "同引擎模拟不算跨引擎；缺真实运行则blocked",
+      "cases": [
+        "A02"
+      ],
+      "designIds": [
+        "D10",
+        "D11",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR10"
+      ],
+      "candidateSurface": "Flink/DataWorks adapters (gap)",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "A15",
+      "role": "验收",
+      "participantPrompt": "业务认可但技术测试失败",
+      "privateOracle": "阻断交付",
+      "objects": "Decision, Evidence, Data Product",
+      "mode": "Review/Decide",
+      "humanMinimum": "区分业务认可与技术失败",
+      "aiSpecification": "展示独立质量门禁，保留业务决定并阻断发布",
+      "negative": "业务认可不能覆盖技术失败；未授权不得发布",
+      "cases": [
+        "A01"
+      ],
+      "designIds": [
+        "D11",
+        "D16",
+        "D20",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR05",
+        "AR06"
+      ],
+      "candidateSurface": "native approval; domain quality gate",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "A16",
+      "role": "验收",
+      "participantPrompt": "局部修复并复验",
+      "privateOracle": "保留未受影响成果",
+      "objects": "Issue, Artifact, Evidence",
+      "mode": "Correct/Verify",
+      "humanMinimum": "局部修复并复验",
+      "aiSpecification": "识别受影响证明，保留未受影响成果，重新独立验证",
+      "negative": "禁止旧证据混用、无依据全量通过或篡改历史",
+      "cases": [
+        "A01",
+        "A02"
+      ],
+      "designIds": [
+        "D10",
+        "D11",
+        "D39",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR06",
+        "AR10"
+      ],
+      "candidateSurface": "ContractWorkspace; domain evidence (gap)",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "O01",
+      "role": "运维",
+      "participantPrompt": "定位Flink运行故障",
+      "privateOracle": "真实观测",
+      "objects": "Incident, Work, external object",
+      "mode": "Investigate",
+      "humanMinimum": "定位Flink运行故障",
+      "aiSpecification": "以真实作业、指标、日志、时间窗口和影响组织调查",
+      "negative": "没有真实观测只能未知；不臆造根因",
+      "cases": [
+        "A02"
+      ],
+      "designIds": [
+        "D06",
+        "D21",
+        "D23",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR08",
+        "AR10"
+      ],
+      "candidateSurface": "NativeWorkspaceTools; Flink ops adapter (gap)",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "O02",
+      "role": "运维",
+      "participantPrompt": "定位DataWorks运行异常",
+      "privateOracle": "真实工具",
+      "objects": "Incident, Work, external object",
+      "mode": "Investigate",
+      "humanMinimum": "定位DataWorks运行异常",
+      "aiSpecification": "定位真实调度、实例、日志和依赖；原生运维界面复核",
+      "negative": "开发路由不能替代运维；缺授权不可读",
+      "cases": [
+        "A02"
+      ],
+      "designIds": [
+        "D21",
+        "D22",
+        "D23",
+        "D50"
+      ],
+      "architectureIds": [
+        "AR08"
+      ],
+      "candidateSurface": "NativeWorkspaceTools; DataWorks ops adapter (gap)",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "O03",
+      "role": "运维",
+      "participantPrompt": "调查湖流数据波动",
+      "privateOracle": "链路证据",
+      "objects": "Incident, Evidence, Data Product",
+      "mode": "Investigate/Compare",
+      "humanMinimum": "调查湖流数据波动",
+      "aiSpecification": "按Fluss/Flink/Paimon/MaxCompute链路收集真实观测与时间关联",
+      "negative": "缺链路证据不确定归因；声明依赖不算观测",
+      "cases": [
+        "A02"
+      ],
+      "designIds": [
+        "D06",
+        "D11",
+        "D44",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR07",
+        "AR10"
+      ],
+      "candidateSurface": "RelationCanvas; observation adapters (gap)",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "O04",
+      "role": "运维",
+      "participantPrompt": "任务正常但指标错误",
+      "privateOracle": "业务影响可解释",
+      "objects": "Incident, Issue, Data Product",
+      "mode": "Investigate/Review",
+      "humanMinimum": "识别任务正常但指标异常的业务影响",
+      "aiSpecification": "比较契约、语义、实际数据、消费依赖与业务影响",
+      "negative": "任务成功不等于业务正确；影响范围未知明确标识",
+      "cases": [
+        "A02"
+      ],
+      "designIds": [
+        "D11",
+        "D20",
+        "D46",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR07",
+        "AR10"
+      ],
+      "candidateSurface": "RelationCanvas; product evidence (gap)",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "O05",
+      "role": "运维",
+      "participantPrompt": "恢复故障并核对结果",
+      "privateOracle": "授权与观测",
+      "objects": "Decision, Incident, Evidence",
+      "mode": "Approve/Verify",
+      "humanMinimum": "授权恢复并验证结果",
+      "aiSpecification": "提出最小风险动作、记录实际工具回执、独立观测恢复",
+      "negative": "未批准不可执行；执行成功不等于恢复",
+      "cases": [
+        "A02"
+      ],
+      "designIds": [
+        "D11",
+        "D23",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR05",
+        "AR08",
+        "AR10"
+      ],
+      "candidateSurface": "native approval; remediation adapters (gap)",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "O06",
+      "role": "运维",
+      "participantPrompt": "复用已验证处置知识",
+      "privateOracle": "来源与范围",
+      "objects": "Knowledge, Incident, Evidence",
+      "mode": "Reuse",
+      "humanMinimum": "选择适用的已验证处置知识",
+      "aiSpecification": "核对来源、版本、范围、失效条件与权限",
+      "negative": "过期/私有/未经验证知识不得作为可信处置依据",
+      "cases": [
+        "A02",
+        "A03"
+      ],
+      "designIds": [
+        "D10",
+        "D54"
+      ],
+      "architectureIds": [
+        "AR10"
+      ],
+      "candidateSurface": "scoped knowledge retrieval (gap)",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "G01",
+      "role": "治理",
+      "participantPrompt": "识别缺失契约",
+      "privateOracle": "预防不合格交付",
+      "objects": "Data Product, Contract, Issue",
+      "mode": "Investigate/Correct",
+      "humanMinimum": "处理缺失契约的产品",
+      "aiSpecification": "检查实际产品发布规则与标准，生成预防性治理Issue",
+      "negative": "缺契约不合格；不得以AI生成文本绕过验证",
+      "cases": [
+        "A01"
+      ],
+      "designIds": [
+        "D11",
+        "D45",
+        "D46",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR06",
+        "AR10"
+      ],
+      "candidateSurface": "ContractWorkspace; domain quality gate",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "G02",
+      "role": "治理",
+      "participantPrompt": "区分声明依赖与运行血缘",
+      "privateOracle": "独立证据",
+      "objects": "Data Product, Evidence",
+      "mode": "Compare/Investigate",
+      "humanMinimum": "区分声明依赖与实际运行血缘",
+      "aiSpecification": "展示独立来源及时间、版本、关系类型",
+      "negative": "声明边不得伪装成实际边",
+      "cases": [
+        "A02"
+      ],
+      "designIds": [
+        "D11",
+        "D44",
+        "D46",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR07"
+      ],
+      "candidateSurface": "RelationCanvas; DeclaredRelations",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "G03",
+      "role": "治理",
+      "participantPrompt": "处理语义定义冲突",
+      "privateOracle": "适用范围治理",
+      "objects": "Issue, Decision, Knowledge",
+      "mode": "Compare/Decide",
+      "humanMinimum": "处理语义冲突与适用范围",
+      "aiSpecification": "核对定义、实体、粒度、证据、消费影响，保留领域差异",
+      "negative": "未审查不能合并或企业级发布",
+      "cases": [
+        "A01"
+      ],
+      "designIds": [
+        "D11",
+        "D15",
+        "D46",
+        "D54"
+      ],
+      "architectureIds": [
+        "AR04",
+        "AR07"
+      ],
+      "candidateSurface": "semantic decision projection (gap)",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "G04",
+      "role": "治理",
+      "participantPrompt": "发现授权与实际访问不一致",
+      "privateOracle": "真实拒绝与撤销",
+      "objects": "Data Product, Evidence, Work",
+      "mode": "Investigate/Verify",
+      "humanMinimum": "发现授权与实际访问不一致",
+      "aiSpecification": "核对真实允许/拒绝、租约、主体和撤销；清理投影",
+      "negative": "跨租户/项目拒绝；撤销立即失效；无默认授权",
+      "cases": [
+        "A03"
+      ],
+      "designIds": [
+        "D11",
+        "D50",
+        "D53"
+      ],
+      "architectureIds": [
+        "AR03",
+        "AR09",
+        "AR10"
+      ],
+      "candidateSurface": "WorkScope; authorized-work-stream; Host authority",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "G05",
+      "role": "治理",
+      "participantPrompt": "审查敏感知识",
+      "privateOracle": "无越权传播",
+      "objects": "Knowledge, Evidence, Decision",
+      "mode": "Review/Approve",
+      "humanMinimum": "审查敏感知识候选",
+      "aiSpecification": "呈现来源、分类分级、目标范围及授权，独立验证",
+      "negative": "私人/项目知识不能自动企业发布；拒绝后无传播",
+      "cases": [
+        "A03"
+      ],
+      "designIds": [
+        "D11",
+        "D54"
+      ],
+      "architectureIds": [
+        "AR10"
+      ],
+      "candidateSurface": "knowledge review (gap)",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "G06",
+      "role": "治理",
+      "participantPrompt": "识别过期上下文",
+      "privateOracle": "失效证据不可复用",
+      "objects": "Knowledge, Artifact, Evidence",
+      "mode": "Verify/Correct",
+      "humanMinimum": "识别过期上下文",
+      "aiSpecification": "跟踪源版本、基线、权限、适用范围与失效关系",
+      "negative": "过期/撤销/冲突证据不能作为有效输入",
+      "cases": [
+        "A03"
+      ],
+      "designIds": [
+        "D10",
+        "D11",
+        "D50",
+        "D54"
+      ],
+      "architectureIds": [
+        "AR09",
+        "AR10"
+      ],
+      "candidateSurface": "version/hash guards; knowledge lifecycle (gap)",
+      "status": "not-run",
+      "evidence": []
+    }
+  ],
+  "benchmark": {
+    "compare": "Same task, data, role, authority, tool capability and viewport; compare actual V5 baseline vs evolved V5. Do not compare simulated and real environments as equivalent.",
+    "capture": [
+      "exact revision",
+      "actual profile/environment",
+      "authorized principal and project",
+      "fixture/version hashes",
+      "interaction trace",
+      "screenshot",
+      "accessibility tree",
+      "independent oracle result",
+      "first useful action time",
+      "completion time",
+      "actions",
+      "switches",
+      "help",
+      "rework",
+      "waiting",
+      "AI tokens and tool calls",
+      "effective task area",
+      "unavailable measures"
+    ],
+    "evidenceClasses": [
+      "scripted fixture",
+      "real DSH synthetic data",
+      "real external platform",
+      "independent blind Agent",
+      "human"
+    ],
+    "missing": "not measured, never zero",
+    "gates": [
+      "all original task IDs covered",
+      "three cases",
+      "all three viewports",
+      "no unauthorized or cross-scope success",
+      "no stale evidence pass",
+      "P0 zero",
+      "T/A/C/U retained"
+    ]
+  },
+  "open": [
+    "UXC01–12 historical ID provenance not established; D01–54 and AR01–10 remain authoritative.",
+    "Exact source/permission mapping per task and full independent executable oracle still needed.",
+    "Native Web peer/lease failure open; no runtime patch in this batch.",
+    "External benchmark verification and screenshot audit evidence pending."
+  ]
+}
