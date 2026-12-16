@@ -1,5 +1,6 @@
 /** Actual Web scaffold + loaded DataOS package; synthetic data and explicitly bound test peer only. */
 import {mkdir,readFile} from 'node:fs/promises'
+import {randomUUID} from 'node:crypto'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {chromium} from 'playwright'
@@ -73,27 +74,62 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  expect(await gateway.listAssignedWork(bp)).toMatchObject({status:'available',items:[expectedWork],hasMore:false})
  const authority=installDataOSAuthority(scaffold.ctx,{path,authorizeProductMetadata:authorizeFixtureProductMetadata})
  type GatewayPeer=Parameters<typeof scaffold.ctx.typertGateway.stream>[0]['peer']
- let revoke:(()=>void)|undefined
  let pagePeer:GatewayPeer|undefined
  let muxPeer:GatewayPeer|undefined
- // This listener receives the real authenticated page Peer from WebServer.
- // Only the first test-owned browser page gets a fixture grant; no owner bypass,
- // no identity supplied by the browser, no listener in production profile.
+ // The isolated E2E deployment owns this random, HttpOnly browser-context
+ // marker. It is NOT an enterprise credential or a production auth adapter.
+ // Native Token admission is still mandatory: the upgrade hook receives only
+ // an admitted Peer. Never grant every owner Peer or trust a wire actor ID.
+ const fixtureMarker=randomUUID()
+ const fixtureCookie='dataos_e2e_context'
+ const expiresAt=Date.now()+300_000
+ const bindings=new Map<GatewayPeer,()=>void>()
+ let fixtureRevoked=false
+ const revoke=()=>{
+  fixtureRevoked=true
+  for(const dispose of bindings.values())dispose()
+  bindings.clear()
+ }
  const off=scaffold.ctx.on('webserver/index-inject',(_table,peer)=>{
-  if(!revoke){pagePeer=peer;revoke=authority.bind(peer,bp,Date.now()+300_000)}
+  pagePeer=peer
  })
  const offUpgrade=scaffold.ctx.on('webserver/upgrade',async(request,_socket,_head,peer,next)=>{
-  if(request.url?.split('?')[0]==='/api/remote.mux')muxPeer=peer
+  if(request.url?.split('?')[0]==='/api/remote.mux'&&peer){
+   const matches=(request.headers.cookie??'').split(';').map(part=>part.trim())
+    .filter(part=>part.startsWith(fixtureCookie+'='))
+   if(!fixtureRevoked&&!peer.signal.aborted&&Date.now()<expiresAt&&
+      matches.length===1&&matches[0]===fixtureCookie+'='+fixtureMarker){
+    muxPeer=peer
+    if(!bindings.has(peer)){
+     bindings.set(peer,authority.bind(peer,bp,expiresAt))
+     peer.signal.addEventListener('abort',()=>bindings.delete(peer),{once:true})
+    }
+   }
+  }
   await next()
  })
- onTestFinished(()=>{offUpgrade();off();revoke?.()})
+ onTestFinished(()=>{offUpgrade();off();revoke()})
  const entryId=await scaffold.ctx.loader.create({name:'@deepseek-ai/dsh-dataos'})
  await scaffold.ctx.loader.await()
  expect(scaffold.ctx.loader.resolve(entryId).fiber?.state).toBe(2)
  await expect.poll(()=>scaffold.ctx.clientModules.clientPath('@deepseek-ai/dsh-dataos'),{timeout:10_000}).toBeDefined()
  const browser=await chromium.launch()
  try{
+  // A separate authenticated browser is deliberately NOT given the marker.
+  // Its native connection must remain outside the fixture's project authority.
+  const deniedPage=await newEnglishPage(browser)
+  try{
+   await deniedPage.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
+   const deniedLauncher=deniedPage.getByRole('navigation',{name:'Global panels'}).getByRole('button',{name:'我的工作',exact:true})
+   await deniedLauncher.waitFor({timeout:30_000})
+   await deniedLauncher.click()
+   const deniedWork=deniedPage.getByRole('region',{name:'项目工作空间'})
+   await deniedWork.waitFor()
+   expect(await deniedWork.getByText('V5 月度续约率需求',{exact:true}).count()).toBe(0)
+   expect(muxPeer).toBeUndefined()
+  }finally{await deniedPage.close()}
   const page=await newEnglishPage(browser)
+  await page.context().addCookies([{name:fixtureCookie,value:fixtureMarker,url:new URL(scaffold.baseUrl).origin,httpOnly:true,sameSite:'Strict'}])
   await page.setViewportSize({width:1440,height:900})
   const console=watchConsole(page)
   try{
@@ -144,8 +180,11 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     await page.setViewportSize({width,height})
     await capture('04-relations-'+width)
    }
-   if(!revoke)throw Error('No authenticated test peer')
+   expect(muxPeer).toBeDefined()
+   if(!muxPeer)throw Error('No authenticated fixture mux peer')
+   expect(authority.lease(muxPeer)).toBeDefined()
    revoke()
+   expect(authority.lease(muxPeer)).toBeUndefined()
    await expect.poll(()=>page.getByRole('region',{name:'授权端口契约'}).count(),{timeout:20_000}).toBe(0)
    expect(console.pageErrors).toEqual([])
    expect(console.warnings).toEqual([])
