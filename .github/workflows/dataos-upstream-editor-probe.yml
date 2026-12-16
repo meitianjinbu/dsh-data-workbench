@@ -6,6 +6,8 @@ on:
     paths:
       - 'workbench/ux-spike/editor-integration/**'
       - '.github/workflows/dataos-upstream-editor-probe.yml'
+      - 'packages/extensions/dataos/src/client/editor-intake.ts'
+      - 'packages/extensions/dataos/src/client/contract-view.ts'
 permissions:
   contents: read
 jobs:
@@ -34,6 +36,11 @@ jobs:
         run: |
           cp workbench/ux-spike/editor-integration/probe.html upstream-editor/dataos-editor-probe.html
           cp workbench/ux-spike/editor-integration/isolation.spec.js upstream-editor/tests/dataos-isolation.spec.js
+          cp workbench/ux-spike/editor-integration/bridge.spec.js upstream-editor/tests/dataos-bridge.spec.js
+          cp workbench/ux-spike/editor-integration/host.html upstream-editor/dataos-editor-host.html
+          cp workbench/ux-spike/editor-integration/child.html upstream-editor/dataos-editor-child.html
+          mkdir -p upstream-editor/src/dataos-integration
+          cp packages/extensions/dataos/src/client/{editor-intake,contract-view}.ts upstream-editor/src/dataos-integration/
           cp workbench/requirements/standards/odcs/3.2.0/schema.json upstream-editor/public/dataos-odcs-schema.json
       - name: Exercise actual upstream editor in browser
         working-directory: upstream-editor
@@ -45,7 +52,7 @@ jobs:
             if curl --fail --silent http://127.0.0.1:9091/dataos-editor-probe.html >/dev/null; then break; fi
             sleep 1
           done
-          npx playwright test tests/dataos-isolation.spec.js
+          npx playwright test tests/dataos-isolation.spec.js tests/dataos-bridge.spec.js
       - uses: actions/upload-artifact@v4
         if: always()
         with:

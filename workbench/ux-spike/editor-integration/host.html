@@ -1,0 +1,35 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>DataOS candidate review bridge fixture</title><style>body{font:14px system-ui;margin:16px}main{display:grid;grid-template-columns:1fr 1fr;gap:12px}iframe{width:100%;height:68vh;border:1px solid #aaa}pre{white-space:pre-wrap;max-height:140px;overflow:auto}</style></head><body><h2>DataOS · Contract candidate review (synthetic fixture)</h2><main id="workspaces"></main><script type="module">
+import {intakeEditorCandidate} from './src/dataos-integration/editor-intake.ts';
+const entries={};
+function mount(id){
+ const base={apiVersion:'v3.2.0',kind:'DataContract',id,version:'1.0.0',status:'active',name:id,schema:[{name:'orders',properties:[{name:'amount',logicalType:'number',description:'old',customProperties:[{property:'source',value:'erp'}]}]}]};
+ const raw=JSON.stringify(base);
+ const box=document.createElement('section');box.innerHTML='<h3></h3><iframe></iframe><output></output><pre></pre><button disabled>Apply local candidate</button>';
+ box.querySelector('h3').textContent=id;
+ const frame=box.querySelector('iframe');frame.title=id;
+ document.querySelector('#workspaces').append(box);
+ const state={base,current:raw,observed:raw,pending:undefined,frame,scope:{channel:crypto.randomUUID(),snapshot:crypto.randomUUID(),origin:location.origin,source:frame.contentWindow},box};
+ entries[id]=state;
+ box.querySelector('button').onclick=()=>{
+  if(state.pending?.status==='candidate'&&state.current===state.observed){
+   state.current=state.pending.documentJson;state.pending=undefined;
+   box.querySelector('output').textContent='Applied locally · not published';
+   box.querySelector('button').disabled=true;
+  }
+ };
+ frame.src='/dataos-editor-child.html';
+}
+window.addEventListener('message',event=>{
+ const state=Object.values(entries).find(s=>s.frame.contentWindow===event.source);
+ if(!state||event.origin!==location.origin)return;
+ if(event.data?.kind==='dataos-editor-ready-v1'){
+  state.frame.contentWindow.postMessage({kind:'dataos-editor-open-v1',channel:state.scope.channel,snapshot:state.scope.snapshot,documentJson:state.observed},state.scope.origin);return;
+ }
+ const result=intakeEditorCandidate(state.scope,event,state.base,state.observed,state.current);
+ state.pending=result.status==='candidate'?result:undefined;
+ state.box.querySelector('output').textContent=result.status==='rejected'?'Rejected: '+result.reason:result.status;
+ state.box.querySelector('pre').textContent=result.status==='candidate'?result.documentJson:'';
+ state.box.querySelector('button').disabled=result.status!=='candidate';
+});
+mount('fixture-a');mount('fixture-b');window.hostProbe=entries;
+</script></body></html>

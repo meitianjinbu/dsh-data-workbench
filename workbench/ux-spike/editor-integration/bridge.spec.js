@@ -1,0 +1,37 @@
+import {test,expect} from '@playwright/test';
+test.beforeEach(async({context})=>{await context.route('**/*',route=>{const url=new URL(route.request().url());return ['localhost','127.0.0.1'].includes(url.hostname)?route.continue():route.abort()})});
+test('real editor returns isolated, lossless local candidate; host applies explicitly',async({page},info)=>{
+ await page.goto('/dataos-editor-host.html');
+ await expect(page.frameLocator('iframe[title="fixture-a"]').locator('#state')).toHaveText('Ready');
+ await expect(page.frameLocator('iframe[title="fixture-b"]').locator('#state')).toHaveText('Ready');
+ const frames=page.frames().filter(f=>f.url().endsWith('dataos-editor-child.html'));
+ const a=frames[0],b=frames[1];
+ await a.evaluate(()=>window.editorProbe.setView('diagram'));
+ await a.evaluate(()=>window.editorProbe.getStore().getState().setValue('schema.0.properties.0.description','net amount'));
+ await a.getByRole('button',{name:'Return candidate for review'}).click();
+ const box=page.locator('section').filter({has:page.getByRole('heading',{name:'fixture-a',exact:true})});
+ await expect(box.locator('output')).toHaveText('candidate');
+ const before=await page.evaluate(()=>JSON.parse(window.hostProbe['fixture-a'].current));
+ expect(before.schema[0].properties[0].description).toBe('old');
+ await box.getByRole('button',{name:'Apply local candidate'}).click();
+ const after=await page.evaluate(()=>JSON.parse(window.hostProbe['fixture-a'].current));
+ expect(after.schema[0].properties[0]).toEqual({...before.schema[0].properties[0],description:'net amount'});
+ expect(await b.evaluate(()=>window.editorProbe.getYaml())).toContain('fixture-b');
+ expect(await b.evaluate(()=>window.editorProbe.getView())).toBe('form');
+ await a.getByRole('button',{name:'Return candidate for review'}).click();
+ await expect(box.locator('output')).toHaveText('Rejected: stale');
+ await page.screenshot({path:info.outputPath('host-review.png')});
+});
+test('identity mutation and malformed YAML cannot become candidate',async({page})=>{
+ await page.goto('/dataos-editor-host.html');
+ await expect(page.frameLocator('iframe[title="fixture-a"]').locator('#state')).toHaveText('Ready');
+ const a=page.frames().find(f=>f.url().endsWith('dataos-editor-child.html'));
+ const box=page.locator('section').filter({has:page.getByRole('heading',{name:'fixture-a',exact:true})});
+ await a.evaluate(()=>window.editorProbe.getStore().getState().setValue('id','wrong-id'));
+ await a.getByRole('button',{name:'Return candidate for review'}).click();
+ await expect(box.locator('output')).toHaveText('Rejected: identity');
+ await a.evaluate(()=>window.editorProbe.getStore().getState().setYaml('schema: ['));
+ await a.getByRole('button',{name:'Return candidate for review'}).click();
+ await expect(a.locator('#state')).toHaveText('Invalid document; not sent');
+ await expect(box.getByRole('button',{name:'Apply local candidate'})).toBeDisabled();
+});

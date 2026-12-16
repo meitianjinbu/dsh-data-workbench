@@ -1,0 +1,34 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Scoped editor fixture</title><style>html,body,#editor{height:100%;margin:0}#editor{height:calc(100% - 32px)}</style></head><body><button id="return">Return candidate for review</button><output id="state"></output><div id="editor"></div><script type="module">
+import {init} from './src/embed.jsx';
+import {parseDocument} from 'yaml';
+let instance,scope;
+const parentOrigin=location.origin; // Synthetic same-origin fixture ONLY, not a production security boundary.
+function safeJson(value,depth=0){
+ if(depth>100)throw Error('NESTING');
+ if(value===null||typeof value==='string'||typeof value==='boolean'||typeof value==='number'&&Number.isFinite(value))return;
+ if(Array.isArray(value)){for(const item of value)safeJson(item,depth+1);return}
+ if(value&&Object.getPrototypeOf(value)===Object.prototype){for(const item of Object.values(value))safeJson(item,depth+1);return}
+ throw Error('NOT_JSON');
+}
+function submit(){
+ if(!instance||!scope)return;
+ try{
+  const doc=parseDocument(instance.getYaml(),{uniqueKeys:true});
+  if(doc.errors.length||doc.warnings.length)throw Error('INVALID_YAML');
+  const value=doc.toJS({maxAliasCount:0});safeJson(value);
+  parent.postMessage({kind:'dataos-editor-candidate-v1',channel:scope.channel,snapshot:scope.snapshot,documentJson:JSON.stringify(value)},parentOrigin);
+  document.querySelector('#state').textContent='Sent for review';
+ }catch{document.querySelector('#state').textContent='Invalid document; not sent'}
+}
+window.addEventListener('message',event=>{
+ if(event.source!==parent||event.origin!==parentOrigin||instance)return;
+ const m=event.data;
+ if(m?.kind!=='dataos-editor-open-v1'||typeof m.channel!=='string'||typeof m.snapshot!=='string'||typeof m.documentJson!=='string')return;
+ scope=m;
+ instance=init({container:'#editor',mode:'EMBEDDED',locale:'en',yaml:m.documentJson,persistence:'none',showDelete:false,ai:{enabled:false},tests:{enabled:false},showPreview:false,odcsVersions:[{version:'v3.2.0',schema:'/dataos-odcs-schema.json',default:true}],availableViews:['form','diagram','yaml'],onSave:()=>{submit();return false}});
+ window.editorProbe=instance;
+ document.querySelector('#state').textContent='Ready';
+});
+document.querySelector('#return').addEventListener('click',submit);
+parent.postMessage({kind:'dataos-editor-ready-v1'},parentOrigin);
+</script></body></html>

@@ -184,7 +184,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   const visible = fields.filter(x => [x.name, x.object, String(x.field.description ?? '')].some(s => s.toLowerCase().includes(filter.toLowerCase())))
   return <section aria-label="授权端口契约" style={{ overflow: 'auto', padding: 12, height: '100%' }}>
     <header style={{display:'grid',gap:8,marginBottom:12}}><div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}><Tag tone="neutral">Contract Studio</Tag><Tag tone={dirty?'warning':'success'}>{dirty?'候选草稿':'发布基线'}</Tag></div><h2 style={{margin:0}}>{view.productName} / {view.port.id}</h2><div>{view.contractRef.id} · {view.contractRef.version}</div><small>已发布元数据 · 不授予数据访问权限</small></header>
-    <nav aria-label="契约生命周期视图" style={{display:'flex',gap:4,flexWrap:'wrap',marginBottom:12}}>{lifecycleViews.map(item=><Button key={item.id} size="sm" variant={activeLifecycle===item.id?'outline':'ghost'} aria-pressed={activeLifecycle===item.id} disabled={!!fieldEdit&&activeLifecycle!==item.id} onClick={()=>{if(item.id!==activeLifecycle)select(item.id==='design'?'structure':item.id)}}>{item.label}</Button>)}</nav>
+    <nav aria-label="契约生命周期视图" style={{display:'flex',gap:4,flexWrap:'wrap',marginBottom:12}}>{lifecycleViews.map(item=><Button key={item.id} size="sm" variant={activeLifecycle===item.id?'outline':'ghost'} aria-pressed={activeLifecycle===item.id} disabled={!!fieldEdit&&activeLifecycle!==item.id} onClick={()=>{if(item.id!==activeLifecycle||section==='review')select(item.id==='design'?'structure':item.id)}}>{item.label}</Button>)}</nav>
     {activeLifecycle==='design'&&<nav aria-label="契约设计视图" style={{display:'flex',gap:4,flexWrap:'wrap',marginBottom:10}}>{(Object.keys(labels) as DesignSection[]).map(key=><Button size="sm" variant={section===key?'outline':'ghost'} key={key} aria-pressed={section===key} disabled={!!fieldEdit&&section!==key} onClick={()=>select(key)}>{labels[key]}</Button>)}</nav>}
     <div aria-label="编辑工作流" style={{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap',marginBottom:12}}>
       <Tag tone="neutral">{fields.length} 字段</Tag><Tag tone="neutral">{quality.length} 质量规则</Tag><Tag tone="neutral">{sla.length} SLA</Tag>
@@ -193,7 +193,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
     </div>
     {workspaceTools}
     {(section==='overview'||section==='verification'||section==='evolution'||section==='consumption')&&<LifecyclePanel section={section} state={lifecycle} onDesign={()=>select('structure')} onReview={()=>select('review')} onVerification={()=>select('verification')}/>}
-    {section==='review'&&<div style={{marginBottom:8}}><Button size="sm" variant="ghost" onClick={()=>select('evolution')}>返回版本演进</Button></div>
+    {section==='review'&&<div style={{marginBottom:8}}><Button size="sm" variant="ghost" onClick={()=>select('evolution')}>返回版本演进</Button></div>}
     {!projected && <p role="alert">当前 JSON 无效或身份发生变化。仅显示发布基线；请在候选审阅中修复。</p>}
     {section==='structure' && error && <p role="alert">{error}</p>}
     {navigationSuggestion && <div role="status" style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
