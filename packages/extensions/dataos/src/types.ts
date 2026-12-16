@@ -19,9 +19,22 @@ export type CandidateResult =
   | { status: 'invalid'; code: string; issues: { path: string; keyword: string }[]; authorized: false }
   | { status: 'unavailable'; authorized: false }
 
+export interface SaveCandidateRequest extends CandidateRequest {
+  candidateHash: string
+  expectedRevision: number
+  commandId: string
+  idempotencyKey: string
+}
+export type SaveCandidateResult =
+  | { status: 'CANDIDATE'; id: string; contentHash: string; candidateHash: string; aggregateRevision: number; authorized: false }
+  | { status: 'unavailable'; authorized: false }
+export type CandidateRevisionResult = { status: 'available'; revision: number } | { status: 'unavailable' }
+
 /** Host composition only; credentials never cross the wire. */
 export interface DataOSRemoteAuthority {
   lease(peer: PeerScope): { context: object; signal: AbortSignal } | undefined
+  candidateRevision(context: object, request: PortRequest, signal: AbortSignal): Promise<CandidateRevisionResult>
+  saveCandidate(context: object, request: SaveCandidateRequest, signal: AbortSignal): Promise<SaveCandidateResult>
   validateCandidate(context: object, request: CandidateRequest, signal: AbortSignal): Promise<CandidateResult>
   readPort(context: object, request: PortRequest, signal: AbortSignal): Promise<PortFrame>
 }
