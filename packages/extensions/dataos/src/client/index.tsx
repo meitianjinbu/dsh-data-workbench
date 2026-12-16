@@ -7,6 +7,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-browser/client'
 import { DeclaredRelations } from './DeclaredRelations.tsx'
 import { NativeWorkspaceTools } from './NativeWorkspaceTools.tsx'
+import { ProductPortToolView } from './ProductPortToolView.tsx'
+import type { PortResultReference } from './port-result-reference.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { CandidateRequest, CandidateResult, PortRequest, CandidateRevisionResult, SaveCandidateRequest, SaveCandidateResult, CandidateRecoveryRequest, CandidateRecoveryResult } from '../types.ts'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -68,6 +70,12 @@ function PortBody({ useTabInfo, useResource, sessionId, validate, revision, save
 }
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.resources.register(portProvider(ctx.remote.dataos)), 'dataos: native port provider')
+  ctx.slots.inject('tool.call.toolview',()=>ctx.slots.register({
+    name:'tool.call.toolview',key:'product_port_resolve',
+    inject:sessionId=>({openPort:(reference:PortResultReference,view:'contract'|'relations')=>{
+      ctx.sidebarRight.openResourceIn(sessionId,reference.address,{kind:view==='contract'?contractKind:relationsKind})
+    }}),
+  },ProductPortToolView))
   ctx.effect(() => ctx.sidebarRightTabs.register({
     id, kind: contractKind, keepMounted: true, patterns: ['dsh-resource://dataos-port/**'],
     canOpen: address => parsePortAddress(address) !== undefined,
