@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { candidateDiff, inspectContract, type Change, type PortView, type RuleView } from './contract-view.ts'
+import { verifyRecoveredCandidate } from './candidate-recovery.ts'
 import { prepareCandidateSave, matchesReceipt } from './candidate-save.ts'
-import type { CandidateResult, PortRequest, CandidateRevisionResult, SaveCandidateRequest, SaveCandidateResult } from '../types.ts'
+import type { CandidateResult, PortRequest, CandidateRevisionResult, SaveCandidateRequest, SaveCandidateResult, CandidateRecoveryResult } from '../types.ts'
 type Section = 'structure' | 'quality' | 'sla' | 'context' | 'native' | 'review'
 const labels: Record<Section, string> = { structure: '结构与语义', quality: '质量规则', sla: '服务等级', context: 'Context', native: '原生文档', review: '本地候选审阅' }
 function Rules({ items }: { items: RuleView[] }) {
   return items.length ? <ul>{items.map(item => <li key={item.pointer}><code>{item.pointer}</code><pre>{JSON.stringify(item.rule, null, 2)}</pre></li>)}</ul> : <p>未声明相关规则</p>
 }
-export function ContractWorkspace({ view, port, validate, revision, save }: {
+export function ContractWorkspace({ view, port, validate, revision, save, recover }: {
   view: PortView; port: PortRequest
   validate: (json: string, signal: AbortSignal) => Promise<CandidateResult>
   revision: (signal: AbortSignal) => Promise<CandidateRevisionResult>
   save: (request: SaveCandidateRequest, signal: AbortSignal) => Promise<SaveCandidateResult>
+  recover: (id: string, signal: AbortSignal) => Promise<CandidateRecoveryResult>
 }) {
   const [section, select] = useState<Section>('structure')
   const [filter, setFilter] = useState('')
@@ -24,9 +26,12 @@ export function ContractWorkspace({ view, port, validate, revision, save }: {
   const [saveError, setSaveError] = useState('')
   const command = useRef<SaveCandidateRequest | undefined>(undefined)
   const savePending = useRef<AbortController | undefined>(undefined)
+  const [recoveryId, setRecoveryId] = useState('')
+  const [recovering, setRecovering] = useState(false)
+  const recoveryPending = useRef<AbortController | undefined>(undefined)
   const [checking, setChecking] = useState(false)
   const pending = useRef<AbortController | undefined>(undefined)
-  useEffect(() => () => { pending.current?.abort(); savePending.current?.abort() }, [])
+  useEffect(() => () => { pending.current?.abort(); savePending.current?.abort(); recoveryPending.current?.abort() }, [])
   function resetValidation() {
     pending.current?.abort()
     pending.current = undefined
@@ -77,6 +82,29 @@ export function ContractWorkspace({ view, port, validate, revision, save }: {
       if (savePending.current === controller) { savePending.current = undefined; setSaving(false) }
     }
   }
+  async function restoreCandidate() {
+    if (command.current || saving || recoveryPending.current || !recoveryId.trim()) return
+    if (draft !== JSON.stringify(view.contract, null, 2)) { setSaveError('请先保留或恢复当前草稿，避免覆盖未保存编辑。'); return }
+    const controller = new AbortController()
+    recoveryPending.current = controller
+    setRecovering(true)
+    setSaveError('')
+    try {
+      const id = recoveryId.trim()
+      const result = await recover(id, controller.signal)
+      const restored = await verifyRecoveredCandidate(result, port, id, view.contractRef.contentHash, view.contract)
+      if (controller.signal.aborted || recoveryPending.current !== controller) return
+      if (!restored) { setSaveError('候选不可用或基线不匹配'); return }
+      resetValidation()
+      setDraft(restored)
+      setChanges(candidateDiff(view.contract, JSON.parse(restored)))
+      setAccepted(false)
+      setReceipt(undefined)
+    } catch { if (!controller.signal.aborted) setSaveError('候选恢复失败') }
+    finally {
+      if (recoveryPending.current === controller) { recoveryPending.current = undefined; setRecovering(false) }
+    }
+  }
   const [accepted, setAccepted] = useState(false)
   const [error, setError] = useState('')
   const { fields, quality, sla } = useMemo(() => inspectContract(view.contract), [view.contract])
@@ -89,7 +117,7 @@ export function ContractWorkspace({ view, port, validate, revision, save }: {
     {section === 'sla' && <Rules items={sla} />}
     {section === 'context' && <pre>{JSON.stringify(view.contract.context ?? null, null, 2)}</pre>}
     {section === 'native' && <pre>{JSON.stringify(view.contract, null, 2)}</pre>}
-    {section === 'review' && <><p>候选仅保存到当前项目，不发布。结构校验不代表业务审核或变更授权。</p><label>候选 JSON<textarea disabled={saving || command.current !== undefined} rows={18} style={{ width: '100%' }} value={draft} onChange={e => { resetValidation(); setDraft(e.target.value); setChanges(undefined); setAccepted(false); setError('') }} /></label>
+    {section === 'review' && <><label>已保存候选 ID<input disabled={recovering || saving} value={recoveryId} onChange={e => setRecoveryId(e.target.value)} /></label><button disabled={recovering || saving || checking || command.current !== undefined || !recoveryId.trim()} onClick={() => void restoreCandidate()}>{recovering ? '恢复中…' : '恢复已保存候选'}</button><p>候选仅保存到当前项目，不发布。结构校验不代表业务审核或变更授权。</p><label>候选 JSON<textarea disabled={recovering || saving || command.current !== undefined} rows={18} style={{ width: '100%' }} value={draft} onChange={e => { resetValidation(); setDraft(e.target.value); setChanges(undefined); setAccepted(false); setError('') }} /></label>
       <button disabled={saving || command.current !== undefined} onClick={() => { try { setChanges(candidateDiff(view.contract, JSON.parse(draft))); setError(''); setAccepted(false) } catch (e) { setChanges(undefined); setError(e instanceof Error ? e.message : 'INVALID_CANDIDATE') } }}>比较候选</button>
       {error && <p role="alert">{error}</p>}
       {changes && <><p>{changes.length} 项结构差异</p><ul>{changes.map(change => <li key={change.path}><code>{change.path}</code> · {change.kind}<pre>{JSON.stringify({ before: change.before, after: change.after }, null, 2)}</pre></li>)}</ul><button disabled={checking || saving || command.current !== undefined} onClick={() => void checkCandidate()}>{checking ? '校验中…' : 'Host 标准校验'}</button><button disabled={checking || saving || command.current !== undefined || validation?.status !== 'valid'} onClick={() => setAccepted(true)}>接受为本地候选</button></>}
