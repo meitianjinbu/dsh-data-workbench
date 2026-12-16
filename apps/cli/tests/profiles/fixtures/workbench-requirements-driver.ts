@@ -7,6 +7,7 @@ import {createSqliteReviewGateway} from '../../../../../workbench/requirements/s
 import {createDataOSAuthority} from '../../../../../workbench/requirements/src/dataos-authority.ts'
 import {createScopedAgentAnalysis} from '../../../../../workbench/requirements/src/dataos-scoped-agent-analysis.ts'
 import {seedFixtureNativeProducts,authorizeFixtureProductMetadata} from '../../../../../workbench/requirements/src/fixture-native-products.mjs'
+import {readAnalysisFrame} from '../../../../../workbench/requirements/src/dataos-analysis-reader.ts'
 import {readPortFrame} from '../../../../../workbench/requirements/src/dataos-port-reader.ts'
 import {validatePortCandidate} from '../../../../../workbench/requirements/src/dataos-candidate.ts'
 import {nativeDocumentHash} from '../../../../../workbench/requirements/src/native-contracts.mjs'
@@ -87,7 +88,7 @@ async function candidateProbe(draft:unknown,mode:'save'|'reopen',sessionId?:stri
 }
 
 try {
-  if(phase==='scoped-agent-product-reuse'){
+  if(phase==='scoped-agent-product-reuse'||phase==='scoped-agent-collaboration'){
     // Explicit trusted test composition; no legacy LOCAL_FIXTURE principal or
     // browser-provided actor/session fields. Use the actual root Agent object.
     const path=process.env.WORKBENCH_SCOPED_DB
@@ -120,6 +121,56 @@ try {
       }
       const deniedUnbound=await invokeUnbound()
       if(!deniedUnbound)throw Error('Direct tool call without actual Agent accepted')
+      if(phase==='scoped-agent-collaboration'){
+        const bpLease=authority.lease(peer)
+        if(!bpLease)throw Error('Missing recovery authorization')
+        const calls:string[]=[]
+        const turn=await runFixtureTurn(ctx,{task:'Investigate local-demand, identify the unresolved business scope and request the business choice. Do not assume the answer.',onEvent(_id,event){
+          if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
+        }})
+        const q=await gateway.getCollaboration(businessContext,{requestId:'scoped-review'})
+        if(turn.sessionId!==agent.session.id||q.status!=='OPEN')throw Error('Missing bound business request')
+        const before=await readAnalysisFrame(gateway,bpLease.context,turn.sessionId,bpLease.signal)
+        const receiver=createNativeResumeReceiver({agents:ctx.agents,sessions:ctx.sessions,resumeOptions:async()=>{throw Error('Explicit live grant required')},retainHandle:()=>{throw Error('Unexpected resume')}})
+        const host=createCollaborationResumeHost({gateway,bpContext:bpLease.context,deliver:async(event,{signal}){
+          // Reuse the same exact work/Agent authorization; never adopt a
+          // different session or infer a grant from a persisted outbox row.
+          if(event.sessionId!==agent.session.id)throw Error('SESSION_BINDING_CONFLICT')
+          const execution=await scoped.dependencies.resolveExecution!({agent,signal:signal??bpLease.signal,demandId:event.demandId})
+          if(!execution)throw Error('FORBIDDEN')
+          const result=await receiver(event,{context:bpLease.context,signal:execution.signal})
+          execution.signal.throwIfAborted()
+          return result
+        }})
+        try{
+          const input={requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Sales CRM accounts',commandId:'scoped-answer',idempotencyKey:'scoped-answer'}
+          const denied=async(context:unknown,request:unknown,code:string)=>{
+            try{await gateway.answerCollaboration(context,request)}catch(error){return (error as {code?:string}).code===code||(error as Error).message===code}
+            return false
+          }
+          const deniedRole=await denied(bpContext,input,'FORBIDDEN')
+          const deniedStale=await denied(businessContext,{...input,subjectHash:'stale'},'STALE_CONFIRMATION')
+          if(!deniedRole||!deniedStale)throw Error('Invalid business answer admitted')
+          // Answer commits even if the BP Agent loses its grant before delivery.
+          release()
+          const answer=await host.answer(businessContext,input)
+          const pending=await gateway.pendingResumeEvents(bpLease.context,{demandId})
+          const answered=await readAnalysisFrame(gateway,bpLease.context,turn.sessionId,bpLease.signal)
+          if(pending.length!==1)throw Error('Expected pending durable answer event')
+          const rebind=scoped.bindAgent(agent,peer)
+          try{
+            const recovery=await host.start()
+            const replay=await host.start()
+            const draft=await gateway.getAgreementDraft(bpLease.context,{demandId,revision:1})
+            const after=await readAnalysisFrame(gateway,bpLease.context,turn.sessionId,bpLease.signal)
+            const history=await agent.session.readEvents()
+            const resumeMarkers=history.filter(event=>event.type==='user/message'&&event.data.id==='workbench-resume:'+pending[0]!.eventId).length
+            const afterCalls=history.filter(event=>event.type==='assistant/message').flatMap(event=>event.data.message.content).filter(block=>block.type==='tool-call').map(block=>block.name)
+            if((await gateway.pendingResumeEvents(bpLease.context,{demandId})).length!==0)throw Error('Resume receipt missing')
+            process.stdout.write('WORKBENCH_SCOPED_COLLABORATION '+JSON.stringify({calls,afterCalls,before,answered,after,answer,recovery,replay,draft,resumeMarkers,deniedRole,deniedStale,sessionId:turn.sessionId})+'\n')
+          }finally{rebind()}
+        }finally{await host.close()}
+      }else{
       const calls:string[]=[]
       const turn=await runFixtureTurn(ctx,{task:'Investigate local-demand, assess published CRM renewal data product, and save a provisional reuse proposal only.',onEvent(_id,event){
         if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
@@ -136,6 +187,7 @@ try {
       if(!deniedRevoked)throw Error('Revoked Agent grant accepted')
       release()
       process.stdout.write('WORKBENCH_SCOPED_AGENT '+JSON.stringify({calls,draft,persisted,sessionId:turn.sessionId,deniedUnbound,deniedRevoked,authorized:false})+'\n')
+      }
     }finally{authority.close();gateway.close()}
   }else if(phase){
     // Fail on the missing registered capability, rather than a missing module.

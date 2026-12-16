@@ -93,3 +93,14 @@ test('host commits answer before wake; failed wake does not undo answer',async()
  assert.equal(answerCalls,1)
  await host.close()
 })
+
+test('cancelled delivery cannot acknowledge even if receiver reports durable success',async()=>{
+ const controller=new AbortController()
+ let pending=true
+ const event={eventId:'e1',sessionId:'s1',demandId:'d1'}
+ const gateway={pendingResumeEvents:async()=>pending?[event]:[],getDemandSession:async()=>({sessionId:'s1'}),acknowledgeResume:async()=>{pending=false}}
+ const dispatch=createResumeDispatcher({gateway,deliver:async e=>{controller.abort();return {...e,durable:true}}})
+ await assert.rejects(dispatch({},'d1',controller.signal),{name:'AbortError'})
+ assert.equal(pending,true)
+ assert.deepEqual(await dispatch({},'d1'),{acknowledged:1})
+})

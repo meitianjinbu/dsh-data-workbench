@@ -19,6 +19,7 @@ export function createResumeDispatcher({gateway,deliver}){
     signal?.throwIfAborted()
     const result=await deliver(Object.freeze({...event}),{context,signal})
     if(result?.eventId!==event.eventId||result?.sessionId!==event.sessionId||result?.durable!==true)throw Error('RESUME_NOT_CONFIRMED')
+    signal?.throwIfAborted()
     await gateway.acknowledgeResume(context,{demandId,eventId:event.eventId,sessionId:event.sessionId})
     acknowledged++
    }finally{active.delete(event.eventId)}

@@ -528,3 +528,28 @@ it('N02 native scoped Agent uses exact bound work and saves only a candidate',as
   expect(proof.persisted).toEqual(proof.draft)
  }finally{await rm(dir,{recursive:true,force:true})}
 },110000)
+
+it('N03 native scoped Agent collaboration survives a revoked grant and resumes from persisted business answer',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-scoped-collaboration-'))
+ try{
+  const patch=join(dir,'scoped.patch.yml')
+  await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-requirement-diagnostics',name:subjectPlugin},{id:'workbench-mock-llm',name:agentMock}]},{id:'fixture-root-agent',config:{provider:'workbench-mock',model:'workbench-mock',cwd:dir}}]))
+  const {stdout,stderr}=await runLoaderSmoke({label:'workbench-scoped-collaboration',tempDirPrefix:'workbench-scoped-collab-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,'scoped-agent-collaboration'],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_SCOPED_COLLABORATION:'1',WORKBENCH_SCOPED_DB:join(dir,'requirements.db')}})
+  expect(stdout+'\n'+stderr).not.toMatch(/typert-loader[^\n]*(?:failed to register|AggregateError|failed:|ERR_MODULE_NOT_FOUND)/i)
+  const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_SCOPED_COLLABORATION '))
+  expect(line).toBeDefined()
+  const proof=JSON.parse(line!.slice('WORKBENCH_SCOPED_COLLABORATION '.length))
+  expect(proof).toMatchObject({
+   calls:['demand_load_state','intent_save_draft','issue_report','collaboration_request'],
+   afterCalls:['demand_load_state','intent_save_draft','issue_report','collaboration_request','demand_load_state','agreement_save_draft'],
+   before:{status:'available',analysis:{issues:[{id:'scope',status:'WAITING_DECISION'}],collaboration:[{id:'scoped-review',status:'OPEN'}]}},
+   answered:{status:'available',analysis:{issues:[{id:'scope',status:'INVESTIGATING'}],collaboration:[{id:'scoped-review',status:'ANSWERED'}]}},
+   answer:{answer:{status:'ANSWERED',authorized:false},recovery:{acknowledged:0,failedDemandIds:['local-demand']}},
+   recovery:{acknowledged:1,failedDemandIds:[]},replay:{acknowledged:0},resumeMarkers:1,deniedRole:true,deniedStale:true,
+   draft:{status:'DRAFT',authorized:false,components:[{specification:{scope:'Sales CRM accounts'}}]},
+   after:{status:'available',analysis:{issues:[{status:'INVESTIGATING'}],collaboration:[{status:'ANSWERED'}],authorized:false}},sessionId:expect.any(String)
+  })
+  expect(proof.after.analysis.revision).toBeGreaterThan(proof.answered.analysis.revision)
+  expect(JSON.stringify(proof.after)).not.toContain('Sales CRM accounts')
+ }finally{await rm(dir,{recursive:true,force:true})}
+},110000)

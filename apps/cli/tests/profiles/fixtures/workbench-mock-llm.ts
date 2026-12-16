@@ -50,9 +50,47 @@ class WorkbenchMockAdapter extends LlmAdapter {
       const result=toolResult?.content.filter(b=>b.type==='text').map(b=>b.text).join('')
       const value=result?JSON.parse(result):null
       let name:string|undefined
+      let callSuffix=''
       let args:object={}
       const demandId='local-demand'
-      if(process.env.WORKBENCH_PRODUCT_REUSE==='1'){
+      if(process.env.WORKBENCH_SCOPED_COLLABORATION==='1'){
+        const command=(id:string,expectedRevision:number,fields:object)=>({demandId,requestJson:JSON.stringify({commandId:id,idempotencyKey:id,expectedRevision,...fields})})
+        const previous=(id:string)=>{
+          const msg=options.messages.findLast(m=>m.role==='tool'&&m.toolCallId===id)
+          if(!msg||msg.role!=='tool'||msg.isError)throw Error('Missing scoped collaboration result '+id)
+          return JSON.parse(msg.content.filter(b=>b.type==='text').map(b=>b.text).join(''))
+        }
+        if(toolResult?.isError)throw Error('Scoped collaboration tool failed: '+result)
+        switch(toolResult?.toolCallId){
+          case undefined:
+            name='demand_load_state';args={demandId}
+            if(last?.role==='user'&&last.source?.kind.startsWith('workbench-resume:'))callSuffix=':resume'
+            break
+          case 'bp-demand_load_state':
+            if(value.collaboration.length||value.intent!==null)throw Error('Unexpected initial scope')
+            name='intent_save_draft';args=command('scoped-intent',value.demand.revision,{intent:{goal:'Monthly renewal',consumptionRequirements:[{scenario:'BI review'}]}})
+            break
+          case 'bp-intent_save_draft':
+            name='issue_report';args=command('scoped-issue',previous('bp-demand_load_state').demand.revision+1,{issueId:'scope',question:'Which renewal population: Sales CRM accounts or Finance billing entities?',intentRevision:value.revision,intentHash:value.contentHash})
+            break
+          case 'bp-issue_report':
+            name='collaboration_request';args=command('scoped-request',previous('bp-demand_load_state').demand.revision+2,{issueId:'scope',requestId:'scoped-review',targetRole:'BUSINESS',reason:'Business must choose the consumption population'})
+            break
+          case 'bp-collaboration_request':
+            if(value.status!=='OPEN'||value.authorized!==false)throw Error('Expected durable collaboration wait')
+            break
+          case 'bp-demand_load_state:resume':{
+            const answer=value.collaboration.find((q:{id:string;status:string})=>q.id==='scoped-review'&&q.status==='ANSWERED')?.response?.answer
+            if(typeof answer!=='string'||!answer||value.issues.find((i:{id:string})=>i.id==='scope')?.status!=='INVESTIGATING')throw Error('Missing current authorized business answer')
+            name='agreement_save_draft';args=command('scoped-draft-after-answer',value.demand.revision,{intentRevision:value.intent.revision,intentHash:value.intent.contentHash,components:[{id:'bi',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{month:'required',scope:answer}}]})
+            break
+          }
+          case 'bp-agreement_save_draft':
+            if(value.authorized!==false||value.status!=='DRAFT')throw Error('Invalid candidate')
+            break
+          default:throw Error('Unexpected scoped collaboration tool '+toolResult?.toolCallId)
+        }
+      }else if(process.env.WORKBENCH_PRODUCT_REUSE==='1'){
         const sequence=['demand_load_state','intent_save_draft','product_discover','product_port_resolve','agreement_save_draft']
         const step=toolResult?sequence.findIndex(n=>'bp-'+n===toolResult.toolCallId)+1:0
         if(toolResult&&(step===0||toolResult.isError))throw Error('Unexpected product reuse tool result: '+result)
@@ -199,7 +237,7 @@ class WorkbenchMockAdapter extends LlmAdapter {
       }
       if(name){
         const artifactSuffix=name==='domain_artifact_save'?':'+(JSON.parse((args as {requestJson:string}).requestJson).commandId as string).slice('formal-'.length):''
-        const id=brandString<ToolCallId>('bp-'+name+artifactSuffix+(name==='issue_report'&&JSON.stringify(args).includes('investigation-scope')?':scope':name==='verification_execute'&&JSON.stringify(args).includes('investigation-corrected')?':corrected':name==='demand_load_state'&&process.env.WORKBENCH_EXPLICIT_SCOPE==='1'&&options.messages.some(m=>m.role==='tool'&&m.toolCallId==='bp-verification_execute:corrected')?':final':''))
+        const id=brandString<ToolCallId>('bp-'+name+callSuffix+artifactSuffix+(name==='issue_report'&&JSON.stringify(args).includes('investigation-scope')?':scope':name==='verification_execute'&&JSON.stringify(args).includes('investigation-corrected')?':corrected':name==='demand_load_state'&&process.env.WORKBENCH_EXPLICIT_SCOPE==='1'&&options.messages.some(m=>m.role==='tool'&&m.toolCallId==='bp-verification_execute:corrected')?':final':''))
         const argumentsDelta=JSON.stringify(args)
         yield {type:'block-start',index:0,blockType:'tool-call'}
         yield {type:'tool-call-delta',index:0,id,name,argumentsDelta}
@@ -208,7 +246,7 @@ class WorkbenchMockAdapter extends LlmAdapter {
         yield {type:'finish',reason:{kind:'tool-calls'}}
         return
       }
-      if(!value||value.authorized!==false||(!Array.isArray(value.packages)&&!value.demand&&!(process.env.WORKBENCH_INVESTIGATION==='1'&&value.status==='OPEN')))throw Error('Unexpected BP draft result')
+      if(!value||value.authorized!==false||(!Array.isArray(value.packages)&&!value.demand&&!((process.env.WORKBENCH_INVESTIGATION==='1'||process.env.WORKBENCH_SCOPED_COLLABORATION==='1')&&value.status==='OPEN')))throw Error('Unexpected BP draft result')
     }
     if (toolResult === undefined) {
       const reasoning = 'Inspecting the task before the tool call.'

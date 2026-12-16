@@ -36,3 +36,17 @@ test('claimed message is admitted at idle boundary before durable confirmation',
  await receive(event)
  assert.equal(deliveries,1)
 })
+
+test('revocation during native delivery leaves the durable event retryable without duplicate input',async()=>{
+ const events=[]
+ const controller=new AbortController()
+ let delivered=0,flushes=0
+ const agent={id:'s1',session:{id:'s1',snapshotEvents:()=>events},inbox:{nextTurn:[],nextStep:[]},
+  whenIdle:async()=>{},followup:m=>{delivered++;events.push({type:'user/message',data:m})}}
+ const receiver=createNativeResumeReceiver({agents:{get:()=>agent},sessions:{flush:async()=>{if(++flushes===1)controller.abort();return true}},resumeOptions:async()=>({}),retainHandle:()=>{}})
+ const event={eventId:'e1',sessionId:'s1',demandId:'d1'}
+ await assert.rejects(receiver(event,{signal:controller.signal}),{name:'AbortError'})
+ assert.equal(delivered,1)
+ assert.equal((await receiver(event)).durable,true)
+ assert.equal(delivered,1)
+})
