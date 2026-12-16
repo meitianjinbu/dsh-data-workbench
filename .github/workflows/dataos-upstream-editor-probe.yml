@@ -53,6 +53,19 @@ jobs:
             sleep 1
           done
           npx playwright test tests/dataos-isolation.spec.js tests/dataos-bridge.spec.js
+      - name: Build pinned upstream deployment assets
+        working-directory: upstream-editor
+        run: |
+          npm run build
+          cp "$GITHUB_WORKSPACE/workbench/ux-spike/editor-integration/deploy/"* dist/
+          cp "$GITHUB_WORKSPACE/workbench/requirements/standards/odcs/3.2.0/schema.json" dist/dataos-odcs-schema.json
+          cp LICENSE dist/UPSTREAM-LICENSE.txt
+          test -f dist/datacontract-editor.es.js
+          test -f dist/bridge.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dataos-editor-deployment-assets
+          path: upstream-editor/dist/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

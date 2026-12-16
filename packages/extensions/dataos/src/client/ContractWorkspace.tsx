@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, Input, JsonTree, DiffBlock, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { applyFieldOperation, fieldParents, fieldValues, projectDraft, type FieldOperation } from './field-editor.ts'
 import { SchemaFieldForm } from './SchemaFieldForm.tsx'
+import { EmbeddedContractEditor } from './EmbeddedContractEditor.tsx'
+import { editorEndpoint } from './editor-endpoint.ts'
 import { lifecycleProjection } from './lifecycle-projection.ts'
 import { LifecyclePanel, lifecycleViews, type LifecycleView } from './LifecyclePanel.tsx'
 import { DeclaredRelations } from './DeclaredRelations.tsx'
@@ -38,6 +40,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   const [fieldEdit, setFieldEdit] = useState<{observed:string; operation:FieldOperation}>()
   const [history, setHistory] = useState(() => createEditHistory(JSON.stringify(view.contract, null, 2)))
   const draft = history.present
+  const [editorSession,setEditorSession]=useState<{url:string;observed:string}>()
   const [newParent,setNewParent]=useState('')
   const [navigationSuggestion, setNavigationSuggestion] = useState<string>()
   const [focusedField, setFocusedField] = useState<string>()
@@ -144,6 +147,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   const dirty = draft !== history.baseline
   const lifecycle=lifecycleProjection(view,dirty,validation,receipt)
   const activeLifecycle=lifecycleOf(section)
+  const configuredEditor=editorEndpoint(view.editorUrl,window.location.origin)
   function changeDraft(next: string) {
     if (editLocked) return
     setFieldEdit(undefined)
@@ -181,6 +185,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
       setFieldEdit(undefined)
     } catch (cause) { setError(cause instanceof Error?cause.message:'字段操作失败') }
   }
+  if(editorSession)return <section aria-label="契约设计工作区" style={{padding:12,overflow:'auto',height:'100%'}}><h2 style={{margin:'0 0 10px'}}>{view.productName} / {view.contractRef.id}</h2><EmbeddedContractEditor url={editorSession.url} base={view.contract} observed={editorSession.observed} current={draft} onClose={()=>setEditorSession(undefined)} onApply={next=>{if(draft!==editorSession.observed||editLocked)return;changeDraft(next);setEditorSession(undefined);select('review');setChanges(candidateDiff(view.contract,JSON.parse(next)))}}/></section>
   const visible = fields.filter(x => [x.name, x.object, String(x.field.description ?? '')].some(s => s.toLowerCase().includes(filter.toLowerCase())))
   return <section aria-label="授权端口契约" style={{ overflow: 'auto', padding: 12, height: '100%' }}>
     <header style={{display:'grid',gap:8,marginBottom:12}}><div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}><Tag tone="neutral">Contract Studio</Tag><Tag tone={dirty?'warning':'success'}>{dirty?'候选草稿':'发布基线'}</Tag></div><h2 style={{margin:0}}>{view.productName} / {view.port.id}</h2><div>{view.contractRef.id} · {view.contractRef.version}</div><small>已发布元数据 · 不授予数据访问权限</small></header>
@@ -202,6 +207,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
       <Button type="button" onClick={() => setNavigationSuggestion(undefined)}>忽略</Button>
     </div>}
     {section === 'structure' && <>
+      {configuredEditor&&view.contract.apiVersion==='v3.2.0'&&<div style={{marginBottom:12}}><Button variant="primary" disabled={editLocked||checking||!!fieldEdit||!projected} onClick={()=>setEditorSession({url:configuredEditor.href,observed:draft})}>打开专业契约编辑器</Button><small style={{display:'block'}}>Form / Diagram / YAML · 返回候选后由 DataOS 审阅和校验</small></div>}
       <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',marginBottom:10}}>
         <Input aria-label="查找字段" placeholder="搜索对象、字段、业务描述" value={filter} onChange={e=>setFilter(e.target.value)}/>
         <label>新增字段到 <select value={newParent} disabled={editLocked||!projected||!!fieldEdit} onChange={e=>setNewParent(e.currentTarget.value)}><option value="">选择对象</option>{fieldParents(projected??view.contract).map(p=><option key={p.pointer} value={p.pointer}>{p.label}</option>)}</select></label>

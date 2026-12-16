@@ -8,6 +8,8 @@ export interface PortView {
   port: { id: string; description: string }
   contractRef: { id: string; version: string; contentHash: string }
   contract: RecordValue
+  /** Trusted deployment metadata, not part of the native contract. */
+  editorUrl?: string
 }
 export function canonical(value: unknown): string {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
@@ -31,7 +33,8 @@ export async function decodePortView(json: string, query: PortRequest): Promise<
         typeof ref.version !== 'string' || typeof ref.contentHash !== 'string' ||
         value.contract.id !== ref.id || value.contract.version !== ref.version || await hash(value.contract) !== ref.contentHash) return undefined
     return { productName: value.productName, port: { id: query.portId, description: value.port.description },
-      contractRef: { id: ref.id, version: ref.version, contentHash: ref.contentHash }, contract: value.contract }
+      contractRef: { id: ref.id, version: ref.version, contentHash: ref.contentHash }, contract: value.contract,
+      ...(typeof value.editorUrl==='string'?{editorUrl:value.editorUrl}:{}) }
   } catch { return undefined }
 }
 export interface FieldView { name: string; pointer: string; depth: number; object: string; field: RecordValue }

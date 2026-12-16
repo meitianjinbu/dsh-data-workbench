@@ -17,14 +17,21 @@ export const inject = ['typert']
 /** Programmatic configuration only; policy callbacks are trusted Host code. */
 export type HostOptions = Omit<GatewayOptions, 'authenticate'> & {
   readonly authorizeProductMetadata: NonNullable<GatewayOptions['authorizeProductMetadata']>
+  /** Explicit deployment opt-in to a dedicated, organization-controlled editor asset origin. */
+  readonly editorUrl?: string
 }
 export function apply(ctx: Context, options: HostOptions): void {
   if (!options || typeof options.authorizeProductMetadata !== 'function' || !options.path) {
     throw Error('DATAOS_HOST_POLICY_REQUIRED')
   }
+  const {editorUrl,...gatewayOptions}=options
+  if(editorUrl!==undefined){
+    const url=new URL(editorUrl)
+    if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash)throw Error('DATAOS_EDITOR_URL_INVALID')
+  }
   let sqlite: SqliteReviewGateway | undefined
   const authority = createDataOSAuthority(authenticate => {
-    sqlite = createSqliteReviewGateway({ ...options, authenticate })
+    sqlite = createSqliteReviewGateway({ ...gatewayOptions, authenticate })
     return sqlite
   })
   ctx.effect(() => () => { authority.close(); sqlite?.close() }, 'dataos: host authority lifetime')
@@ -80,7 +87,7 @@ export function apply(ctx: Context, options: HostOptions): void {
       } catch { return { status: 'unavailable', authorized: false } }
     },
     validateCandidate: (context, request, signal) => validatePortCandidate(authority.gateway, context, request, signal),
-    readPort: (context, request, signal) => readPortFrame(authority.gateway, context, request, signal),
+    readPort: (context, request, signal) => readPortFrame(authority.gateway, context, request, signal,editorUrl),
   })
   ctx.plugin(DataOSRemote)
 }

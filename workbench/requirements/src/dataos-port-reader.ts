@@ -7,7 +7,7 @@ type Gateway = Pick<SqliteReviewGateway, 'resolveDemandProductPort'>
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-export async function readPortFrame(gateway: Gateway, context: unknown, request: PortRequest, signal: AbortSignal): Promise<PortFrame> {
+export async function readPortFrame(gateway: Gateway, context: unknown, request: PortRequest, signal: AbortSignal, editorUrl?: string): Promise<PortFrame> {
   signal.throwIfAborted()
   if (context == null) return { status: 'unavailable' }
   try {
@@ -30,6 +30,7 @@ export async function readPortFrame(gateway: Gateway, context: unknown, request:
       port: { id: request.portId, description: product.portDescription }, productName: product.name,
       contractRef: { kind: ref.kind, domainId: ref.domainId, id: ref.id, version: ref.version, contentHash: ref.contentHash },
       contract, authorized: false, dataAccessGranted: false,
+      ...(editorUrl===undefined?{}:{editorUrl}),
     }) }
   } catch {
     signal.throwIfAborted()
