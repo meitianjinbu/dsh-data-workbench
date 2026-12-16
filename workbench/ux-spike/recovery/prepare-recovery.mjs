@@ -79,4 +79,5 @@ render=function(){
 `;
 // Bridge method is invoked as a callback: don't depend on a dynamic this.
 const safeBridge=bridge.replace('const current=this.read();','const current=window.dataosRecoveryGraph.read();');
-writeFileSync(join(dir,'index.html'),source.trimEnd().slice(0,-marker.length)+safeBridge+'</script><script type="module" src="./recovery-graph.mjs"></script></body></html>\n');
+const roleExperience=readFileSync(join(dir,'g2-role-experience.js'),'utf8');
+writeFileSync(join(dir,'index.html'),source.trimEnd().slice(0,-marker.length)+safeBridge+'\n'+roleExperience+'</script><script type="module" src="./recovery-graph.mjs"></script></body></html>\n');

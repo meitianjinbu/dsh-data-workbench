@@ -32,13 +32,13 @@ for(const id of Object.keys(names))test(id+' complete historical journey with re
  await click(page,'生成字段候选');await click(page,'纳入草稿');await click(page,'验证');await click(page,'运行夹具检查');await expect(page.getByRole('region',{name:'原生校验证据'})).toContainText('业务规则（夹具）PASS');await click(page,'BP 确认候选');
  expect(await page.evaluate(()=>cs().reviewed===cs().revision)).toBe(true);
  await click(page,'返回当前工作');await role(page,'business');await click(page,'确认承诺');
- await role(page,'dev');await click(page,'模拟实现 / 局部修复');await role(page,'business');await click(page,'运行夹具检查');
+ await role(page,'dev');await click(page,'模拟实现 / 局部修复');await role(page,'acceptance');await click(page,'运行夹具检查');
  expect(await page.evaluate(()=>fx.test)).toBe('FAIL');
  await role(page,'bp');await click(page,'定位受影响组件');
  expect(await page.evaluate(()=>fx.states[fc().bad]==='失效'&&fx.states.base==='通过')).toBe(true);
- await role(page,'dev');await click(page,'模拟实现 / 局部修复');await role(page,'business');await click(page,'运行夹具检查');
+ await role(page,'dev');await click(page,'模拟实现 / 局部修复');await role(page,'acceptance');await click(page,'运行夹具检查');
  expect(await page.evaluate(()=>fx.test)).toBe('PASS');
- await click(page,'确认可用');await role(page,'ops');await click(page,'模拟补救并核对观测');await role(page,'gov');await click(page,'确认适用范围');
+ await role(page,'business');await click(page,'确认可用');await role(page,'ops');await click(page,'模拟补救并核对观测');await role(page,'gov');await click(page,'确认适用范围');
  expect(await page.evaluate(()=>fx.knowledge&&fx.observed&&fx.consumed)).toBe(true);
  await page.locator('#nav').getByRole('button',{name:'产品与契约',exact:false}).click();
  await click(page,'生命周期');await click(page,'模拟发布当前版本');
@@ -114,5 +114,50 @@ test('late native validation cannot confirm another project or changed candidate
  await page.unroute('**/spike/recovery-validation');
  await click(page,'结构与语义');await click(page,'生成字段候选');await click(page,'纳入草稿');await click(page,'验证');await click(page,'运行夹具检查');
  await expect(page.getByRole('region',{name:'原生校验证据'})).toContainText('业务规则（夹具）PASS');
+ expect(errors).toEqual([]);
+});
+
+const g2Viewports=[[1366,768],[1440,900],[1920,1080]];
+const g2Roles=['business','bp','dev','acceptance','ops','gov'];
+const g2Heads=['我的业务工作','需求与承诺','研发工作','交付验证','运行保障','治理工作'];
+async function home(page){await page.locator('#nav').getByRole('button',{name:'我的工作',exact:true}).click()}
+for(const [width,height] of g2Viewports){
+ test('G2 baseline role homes '+width,async({page})=>{
+  await page.setViewportSize({width,height});await page.goto(url+'?g2-baseline=1');
+  for(const r of g2Roles.filter(r=>r!=='acceptance')){
+   await role(page,r);await page.locator('#nav').getByRole('button',{name:'我的工作',exact:false}).first().click();
+   await expect(page.locator('#content h1')).toBeVisible();
+   await page.screenshot({path:'recovery-g2-baseline-'+r+'-'+width+'.png'});
+  }
+ });
+ test('G2 role homes and project-independent global navigation '+width,async({page})=>{
+  const errors=await start(page);await page.setViewportSize({width,height});
+  for(const [i,r] of g2Roles.entries()){
+   await role(page,r);await home(page);
+   await expect(page.locator('#content h1')).toHaveText(g2Heads[i]);
+   const global=page.locator('#nav [data-g2-global]');
+   await expect(global.getByRole('button')).toHaveCount(5);
+   await expect(global).not.toContainText(/续约分析|实时订单|敏感客户/);
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+   await page.screenshot({path:'recovery-g2-'+r+'-'+width+'.png'});
+  }
+  expect(errors).toEqual([]);
+ });
+}
+test('G2 acceptance negative paths: wrong role, failed result, case isolation',async({page})=>{
+ const errors=await start(page);
+ await page.evaluate(()=>{recoveryProject('A01');fx.goal='独立检查';fx.route='extend';fx.answer='客户';fx.decision=true;fx.feas=true;fx.agreement=true;for(const [id] of fc().components)fx.states[id]='通过';fx.fixtureActual=fc().actual;render()});
+ await expect(button(page,'运行夹具检查')).toHaveCount(0);
+ await page.evaluate(()=>fxTest());expect(await page.evaluate(()=>fx.test)).toBe(null);
+ await role(page,'acceptance');await click(page,'运行夹具检查');
+ expect(await page.evaluate(()=>fx.test)).toBe('FAIL');
+ await expect(button(page,'确认可用')).toHaveCount(0);
+ await page.evaluate(()=>fxAccept());expect(await page.evaluate(()=>fx.consumed)).toBe(false);
+ await page.screenshot({path:'recovery-g2-acceptance-failed.png'});
+ await role(page,'business');await expect(button(page,'确认可用')).toHaveCount(0);
+ await page.evaluate(()=>fxAccept());expect(await page.evaluate(()=>fx.consumed)).toBe(false);
+ await home(page);await expect(page.locator('#nav [data-g2-global]')).not.toContainText('客户续约风险');
+ await page.evaluate(()=>{recoveryProject('A02');recoveryProject('A01')});
+ expect(await page.evaluate(()=>fx.test)).toBe('FAIL');
  expect(errors).toEqual([]);
 });
