@@ -47,3 +47,18 @@ export function verifyAcceptanceFixture(caseId,candidate){
   return {caseId,candidate,fixture:true,authorized:false,engine:'SQLite',scope:s.scope,expectedColumns:[...s.columns],actualColumns:columns,expectedRows:s.expected.length,actualRows:actual.length,columnsMatch,rowsMatch,pass:columnsMatch&&rowsMatch};
  }finally{db.close()}
 }
+
+export function recoveryAcceptanceMiddleware(req,res,next){
+ if(req.url!=='/spike/recovery-acceptance'||req.method!=='POST')return next();
+ let chunks=[],length=0,tooLarge=false;
+ req.on('data',chunk=>{length+=chunk.length;if(length>65536){tooLarge=true;chunks=[];}else if(!tooLarge)chunks.push(chunk);});
+ req.on('end',()=>{
+  res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','no-store');
+  try{
+   if(tooLarge)throw Error('TOO_LARGE');
+   const r=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+   if(!r||typeof r.binding!=='string'||!r.binding||r.binding.length>60000||!Number.isSafeInteger(r.attempt)||r.attempt<1)throw Error('INVALID_REQUEST');
+   res.end(JSON.stringify({...verifyAcceptanceFixture(r.caseId,r.candidate),binding:r.binding,attempt:r.attempt}));
+  }catch{res.statusCode=400;res.end(JSON.stringify({error:'ACCEPTANCE_REJECTED',authorized:false}));}
+ });
+}

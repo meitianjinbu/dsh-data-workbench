@@ -33,11 +33,11 @@ for(const id of Object.keys(names))test(id+' complete historical journey with re
  expect(await page.evaluate(()=>cs().reviewed===cs().revision)).toBe(true);
  await click(page,'返回当前工作');await role(page,'business');await click(page,'确认承诺');
  await role(page,'dev');await click(page,'模拟实现 / 局部修复');await role(page,'acceptance');await click(page,'运行夹具检查');
- expect(await page.evaluate(()=>fx.test)).toBe('FAIL');
+ await expect.poll(()=>page.evaluate(()=>fx.test)).toBe('FAIL');
  await role(page,'bp');await click(page,'定位受影响组件');
  expect(await page.evaluate(()=>fx.states[fc().bad]==='失效'&&fx.states.base==='通过')).toBe(true);
  await role(page,'dev');await click(page,'模拟实现 / 局部修复');await role(page,'acceptance');await click(page,'运行夹具检查');
- expect(await page.evaluate(()=>fx.test)).toBe('PASS');
+ await expect.poll(()=>page.evaluate(()=>fx.test)).toBe('PASS');
  await role(page,'business');await click(page,'确认可用');await role(page,'ops');await click(page,'模拟补救并核对观测');await role(page,'gov');await click(page,'确认适用范围');
  expect(await page.evaluate(()=>fx.knowledge&&fx.observed&&fx.consumed)).toBe(true);
  await page.locator('#nav').getByRole('button',{name:'产品与契约',exact:false}).click();
@@ -150,7 +150,7 @@ test('G2 acceptance negative paths: wrong role, failed result, case isolation',a
  await expect(button(page,'运行夹具检查')).toHaveCount(0);
  await page.evaluate(()=>fxTest());expect(await page.evaluate(()=>fx.test)).toBe(null);
  await role(page,'acceptance');await click(page,'运行夹具检查');
- expect(await page.evaluate(()=>fx.test)).toBe('FAIL');
+ await expect.poll(()=>page.evaluate(()=>fx.test)).toBe('FAIL');
  await expect(button(page,'确认可用')).toHaveCount(0);
  await page.evaluate(()=>fxAccept());expect(await page.evaluate(()=>fx.consumed)).toBe(false);
  await page.screenshot({path:'recovery-g2-acceptance-failed.png'});
@@ -158,12 +158,12 @@ test('G2 acceptance negative paths: wrong role, failed result, case isolation',a
  await page.evaluate(()=>fxAccept());expect(await page.evaluate(()=>fx.consumed)).toBe(false);
  await home(page);await expect(page.locator('#nav [data-g2-global]')).not.toContainText('客户续约风险');
  await page.evaluate(()=>{recoveryProject('A02');recoveryProject('A01')});
- expect(await page.evaluate(()=>fx.test)).toBe('FAIL');
+ await expect.poll(()=>page.evaluate(()=>fx.test)).toBe('FAIL');
  expect(errors).toEqual([]);
 });
 
 async function seedG2Portfolio(page,roleName){
- await page.evaluate(roleName=>{
+ await page.evaluate(async roleName=>{
   // Same deterministic input for baseline/candidate. Not participant oracle
   // or a claim of actual enterprise assignment.
   recovery.cases={};
@@ -179,7 +179,14 @@ async function seedG2Portfolio(page,roleName){
     cdoc.g2Review={snapshot,fixture:true};
     state.g2Baseline={subject:JSON.stringify({id,route:state.route,goal:state.goal,answer:state.answer,document:snapshot}),fixture:true};
    }
-   if(id==='A03'){state.test='PASS';state.consumed=roleName!=='business';state.g2Proof={result:'PASS',implementation:JSON.stringify({subject:state.g2Baseline.subject,states:state.states,actual:state.fixtureActual,round:state.round}),fixture:true};}
+   if(id==='A03'){
+    const binding=JSON.stringify({subject:state.g2Baseline.subject,states:state.states,actual:state.fixtureActual,round:state.round});
+    const response=await fetch('/spike/recovery-acceptance',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({caseId:id,candidate:'correct',binding,attempt:1})});
+    if(!response.ok)throw Error('seed SQL fixture unavailable');
+    const sql=await response.json();if(!sql.pass)throw Error('seed SQL fixture failed');
+    state.round=1;state.test='PASS';state.consumed=roleName!=='business';
+    state.g2Proof={result:'PASS',implementation:JSON.stringify({subject:state.g2Baseline.subject,states:state.states,actual:state.fixtureActual,round:state.round}),fixture:true,sql};
+   }
    recovery.cases[id]=state;
   }
   Object.assign(s,{submitted:true,baseline:true,test:'pass',approved:true,incident:'resolved',knowledge:'candidate'});
@@ -227,7 +234,7 @@ test('G2 role work projection keeps projects separate and restores the selected 
  await second.getByRole('button',{name:'继续处理 →'}).click();
  expect(await page.evaluate(()=>[recovery.project,fx.id,s.role])).toEqual(['A02','A02','acceptance']);
  await click(page,'运行夹具检查');
- expect(await page.evaluate(()=>fx.test)).toBe('PASS');
+ await expect.poll(()=>page.evaluate(()=>fx.test)).toBe('PASS');
  await home(page);await expect(second).toContainText('已验证');
  await page.evaluate(()=>{recoveryProject('A01')});
  expect(await page.evaluate(()=>[fx.id,fx.decision,fx.test])).toEqual(['A01',true,null]);
@@ -425,5 +432,36 @@ test('G2 optional business value feedback stays bound to current consumed result
  await page.evaluate(()=>{cs().contract.schema[0].properties[1].description='changed after consumption';render()});
  await expect(page.getByRole('region',{name:'业务使用价值反馈'})).toHaveCount(0);
  expect(await page.evaluate(()=>fx.g2ValueFeedback.length)).toBe(1);
+ expect(errors).toEqual([]);
+});
+
+test('G2 independent SQL execution failure and mismatched response block consumption, retry succeeds',async({page})=>{
+ const errors=await start(page);await seedG2Portfolio(page,'business');await role(page,'acceptance');await page.evaluate(()=>recoveryProject('A02'));
+ const evidence=page.getByRole('region',{name:'独立 SQL 执行证据'});
+ await page.route('**/spike/recovery-acceptance',route=>route.fulfill({status:503}));
+ await click(page,'运行夹具检查');await expect(evidence).toContainText('独立 SQL 验证不可用');
+ await role(page,'business');await page.evaluate(()=>fxAccept());expect(await page.evaluate(()=>fx.consumed)).toBe(false);
+ await role(page,'acceptance');await page.unroute('**/spike/recovery-acceptance');
+ await page.route('**/spike/recovery-acceptance',async route=>{
+  const response=await route.fetch(),body=await response.json();await route.fulfill({response,json:{...body,caseId:'A01'}});
+ });
+ await click(page,'运行夹具检查');await expect(evidence).toContainText('回执不匹配');expect(await page.evaluate(()=>fx.test)).toBe(null);
+ await page.unroute('**/spike/recovery-acceptance');await click(page,'运行夹具检查');
+ await expect(evidence).toContainText('执行结果：PASS');await expect.poll(()=>page.evaluate(()=>fx.test)).toBe('PASS');
+ await page.screenshot({path:'recovery-g2-sql-acceptance.png'});
+ await role(page,'business');await click(page,'确认可用');expect(await page.evaluate(()=>fx.consumed)).toBe(true);
+ expect(errors).toEqual([]);
+});
+test('G2 late SQL receipt cannot cross project or changed implementation',async({page})=>{
+ const errors=await start(page);await seedG2Portfolio(page,'business');await role(page,'acceptance');await page.evaluate(()=>recoveryProject('A02'));
+ let release,entered;const gate=new Promise(r=>{release=r}),started=new Promise(r=>{entered=r});
+ await page.route('**/spike/recovery-acceptance',async route=>{const response=await route.fetch();entered();await gate;await route.fulfill({response});});
+ await click(page,'运行夹具检查');await started;
+ await page.evaluate(()=>{recoveryProject('A01')});
+ const arrived=page.waitForResponse(r=>r.url().endsWith('/spike/recovery-acceptance'));release();await arrived;
+ await expect.poll(()=>page.evaluate(()=>g2AcceptancePending)).toBe(null);
+ expect(await page.evaluate(()=>[fx.id,fx.test,fx.g2Proof??null])).toEqual(['A01',null,null]);
+ await page.evaluate(()=>recoveryProject('A02'));expect(await page.evaluate(()=>fx.test)).toBe(null);
+ await page.unroute('**/spike/recovery-acceptance');await click(page,'运行夹具检查');await expect.poll(()=>page.evaluate(()=>fx.test)).toBe('PASS');
  expect(errors).toEqual([]);
 });

@@ -260,7 +260,7 @@ function g2BaselineCurrent(state,id){
 }
 function g2ProofCurrent(state,id){
  const implementation=g2Implementation(state,id);
- return g2BaselineCurrent(state,id)&&!!implementation&&state.test==='PASS'&&state.g2Proof?.result==='PASS'&&state.g2Proof?.implementation===implementation;
+ return g2BaselineCurrent(state,id)&&!!implementation&&state.test==='PASS'&&state.g2Proof?.result==='PASS'&&state.g2Proof?.implementation===implementation&&g2SqlReceiptValid(state.g2Proof.sql,id,'correct',g2Implementation({...state,round:state.round-1},id),state.round)&&state.g2Proof.sql.pass===true;
 }
 function g2ObservationCurrent(state,id){
  return g2ProofCurrent(state,id)&&state.consumed&&state.observed&&state.g2Observation?.implementation===state.g2Proof.implementation;
@@ -301,7 +301,7 @@ fxRoute=function(route){
 };
 const g2OldBuild=fxBuild,g2OldInvalidate=fxInvalidate;
 function g2ClearProof(){
- fx.g2Proof=null;fx.g2Observation=null;fx.g2Knowledge=null;
+ fx.g2Proof=null;fx.g2Observation=null;fx.g2Knowledge=null;fx.g2AcceptanceError=null;
 }
 fxBuild=function(){
  if(!g2CaseContext()||!g2BaselineCurrent(fx,fx.id))return notify('当前承诺已变化或缺少版本依据');
@@ -313,15 +313,47 @@ fxInvalidate=function(){
  if(s.role==='bp'&&fx.test==='FAIL'&&Object.values(fx.states).every(x=>x==='通过'))g2ClearProof();
  return g2OldInvalidate();
 };
-fxTest=function(){
+let g2AcceptanceRequest=0;
+let g2AcceptancePending=null;
+function g2AcceptanceCandidate(state,id){
+ const c=fusionCases[id];
+ if(state.fixtureActual===c.expected)return 'correct';
+ if(state.fixtureActual===c.actual)return 'incorrect';
+ return null;
+}
+function g2SqlReceiptValid(e,id,candidate,binding,attempt){
+ return !!e&&e.fixture===true&&e.authorized===false&&e.engine==='SQLite'&&e.caseId===id&&e.candidate===candidate&&e.binding===binding&&e.attempt===attempt&&
+ typeof e.pass==='boolean'&&typeof e.columnsMatch==='boolean'&&typeof e.rowsMatch==='boolean'&&e.pass===(e.columnsMatch&&e.rowsMatch)&&
+ Number.isSafeInteger(e.expectedRows)&&e.expectedRows>=0&&Number.isSafeInteger(e.actualRows)&&e.actualRows>=0&&
+ Array.isArray(e.expectedColumns)&&Array.isArray(e.actualColumns)&&e.expectedColumns.every(x=>typeof x==='string')&&e.actualColumns.every(x=>typeof x==='string');
+}
+fxTest=async function(){
  if(!fxGuard('acceptance',g2CanVerify(),'需验收角色、可验证实现及当前项目'))return;
- const result=fx.fixtureActual===fc().expected?'PASS':'FAIL';
- if(result==='PASS'&&!g2BaselineCurrent(fx,fx.id)){
-  fx.test=null;g2ClearProof();render();return notify('缺少当前版本的承诺证据，不能确认通过');
+ const id=fx.id,candidate=g2AcceptanceCandidate(fx,id),binding=g2Implementation(fx,id);
+ if(!candidate||!binding){fx.test=null;g2ClearProof();fx.g2AcceptanceError='缺少可执行夹具映射';render();return;}
+ if(candidate==='correct'&&!g2BaselineCurrent(fx,id)){
+  fx.test=null;g2ClearProof();fx.g2AcceptanceError='缺少当前版本的承诺证据，不能确认通过';render();return;
  }
- fx.round++;fx.test=result;
- fx.g2Proof={result,implementation:g2Implementation(fx,fx.id),fixture:true};
- fxLog('recordConsumptionVerification [fixture]',result+' / authorized:false / acceptance');fxRefresh();
+ if(g2AcceptancePending?.id===id&&g2AcceptancePending.binding===binding)return;
+ const request=++g2AcceptanceRequest,attempt=fx.round+1,subject=fx;
+ g2AcceptancePending={id,request,binding};
+ fx.test=null;g2ClearProof();fx.g2AcceptanceError=null;render();
+ const current=()=>request===g2AcceptanceRequest&&g2CaseContext()&&s.role==='acceptance'&&fx===subject&&fx.id===id&&g2CanVerify()&&binding===g2Implementation(fx,id);
+ try{
+  const response=await fetch('/spike/recovery-acceptance',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({caseId:id,candidate,binding,attempt})});
+  if(!response.ok)throw Error('UNAVAILABLE');
+  const e=await response.json();
+  if(!current())return;
+  if(!g2SqlReceiptValid(e,id,candidate,binding,attempt))throw Error('INVALID_RECEIPT');
+  const result=candidate==='correct'&&e.pass&&g2BaselineCurrent(fx,id)?'PASS':'FAIL';
+  fx.round=attempt;fx.test=result;
+  fx.g2Proof={result,implementation:g2Implementation(fx,id),fixture:true,sql:e};
+  fxLog('recordConsumptionVerification [fixture]',result+' / SQLite / authorized:false / acceptance');
+ }catch{
+  if(current()){fx.test=null;g2ClearProof();fx.g2AcceptanceError='独立 SQL 验证不可用或回执不匹配，不能确认通过。';}
+ }finally{
+  if(g2AcceptancePending?.request===request){g2AcceptancePending=null;render();}
+ }
 };
 const g2OldAccept=fxAccept,g2OldObserve=fxObserve,g2OldGov=fxGov,g2OldPublish=csPublish;
 fxAccept=function(){
@@ -519,6 +551,19 @@ fxRoleText=function(){
  if(s.role==='business')html+=g2ValuePanel();
  if(s.role==='bp'&&fx.g2Corrections?.length)html+=fxSection('业务纠正记录',fx.g2Corrections.map(c=>'<p>'+esc(c.reason)+' · 原约定 '+esc(c.answer)+'</p>').join(''));
  return html;
+};
+
+
+const g2PriorVerificationRole=fxRoleText;
+fxRoleText=function(){
+ const html=g2PriorVerificationRole();
+ if(s.role!=='acceptance'||!fx.goal)return html;
+ const sql=fx.g2Proof?.sql;
+ const valid=!!sql&&fx.g2Proof.implementation===g2Implementation(fx,fx.id)&&g2SqlReceiptValid(sql,fx.id,g2AcceptanceCandidate(fx,fx.id),g2Implementation({...fx,round:fx.round-1},fx.id),fx.round);
+ const pending=g2AcceptancePending?.id===fx.id&&g2AcceptancePending.binding===g2Implementation(fx,fx.id);
+ return html+'<section class="v4section" aria-label="独立 SQL 执行证据"><div class="v4sectionhead"><strong>独立 SQL 执行证据</strong>'+tag('SQLite · 夹具')+'</div><p class="muted">服务端执行固定的错误/修正 SQL 夹具，不执行实际交付 SQL，也不代表跨引擎或生产授权。</p>'+
+ (pending?'<p role="status">正在运行独立 SQL 验证…</p>':fx.g2AcceptanceError?'<p role="alert">'+esc(fx.g2AcceptanceError)+'</p>':valid?
+ '<p>执行结果：'+(sql.pass?'PASS':'FAIL')+'</p><p>字段集合：'+(sql.columnsMatch?'一致':'不一致')+'；结果行：'+(sql.rowsMatch?'一致':'不一致')+'</p><p>预期 '+sql.expectedRows+' 行 / 实际 '+sql.actualRows+' 行</p><small>'+esc(sql.scope)+'</small>':'<p>当前没有有效执行回执。</p>')+'</section>';
 };
 
 const g2OldRender=render;

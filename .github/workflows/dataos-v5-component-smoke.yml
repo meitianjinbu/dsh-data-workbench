@@ -90,7 +90,8 @@ jobs:
           import {resolve} from 'node:path';
           import {draftMiddleware} from './workbench/ux-spike/draft-middleware.mjs';
           import {recoveryValidationMiddleware} from './workbench/ux-spike/recovery/validation-service.mjs';
-          export default defineConfig({plugins:[{name:'fixture-review',configurePreviewServer(server){server.middlewares.use(draftMiddleware(resolve('workspace-fixture.json')));server.middlewares.use(recoveryValidationMiddleware);}}],build:{rollupOptions:{input:{graph:resolve('index.html'),workspace:resolve('workspace.html'),recovery:resolve('recovery/index.html')}}}});
+          import {recoveryAcceptanceMiddleware} from './workbench/ux-spike/recovery/independent-acceptance.mjs';
+          export default defineConfig({plugins:[{name:'fixture-review',configurePreviewServer(server){server.middlewares.use(draftMiddleware(resolve('workspace-fixture.json')));server.middlewares.use(recoveryValidationMiddleware);server.middlewares.use(recoveryAcceptanceMiddleware);}}],build:{rollupOptions:{input:{graph:resolve('index.html'),workspace:resolve('workspace.html'),recovery:resolve('recovery/index.html')}}}});
           EOF
           npm audit --json > audit.json || { status=$?; test "$status" -eq 1; }
           npx vite build
