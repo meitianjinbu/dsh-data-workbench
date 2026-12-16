@@ -4,6 +4,15 @@ import {writeFile,readFile} from 'node:fs/promises'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import {createSqliteReviewGateway} from '../../../../../workbench/requirements/src/sqlite-gateway.mjs'
+import {authorizeFixtureProductMetadata} from '../../../../../workbench/requirements/src/fixture-native-products.mjs'
+import {readPortFrame} from '../../../../../workbench/requirements/src/dataos-port-reader.ts'
+import {validatePortCandidate} from '../../../../../workbench/requirements/src/dataos-candidate.ts'
+import {decodePortView,record} from '../../../../../packages/extensions/dataos/src/client/contract-view.ts'
+import {parsePortAddress} from '../../../../../packages/extensions/dataos/src/client/address.ts'
+import {portResultReference} from '../../../../../packages/extensions/dataos/src/client/port-result-reference.ts'
+import {verifyCandidateList} from '../../../../../packages/extensions/dataos/src/client/candidate-list.ts'
+import {verifyRecoveredCandidate} from '../../../../../packages/extensions/dataos/src/client/candidate-recovery.ts'
+import {prepareCandidateSave,matchesReceipt} from '../../../../../packages/extensions/dataos/src/client/candidate-save.ts'
 import {createCollaborationResumeHost} from '../../../../../workbench/requirements/src/resume-dispatch.mjs'
 import {createNativeResumeReceiver} from '../../../../../workbench/requirements/src/native-resume-receiver.mjs'
 import {createHash} from 'node:crypto'
@@ -19,6 +28,59 @@ const ctx = await bootProductionProfile({
   profile: 'headless',
   overlayPaths: [basePatch, subjectPatch],
 })
+/** Test-only host-side handoff after the real Agent investigation.
+ * No publication or production identity implied; exercise the same gateway, validator
+ * and client projection used by the product, not a synthetic contract implementation. */
+async function candidateProbe(draft:unknown,mode:'save'|'reopen',sessionId?:string){
+  if(!record(draft)||!record(draft.productChangeSet)||!Array.isArray(draft.productChangeSet.changes))throw Error('Missing native product plan')
+  const change=draft.productChangeSet.changes[0]
+  if(!record(change)||!Array.isArray(change.bindings)||!record(change.bindings[0]))throw Error('Missing native port binding')
+  const demandId='local-demand'
+  const args={demandId,requestJson:JSON.stringify({productRef:change.baseProductRef,releaseHash:change.baseReleaseHash,portId:change.bindings[0].portId})}
+  const signal=new AbortController().signal
+  const resolved=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('candidate-'+mode+'-resolve'),name:'product_port_resolve',arguments:JSON.stringify(args)}],signal})).results[0]?.result
+  if(resolved?.isError||typeof resolved?.value!=='string')throw Error('Candidate tool result unavailable')
+  const reference=portResultReference(JSON.stringify(args),resolved.value)
+  const port=reference&&parsePortAddress(reference.address)
+  if(!reference||!port)throw Error('Exact tool reference rejected')
+  const config=JSON.parse(await readFile(subjectPatch!,'utf8'))
+  const path=config.flatMap((x:any)=>x.insert??[]).find((x:any)=>x.id==='workbench-local-fixture')?.config?.databasePath
+  if(typeof path!=='string')throw Error('Missing fixture database path')
+  const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project']}
+  const denied={...bp,projectIds:['other-project']}
+  const gateway=createSqliteReviewGateway({path,authenticate:actor=>actor===bp?bp:actor===denied?denied:null,authorizeProductMetadata:authorizeFixtureProductMetadata})
+  try{
+    const roster=await gateway.listAssignedWork(bp)
+    const work=roster.items.find(item=>item.demandId===demandId)
+    if(!work?.sessionId||work.projectId!=='local-project'||(sessionId!==undefined&&sessionId!==work.sessionId))throw Error('Exact persisted session binding unavailable')
+    const frame=await readPortFrame(gateway,bp,port,signal)
+    if(frame.status!=='available')throw Error('Authorized port unavailable')
+    const view=await decodePortView(frame.viewJson,port)
+    if(!view||view.contractRef.contentHash!==reference.baseHash)throw Error('Port projection mismatch')
+    const request={port,baseHash:reference.baseHash}
+    const edited={...view.contract,description:{...(record(view.contract.description)?view.contract.description:{}),purpose:'Verified fixture candidate for monthly CRM renewal review'}}
+    const documentJson=JSON.stringify(edited)
+    if(mode==='save'){
+      const validation=await validatePortCandidate(gateway,bp,{...request,documentJson},signal)
+      const demand=await gateway.getDemand(bp,{demandId})
+      const command=prepareCandidateSave(port,reference.baseHash,documentJson,validation,demand.revision,'v5-fixture-contract-candidate')
+      const receipt=await gateway.saveContractChangeCandidate(bp,command)
+      if(!record(receipt)||receipt.status!=='CANDIDATE'||receipt.authorized!==false||typeof receipt.id!=='string'||typeof receipt.contentHash!=='string'||typeof receipt.candidateHash!=='string'||typeof receipt.aggregateRevision!=='number'||!matchesReceipt(command,{status:'CANDIDATE',authorized:false,id:receipt.id,contentHash:receipt.contentHash,candidateHash:receipt.candidateHash,aggregateRevision:receipt.aggregateRevision}))throw Error('Candidate receipt mismatch')
+    }
+    const list=verifyCandidateList(await gateway.listContractChangeCandidates(bp,request),port,reference.baseHash)
+    const item=list?.candidates[0]
+    if(!list||list.candidates.length!==1||!item)throw Error('Authorized candidate discovery mismatch')
+    const saved=await gateway.getContractChangeCandidate(bp,{demandId,id:item.id})
+    if(!record(saved)||saved.contentHash!==item.contentHash)throw Error('Candidate receipt not recovered')
+    const restored=await verifyRecoveredCandidate({status:'available',contentHash:item.contentHash,documentJson:JSON.stringify(saved.document)},port,item.id,reference.baseHash,view.contract)
+    if(!restored||JSON.stringify(JSON.parse(restored))!==documentJson)throw Error('Candidate content not recovered')
+    let rejected=false
+    try{await gateway.listContractChangeCandidates(denied,request)}catch{rejected=true}
+    if(!rejected||(await gateway.listAssignedWork(denied)).items.length)throw Error('Cross-project disclosure')
+    process.stdout.write('WORKBENCH_V5_CANDIDATE '+JSON.stringify({mode,sessionId:work.sessionId,projectId:work.projectId,demandId,reference,candidate:item,restored:true,denied:rejected,authorized:false})+'\n')
+  }finally{gateway.close()}
+}
+
 try {
   if(phase){
     // Fail on the missing registered capability, rather than a missing module.
@@ -49,9 +111,11 @@ try {
       const draft=JSON.parse(turn.output)
       const persisted=await local.getAgreementDraft({demandId,revision:draft.revision})
       await local.bindDemandSession({demandId,sessionId:turn.sessionId})
+      if(process.env.WORKBENCH_V5_CANDIDATE==='1')await candidateProbe(draft,'save',turn.sessionId)
       process.stdout.write('WORKBENCH_PRODUCT_REUSE '+JSON.stringify({calls,draft,persisted,sessionId:turn.sessionId,usage:turn.usage})+'\n')
     }else if(phase==='bp-product-reopen'){
       const draft=await local.getAgreementDraft({demandId:'local-demand',revision:1})
+      if(process.env.WORKBENCH_V5_CANDIDATE==='1')await candidateProbe(draft,'reopen')
       process.stdout.write('WORKBENCH_PRODUCT_REOPEN '+JSON.stringify({draft})+'\n')
     }else if(phase==='bp-investigate'){
       const demandId='local-demand'

@@ -65,6 +65,7 @@ function PortBody({ useTabInfo, useResource, sessionId, inputActions, validate, 
   const port = parsePortAddress(address)
   if (!port) return <p role="alert">资源地址不可用</p>
   const view = verified.view
+  const demandId = port.demandId
   function liveAction(run:()=>void):boolean {
     if (!tab.visible || tab.signal.aborted) return false
     try { run(); return true } catch { return false }
@@ -76,7 +77,7 @@ function PortBody({ useTabInfo, useResource, sessionId, inputActions, validate, 
   const navigationField = resolveFieldNavigation(tab.navigation.params, view.contractRef.contentHash, view.contract)
   const focusSuggestion=verifiedSuggestion(tab.navigation.params,{sessionId,address,baseHash:view.contractRef.contentHash},view.contract)
   function quoteForAI(pointer?:string):boolean {
-    if(!tab.visible||tab.signal.aborted||!matchesWorkDemand(work,sessionId,port.demandId))return false
+    if(!tab.visible||tab.signal.aborted||!matchesWorkDemand(work,sessionId,demandId))return false
     const quote=investigationQuote(address,view,pointer)
     if(!quote)return false
     try{return inputActions.insertQuote(quote)}catch{return false}

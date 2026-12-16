@@ -479,11 +479,25 @@ it('N01 native Mock LLM discovers a released product and persists a reuse propos
  const dir=await mkdtemp(join(tmpdir(),'workbench-product-reuse-'))
  try{
   let candidate:unknown
+  let savedCandidate:unknown
+  let boundSession:unknown
   for(const phase of ['submit','bp-product-reuse','bp-product-reopen']){
    const patch=join(dir,phase+'.patch.yml')
    await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-local-fixture',name:subjectPlugin,config:{mode:'LOCAL_FIXTURE',databasePath:join(dir,'requirements.db'),role:phase==='submit'?'BUSINESS':'DATA_BP',syntheticContext:true,syntheticProducts:true}},{id:'workbench-mock-llm',name:agentMock}]},{id:'agent-loop',config:{agents:[{id:'main',provider:'workbench-mock',model:'workbench-mock',cwd:dir}]}}]))
-   const {stdout}=await runLoaderSmoke({label:'workbench-product-'+phase,tempDirPrefix:'workbench-product-run-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_PRODUCT_REUSE:'1',WORKBENCH_EXPLICIT_SCOPE:'1'}})
+   const {stdout}=await runLoaderSmoke({label:'workbench-product-'+phase,tempDirPrefix:'workbench-product-run-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_PRODUCT_REUSE:'1',WORKBENCH_EXPLICIT_SCOPE:'1',WORKBENCH_V5_CANDIDATE:'1'}})
    if(phase==='submit')continue
+   const proofLine=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_V5_CANDIDATE '))
+   expect(proofLine).toBeDefined()
+   const proof=JSON.parse(proofLine!.slice('WORKBENCH_V5_CANDIDATE '.length))
+   expect(proof).toMatchObject({projectId:'local-project',demandId:'local-demand',restored:true,denied:true,authorized:false,reference:{portId:'monthly',contractId:'fixture-renewal-contract'},candidate:{id:expect.any(String),contentHash:expect.stringMatching(/^[a-f0-9]{64}$/)}})
+   if(phase==='bp-product-reuse'){
+    expect(proof.mode).toBe('save')
+    savedCandidate=proof.candidate;boundSession=proof.sessionId
+   }else{
+    expect(proof.mode).toBe('reopen')
+    expect(proof.candidate).toEqual(savedCandidate)
+    expect(proof.sessionId).toBe(boundSession)
+   }
    const prefix=phase==='bp-product-reuse'?'WORKBENCH_PRODUCT_REUSE ':'WORKBENCH_PRODUCT_REOPEN '
    const line=stdout.split('\n').find(v=>v.startsWith(prefix))
    expect(line).toBeDefined()
