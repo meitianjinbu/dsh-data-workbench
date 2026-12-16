@@ -51,6 +51,7 @@ function g2Task(state,id,role){
  const c=fusionCases[id];
  if(!state?.goal)return role==='business'?['表达业务目标','待处理']:['等待业务目标','等待'];
  const ready=state.route==='reuse'||(state.agreement&&c.components.every(([k])=>state.states[k]==='通过'));
+ if(state.answer&&state.route!=='reuse'&&!state.agreement&&!g2SupportedChoice(state,id))return role==='bp'?['补充专业调查证据','待处理']:['等待可核对的业务约定证据','等待'];
  if(state.test==='PASS'&&!g2ProofCurrent(state,id))return role==='acceptance'?['复核失效的交付证据','待复核']:['交付证据失效，等待复验','等待'];
  switch(role){
  case 'business': return state.consumed?['查看消费结果','已确认']:state.test==='PASS'?['确认业务结果','待处理']:state.test==='FAIL'?['等待缺陷修复','等待']:!state.route?['核查复用候选','待处理']:state.questionOpen?['补充必要业务约定','待处理']:!state.agreement&&state.route!=='reuse'&&state.decision&&state.feas?['确认交付承诺','待处理']:['查看交付进展','等待'];
@@ -417,6 +418,107 @@ const g2StudioWithEvidence=views.contractStudio;
 views.contractStudio=function(){
  const html=g2StudioWithEvidence();
  return csView==='life'?html.replace('</main>',g2VersionHistory()+'</main>'):html;
+};
+
+
+/* G2 attack pack 1: business correction and decision evidence boundaries.
+ * Use the existing case/contract state, not a new workflow or simulated AI
+ * research service. Only the first fixture option has an independent oracle. */
+function g2SupportedChoice(state,id){
+ return state.answer===fusionCases[id].options[0];
+}
+function g2CanCorrect(){
+ return g2CaseContext()&&s.page==='fusion'&&s.role==='business'&&!!fx.goal&&!!fx.route&&fx.route!=='reuse'&&!!fx.answer&&!fx.agreement&&!fx.consumed;
+}
+function g2CorrectionForm(){
+ if(!g2CanCorrect())return;
+ modal('纠正业务约定','<p class="muted">仅说明业务目标或约定哪里不准确；由 BP 重新调查。原有目标、已填写内容及候选文档不会被删除。</p><label>纠正原因<textarea id="g2CorrectionReason" aria-label="纠正原因" rows="3" maxlength="2000"></textarea></label><div class="actions">'+b('提交纠正','g2Correct()','primary')+b('取消','closeModal()')+'</div>');
+}
+function g2Correct(){
+ if(!g2CanCorrect())return notify('仅当前未冻结业务承诺可纠正');
+ const reason=$('g2CorrectionReason')?.value.trim();
+ if(!reason||reason.length>2000)return notify('请输入纠正原因');
+ const c=fx.contract;
+ // Keep the original candidate and its audit history; invalidate the review
+ // even if the document content has not changed, since business intent did.
+ fx.g2Corrections??=[];
+ fx.g2Corrections.push(structuredClone({reason,answer:fx.answer,decision:fx.decision,feas:fx.feas,review:c?.g2Review??null,revision:c?.revision??null,fixture:true}));
+ fx.decision=false;fx.feas=false;fx.g2Investigation=null;fx.g2Baseline=null;fx.test=null;g2ClearProof();
+ if(c){c.revision++;c.reviewed=null;c.g2Review=null;csLog('业务纠正，原候选保留，需重新审查');}
+ csCheck=null;csProposal=null;csMessage='';
+ // Retained drafts remain visible and stale, rather than silently discarded.
+ fxLog('business correction [fixture]',reason);
+ closeModal();render();
+}
+function g2ChangeAnswer(index){
+ if(!g2CanCorrect()||!Number.isInteger(index)||index<0||index>=fc().options.length)return;
+ // This action only changes the business choice after an explicit correction.
+ if(!fx.g2Corrections?.length||fx.decision||fx.feas||fx.answer===fc().options[index])return;
+ fx.answer=fc().options[index];fx.questionOpen=false;
+ fxLog('corrected business choice [fixture]',fx.answer);render();
+}
+const g2Investigations={
+ A01:{candidates:[['客户主数据候选','客户级标识 · 销售干预对象'],['合同明细候选','合同级标识 · 财务统计范围']],missing:'客户与合同的真实映射、主数据责任方及有效期尚未调查。'},
+ A02:{candidates:[['事件时间窗口候选','实时事件时间、迟到事件处理'],['T+1 结算候选','批次结算与对账口径']],missing:'实际 Flink 窗口、水位线、结算时间与运行记录尚未查询。'},
+ A03:{candidates:[['内部客户端口候选','内部范围，不推断外部授权'],['脱敏风险端口候选','外部范围候选，仅风险等级']],missing:'实际授权策略、平台生效及撤销记录尚未核查。'}
+};
+function g2DecisionMaterial(){
+ const source=g2Investigations[fx.id],supported=g2SupportedChoice(fx,fx.id);
+ return '<section class="v4section" aria-label="专业调查材料"><div class="v4sectionhead"><strong>专业调查材料</strong>'+tag('案例夹具')+'</div><p class="muted">以下仅是已知案例输入与待验证候选，不是 AI 实际检索结果。</p>'+
+ '<div class="fx-diff">'+source.candidates.map(([name,detail])=>'<div><strong>'+esc(name)+'</strong><p>'+esc(detail)+'</p></div>').join('')+'</div>'+
+ '<p><strong>待调查证据：</strong>'+esc(source.missing)+'</p><p><strong>当前业务约定：</strong>'+esc(fx.answer||'尚未确认')+'</p>'+
+ (supported?'<p class="muted">当前约定与已定义的案例 oracle 匹配；专业判断仍需 BP 确认。</p>':'<div class="notice error">该业务约定暂无独立夹具证据支持；不能记录为已解决或确认承诺。需补充证据，或由业务纠正约定。</div>')+'</section>';
+}
+const g2PreviousDecide=fxDecide,g2PreviousConfirm=fxConfirm;
+fxDecide=function(){
+ if(!g2CaseContext()||!g2SupportedChoice(fx,fx.id))return notify('当前约定缺少可核对证据，不能确认专业判断');
+ const before=fx.decision;g2PreviousDecide();
+ if(!before&&fx.decision){
+  fx.g2Investigation={answer:fx.answer,decision:fc().decision,candidateSource:'case fixture',fixture:true};render();
+ }
+};
+fxConfirm=function(){
+ if(!g2CaseContext()||!g2SupportedChoice(fx,fx.id))return notify('当前业务约定未取得证据支持');
+ return g2PreviousConfirm();
+};
+function g2ValueCurrent(){
+ if(!fx.consumed||!g2ProofCurrent(fx,fx.id))return null;
+ const evidence=fx.g2Proof.implementation;
+ return (fx.g2ValueFeedback||[]).find(v=>v.implementation===evidence)||null;
+}
+function g2RecordValue(){
+ if(!g2CaseContext()||s.role!=='business'||!fx.consumed||!g2ProofCurrent(fx,fx.id)||g2ValueCurrent())return notify('仅可反馈当前已确认交付结果');
+ const result=$('g2ValueResult')?.value,detail=$('g2ValueDetail')?.value.trim()||'';
+ if(!['满足','部分满足','未满足'].includes(result)||detail.length>2000)return notify('请选择实际使用价值');
+ fx.g2ValueFeedback??=[];
+ fx.g2ValueFeedback.push({result,detail,goal:fx.goal,caseId:fx.id,implementation:fx.g2Proof.implementation,fixture:true});
+ fxLog('consumer value feedback [fixture]',result);render();
+}
+function g2ValuePanel(){
+ if(!fx.consumed||!g2ProofCurrent(fx,fx.id))return '';
+ const v=g2ValueCurrent();
+ return '<section class="v4section" aria-label="业务使用价值反馈"><div class="v4sectionhead"><strong>实际使用价值反馈</strong>'+tag('可选 · 模拟')+'</div><p class="muted">关联当前业务目标及已确认交付版本。使用反馈不同于技术验收，不会自动修改契约或批准发布。</p>'+
+ (v?'<p><strong>'+esc(v.result)+'</strong> · '+esc(v.detail||'未补充说明')+'</p><small>'+esc(v.goal)+'</small>':
+ '<label>是否满足目标 <select id="g2ValueResult" aria-label="是否满足目标"><option value="">请选择</option><option>满足</option><option>部分满足</option><option>未满足</option></select></label><label>补充说明（可选）<textarea id="g2ValueDetail" aria-label="价值反馈说明" rows="2" maxlength="2000"></textarea></label>'+b('记录使用反馈','g2RecordValue()','primary'))+'</section>';
+}
+const g2PriorBusinessJourney=fxRoleText;
+fxRoleText=function(){
+ let html=g2PriorBusinessJourney();
+ if(s.role==='bp'&&fx.goal&&fx.route&&fx.route!=='reuse'&&fx.answer&&!fx.agreement&&!fx.decision){
+  const material=g2DecisionMaterial();
+  if(!g2SupportedChoice(fx,fx.id))return material;
+  html=material+html;
+ }
+ if(s.role==='business'&&g2CanCorrect()){
+  if(!g2SupportedChoice(fx,fx.id)){
+   html=fxSection('当前约定待调查','<p>已记录你的约定 '+esc(fx.answer)+'，暂无可核对的案例证据，不能确认承诺。无需提供技术方案。</p>');
+  }
+  html+=fxSection('业务纠正',b('纠正业务约定','g2CorrectionForm()')+
+    (fx.g2Corrections?.length&&!fx.decision&&!fx.feas?'<p>已保留原约定及纠正记录。如需变更业务选择，可在此更新：</p><div class="actions">'+fc().options.map((o,i)=>b(esc(o),"g2ChangeAnswer("+i+")")).join('')+'</div>':''));
+ }
+ if(s.role==='business')html+=g2ValuePanel();
+ if(s.role==='bp'&&fx.g2Corrections?.length)html+=fxSection('业务纠正记录',fx.g2Corrections.map(c=>'<p>'+esc(c.reason)+' · 原约定 '+esc(c.answer)+'</p>').join(''));
+ return html;
 };
 
 const g2OldRender=render;

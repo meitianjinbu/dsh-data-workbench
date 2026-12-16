@@ -373,3 +373,57 @@ test('G2 graph refuses stale exact content and has keyboard-accessible relation 
  await expect(graph.getByRole('button',{name:'查看契约结构'})).toHaveCount(0);
  expect(errors).toEqual([]);
 });
+
+test('G2 business rejects an unapproved promise, keeps candidate and requires fresh professional review',async({page})=>{
+ const errors=await start(page);await openProject(page,'A01');
+ await page.locator('#fxGoal').fill('客户级经营目标');await click(page,'发送 ↑');await click(page,'局部扩展');
+ await page.locator('#content .fx-chat .actions button').first().click();
+ await role(page,'dev');await click(page,'记录可行性');
+ await role(page,'bp');await expect(page.getByRole('region',{name:'专业调查材料'})).toContainText('客户主数据候选');
+ await click(page,'记录专业判断');await click(page,'打开产品与契约');await click(page,'生成字段候选');await click(page,'纳入草稿');await click(page,'验证');await click(page,'运行夹具检查');
+ await expect(page.getByRole('region',{name:'原生校验证据'})).toContainText('业务规则（夹具）PASS');
+ await click(page,'BP 确认候选');const document=await page.evaluate(()=>JSON.stringify(cs().contract));
+ await click(page,'返回当前工作');await role(page,'business');
+ await click(page,'纠正业务约定');await page.getByRole('textbox',{name:'纠正原因'}).fill('当前承诺遗漏目标适用范围');
+ await page.getByRole('dialog').getByRole('button',{name:'提交纠正',exact:true}).click();
+ expect(await page.evaluate(()=>[fx.agreement,fx.decision,fx.feas,cs().reviewed,JSON.stringify(cs().contract)])).toEqual([false,false,false,null,document]);
+ await expect(button(page,'确认承诺')).toHaveCount(0);
+ await page.evaluate(()=>fxConfirm());expect(await page.evaluate(()=>fx.agreement)).toBe(false);
+ await page.screenshot({path:'recovery-g2-business-correction.png'});
+ await role(page,'bp');await expect(page.locator('#content')).toContainText('当前承诺遗漏目标适用范围');
+ await page.evaluate(()=>{recoveryProject('A02');recoveryProject('A01')});
+ expect(await page.evaluate(()=>[fx.g2Corrections.length,JSON.stringify(cs().contract)])).toEqual([1,document]);
+ expect(errors).toEqual([]);
+});
+test('G2 unsupported business choice cannot be falsely approved and remains correctable',async({page})=>{
+ const errors=await start(page);await openProject(page,'A03');
+ await page.locator('#fxGoal').fill('合作方客户风险');await click(page,'发送 ↑');await click(page,'局部扩展');
+ await page.locator('#content .fx-chat .actions button').nth(1).click();
+ await role(page,'bp');
+ await expect(page.getByRole('region',{name:'专业调查材料'})).toContainText('暂无独立夹具证据支持');
+ await expect(button(page,'记录专业判断')).toHaveCount(0);
+ await page.evaluate(()=>fxDecide());expect(await page.evaluate(()=>fx.decision)).toBe(false);
+ await role(page,'business');await click(page,'纠正业务约定');
+ await page.getByRole('textbox',{name:'纠正原因'}).fill('合作方不需要联系方式');
+ await page.getByRole('dialog').getByRole('button',{name:'提交纠正',exact:true}).click();
+ await click(page,'不需要，仅风险等级');
+ await role(page,'bp');await click(page,'记录专业判断');
+ expect(await page.evaluate(()=>[fx.decision,fx.g2Investigation.answer,fx.agreement])).toEqual([true,'不需要，仅风险等级',false]);
+ expect(errors).toEqual([]);
+});
+test('G2 optional business value feedback stays bound to current consumed result',async({page})=>{
+ const errors=await start(page);await seedG2Portfolio(page,'business');await role(page,'business');await page.evaluate(()=>recoveryProject('A03'));
+ await expect(page.getByRole('region',{name:'业务使用价值反馈'})).toHaveCount(0);
+ await click(page,'确认可用');
+ await page.getByLabel('是否满足目标').selectOption('部分满足');await page.getByLabel('价值反馈说明').fill('仍需核对实际使用频率');
+ await click(page,'记录使用反馈');
+ expect(await page.evaluate(()=>[fx.g2ValueFeedback[0].result,fx.g2ValueFeedback[0].implementation===fx.g2Proof.implementation,fx.observed,fx.knowledge])).toEqual(['部分满足',true,false,false]);
+ await expect(page.getByRole('region',{name:'业务使用价值反馈'})).toContainText('仍需核对实际使用频率');
+ await page.evaluate(()=>{recoveryProject('A01');recoveryProject('A03')});
+ await expect(page.getByRole('region',{name:'业务使用价值反馈'})).toContainText('部分满足');
+ await page.screenshot({path:'recovery-g2-business-value.png'});
+ await page.evaluate(()=>{cs().contract.schema[0].properties[1].description='changed after consumption';render()});
+ await expect(page.getByRole('region',{name:'业务使用价值反馈'})).toHaveCount(0);
+ expect(await page.evaluate(()=>fx.g2ValueFeedback.length)).toBe(1);
+ expect(errors).toEqual([]);
+});
