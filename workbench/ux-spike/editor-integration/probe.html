@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DataOS editor isolation probe</title><style>html,body{height:100%;margin:0}#editor,#second{height:100%}#second:empty{display:none}</style></head>
+<body><div id="editor"></div><div id="second"></div><script type="module">
+import {init,getInstance,parseYaml} from './src/embed.jsx';
+const make=(id)=>JSON.stringify({apiVersion:'v3.2.0',kind:'DataContract',id,version:'1.0.0',status:'draft',name:id,schema:[{name:'orders',properties:[{name:'amount',logicalType:'number',description:'original'}]}]});
+const create=(id,container)=>init({container,mode:'EMBEDDED',locale:'en',yaml:make(id),persistence:'none',showDelete:false,showPreview:false,ai:{enabled:false},tests:{enabled:false},odcsVersions:[{version:'v3.2.0',schema:'/dataos-odcs-schema.json',default:true}],availableViews:['form','diagram','yaml'],onSave:()=>false});
+const first=create(new URL(location.href).searchParams.get('id')||'fixture-a','#editor');
+window.probe={first,create,make,getInstance,parseYaml};
+</script></body></html>

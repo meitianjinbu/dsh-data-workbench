@@ -1,0 +1,55 @@
+name: DataOS upstream editor integration probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [spike/dataos-v5-component-smoke]
+    paths:
+      - 'workbench/ux-spike/editor-integration/**'
+      - '.github/workflows/dataos-upstream-editor-probe.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-editor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: datacontract/datacontract-editor
+          ref: 3c2d88f6e2adbc199d3ed97cdb41bebd9c14da00
+          path: upstream-editor
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Install exact upstream lock and browser
+        working-directory: upstream-editor
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Prepare synthetic integration fixture
+        run: |
+          cp workbench/ux-spike/editor-integration/probe.html upstream-editor/dataos-editor-probe.html
+          cp workbench/ux-spike/editor-integration/isolation.spec.js upstream-editor/tests/dataos-isolation.spec.js
+          cp workbench/requirements/standards/odcs/3.2.0/schema.json upstream-editor/public/dataos-odcs-schema.json
+      - name: Exercise actual upstream editor in browser
+        working-directory: upstream-editor
+        run: |
+          npm run dev -- --host 127.0.0.1 --port 9091 --strictPort > editor-server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:9091/dataos-editor-probe.html >/dev/null; then break; fi
+            sleep 1
+          done
+          npx playwright test tests/dataos-isolation.spec.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upstream-editor-probe-evidence
+          path: |
+            upstream-editor/test-results/
+            upstream-editor/editor-server.log

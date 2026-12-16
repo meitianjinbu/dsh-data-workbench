@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, Input, JsonTree, DiffBlock, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { applyFieldOperation, fieldParents, fieldValues, projectDraft, type FieldOperation } from './field-editor.ts'
 import { SchemaFieldForm } from './SchemaFieldForm.tsx'
+import { lifecycleProjection } from './lifecycle-projection.ts'
+import { LifecyclePanel, lifecycleViews, type LifecycleView } from './LifecyclePanel.tsx'
 import { DeclaredRelations } from './DeclaredRelations.tsx'
 import { canLocatePublishedField } from './relation-projection.ts'
 import { candidateDiff, inspectContract, type Change, type PortView, type RuleView } from './contract-view.ts'
@@ -9,8 +11,14 @@ import { createEditHistory, editDocument, undoDocument, redoDocument, resetDocum
 import { verifyRecoveredCandidate } from './candidate-recovery.ts'
 import { prepareCandidateSave, matchesReceipt } from './candidate-save.ts'
 import type { CandidateResult, PortRequest, CandidateRevisionResult, SaveCandidateRequest, SaveCandidateResult, CandidateRecoveryResult } from '../types.ts'
-type Section = 'structure' | 'quality' | 'sla' | 'context' | 'native' | 'review' | 'relations'
-const labels: Record<Section, string> = { structure: '结构与语义', quality: '质量规则', sla: '服务等级', context: 'Context', native: '原生文档', relations: '声明关系', review: '本地候选审阅' }
+type DesignSection = 'structure' | 'quality' | 'sla' | 'context' | 'native'
+type Section = DesignSection | 'review' | Exclude<LifecycleView,'design'>
+const labels: Record<DesignSection,string> = {structure:'结构与语义',quality:'质量规则',sla:'服务等级',context:'Context',native:'原生文档'}
+function lifecycleOf(section:Section):LifecycleView {
+  if(section==='review')return 'evolution'
+  if(section==='overview'||section==='relations'||section==='verification'||section==='evolution'||section==='consumption')return section
+  return 'design'
+}
 const treeLabels = {copyValue:'复制值',copyJson:'复制 JSON',copyPath:'复制路径',copyPrettyJson:'复制格式化 JSON',copyCompactJson:'复制紧凑 JSON',copied:'已复制',copyFailed:'复制失败',collapseNode:'折叠',expandNode:'展开',copyButtonTitle:(action:string)=>action}
 const diffLabels = {codeLabel:'差异',wrapLabel:'自动换行',unwrapLabel:'取消换行',copy:'复制',copied:'已复制',collapseAria:'折叠差异',expandAria:(hidden:number)=>'展开 '+hidden+' 行',collapse:'折叠',expand:(hidden:number)=>'展开 '+hidden+' 行'}
 function Rules({ items }: { items: RuleView[] }) {
@@ -25,7 +33,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   save: (request: SaveCandidateRequest, signal: AbortSignal) => Promise<SaveCandidateResult>
   recover: (id: string, signal: AbortSignal) => Promise<CandidateRecoveryResult>
 }) {
-  const [section, select] = useState<Section>('structure')
+  const [section, select] = useState<Section>('overview')
   const [filter, setFilter] = useState('')
   const [fieldEdit, setFieldEdit] = useState<{observed:string; operation:FieldOperation}>()
   const [history, setHistory] = useState(() => createEditHistory(JSON.stringify(view.contract, null, 2)))
@@ -134,6 +142,8 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   const [error, setError] = useState('')
   const editLocked = saving || recovering || command.current !== undefined
   const dirty = draft !== history.baseline
+  const lifecycle=lifecycleProjection(view,dirty,validation,receipt)
+  const activeLifecycle=lifecycleOf(section)
   function changeDraft(next: string) {
     if (editLocked) return
     setFieldEdit(undefined)
@@ -174,13 +184,16 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   const visible = fields.filter(x => [x.name, x.object, String(x.field.description ?? '')].some(s => s.toLowerCase().includes(filter.toLowerCase())))
   return <section aria-label="授权端口契约" style={{ overflow: 'auto', padding: 12, height: '100%' }}>
     <header style={{display:'grid',gap:8,marginBottom:12}}><div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}><Tag tone="neutral">Contract Studio</Tag><Tag tone={dirty?'warning':'success'}>{dirty?'候选草稿':'发布基线'}</Tag></div><h2 style={{margin:0}}>{view.productName} / {view.port.id}</h2><div>{view.contractRef.id} · {view.contractRef.version}</div><small>已发布元数据 · 不授予数据访问权限</small></header>
-    <nav aria-label="契约视图" style={{display:'flex',gap:4,flexWrap:'wrap',marginBottom:12}}>{(Object.keys(labels) as Section[]).map(key => <Button size="sm" variant={section===key?'outline':'ghost'} key={key} aria-pressed={section === key} disabled={fieldEdit!==undefined && section!==key} onClick={() => select(key)}>{labels[key]}</Button>)}</nav>
+    <nav aria-label="契约生命周期视图" style={{display:'flex',gap:4,flexWrap:'wrap',marginBottom:12}}>{lifecycleViews.map(item=><Button key={item.id} size="sm" variant={activeLifecycle===item.id?'outline':'ghost'} aria-pressed={activeLifecycle===item.id} disabled={!!fieldEdit&&activeLifecycle!==item.id} onClick={()=>{if(item.id!==activeLifecycle)select(item.id==='design'?'structure':item.id)}}>{item.label}</Button>)}</nav>
+    {activeLifecycle==='design'&&<nav aria-label="契约设计视图" style={{display:'flex',gap:4,flexWrap:'wrap',marginBottom:10}}>{(Object.keys(labels) as DesignSection[]).map(key=><Button size="sm" variant={section===key?'outline':'ghost'} key={key} aria-pressed={section===key} disabled={!!fieldEdit&&section!==key} onClick={()=>select(key)}>{labels[key]}</Button>)}</nav>}
     <div aria-label="编辑工作流" style={{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap',marginBottom:12}}>
       <Tag tone="neutral">{fields.length} 字段</Tag><Tag tone="neutral">{quality.length} 质量规则</Tag><Tag tone="neutral">{sla.length} SLA</Tag>
       <Button size="sm" disabled={editLocked || !!fieldEdit || !history.past.length} onClick={()=>stepEdit('undo')}>撤销</Button><Button size="sm" disabled={editLocked || !!fieldEdit || !history.future.length} onClick={()=>stepEdit('redo')}>重做</Button>
       <Button size="sm" variant="primary" disabled={fieldEdit!==undefined} onClick={()=>select('review')}>审阅候选</Button>
     </div>
     {workspaceTools}
+    {(section==='overview'||section==='verification'||section==='evolution'||section==='consumption')&&<LifecyclePanel section={section} state={lifecycle} onDesign={()=>select('structure')} onReview={()=>select('review')} onVerification={()=>select('verification')}/>}
+    {section==='review'&&<div style={{marginBottom:8}}><Button size="sm" variant="ghost" onClick={()=>select('evolution')}>返回版本演进</Button></div>
     {!projected && <p role="alert">当前 JSON 无效或身份发生变化。仅显示发布基线；请在候选审阅中修复。</p>}
     {section==='structure' && error && <p role="alert">{error}</p>}
     {navigationSuggestion && <div role="status" style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
