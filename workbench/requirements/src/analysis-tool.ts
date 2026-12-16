@@ -61,6 +61,8 @@ export interface AnalysisPluginDependencies {
   loadInitialIntake?: (principal: TrustedPrincipal, demandId: string, signal: AbortSignal) => Promise<unknown> | unknown
   /** Derive from verified host/session gateway, never from tool arguments. */
   resolvePrincipal: (exec: {agent?: unknown;signal: AbortSignal})=>Promise<TrustedPrincipal | null> | TrustedPrincipal | null
+  /** When configured, scoped denial never falls back to the legacy resolver. */
+  resolveExecution?: (exec:{agent?:unknown;signal:AbortSignal;demandId:string})=>Promise<{principal:TrustedPrincipal;signal:AbortSignal}|null>
 }
 
 /**
@@ -77,6 +79,19 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
     throw new Error('INVALID_ANALYSIS_TIMEOUT')
   }
   const analysis=createAnalysisSession({connector:deps.connector})
+  async function executionFor(exec:{agent?:unknown;signal:AbortSignal},demandId:string){
+    exec.signal.throwIfAborted()
+    if(deps.resolveExecution){
+      const scoped=await deps.resolveExecution({agent:exec.agent,signal:exec.signal,demandId})
+      exec.signal.throwIfAborted()
+      if(!scoped)throw Error('FORBIDDEN')
+      scoped.signal.throwIfAborted()
+      return {principal:authenticatedPrincipal(scoped.principal),signal:scoped.signal}
+    }
+    const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
+    exec.signal.throwIfAborted()
+    return {principal,signal:exec.signal}
+  }
   return {
     name:'workbench-professional-analysis',
     inject:['tools'] as const,
@@ -90,17 +105,15 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
           output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
           isConcurrencySafe:()=>true,
           async execute({demandId,requestJson},exec){
-            exec.signal.throwIfAborted()
-            const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
-            exec.signal.throwIfAborted()
+            const {principal,signal}=await executionFor(exec,demandId)
             if(!principal.roles.includes('DATA_BP'))throw Error('FORBIDDEN')
             if(Buffer.byteLength(requestJson,'utf8')>8192)throw Error('COMMAND_TOO_LARGE')
             const raw=JSON.parse(requestJson)
             if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('INVALID_COMMAND')
             const request:Record<string,unknown>={demandId}
             for(const key of name==='product_discover'?['query','limit']:['productRef','releaseHash','portId'])if(Object.hasOwn(raw,key))request[key]=raw[key]
-            const value=await handler(principal,request,exec.signal)
-            exec.signal.throwIfAborted()
+            const value=await handler(principal,request,signal)
+            signal.throwIfAborted()
             const output=JSON.stringify({demandId,result:value,authorized:false,dataAccessGranted:false})
             if(Buffer.byteLength(output,'utf8')>65536)throw Error('PRODUCT_OUTPUT_TOO_LARGE')
             return output
@@ -115,12 +128,10 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
         output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
         isConcurrencySafe:()=>true,
         async execute({demandId},exec){
-          exec.signal.throwIfAborted()
-          const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
-          exec.signal.throwIfAborted()
+          const {principal,signal}=await executionFor(exec,demandId)
           if(!principal.roles.includes('BUSINESS')&&!principal.roles.includes('DATA_BP'))throw Error('FORBIDDEN')
-          const state=await deps.loadDemandState!(principal,demandId,exec.signal)
-          exec.signal.throwIfAborted()
+          const state=await deps.loadDemandState!(principal,demandId,signal)
+          signal.throwIfAborted()
           if(state==null)throw Error('NOT_FOUND')
           const output=JSON.stringify(state)
           if(Buffer.byteLength(output,'utf8')>32768)throw Error('STATE_TOO_LARGE')
@@ -134,12 +145,11 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
         output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
         isConcurrencySafe:()=>true,
         async execute({demandId},exec){
-          exec.signal.throwIfAborted()
-          const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
+          const {principal,signal}=await executionFor(exec,demandId)
           if(!principal.roles.includes('DATA_BP')&&!principal.roles.includes('BUSINESS'))throw Error('FORBIDDEN')
-          exec.signal.throwIfAborted()
-          const intake=await deps.loadInitialIntake!(principal,demandId,exec.signal)
-          exec.signal.throwIfAborted()
+          signal.throwIfAborted()
+          const intake=await deps.loadInitialIntake!(principal,demandId,signal)
+          signal.throwIfAborted()
           if(intake==null)throw Error('INTAKE_NOT_FOUND')
           const output=JSON.stringify(intake)
           if(Buffer.byteLength(output,'utf8')>131072)throw Error('INTAKE_TOO_LARGE')
@@ -153,16 +163,14 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
         output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
         isConcurrencySafe:()=>true,
         async execute({demandId,sourceId,sourceRevision},exec){
-          exec.signal.throwIfAborted()
-          const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
-          exec.signal.throwIfAborted()
+          const {principal,signal}=await executionFor(exec,demandId)
           if(!principal.roles.includes('DATA_BP'))throw Error('FORBIDDEN')
           if(!sourceId.trim()||Buffer.byteLength(sourceId,'utf8')>256||!Number.isSafeInteger(sourceRevision)||sourceRevision<1)throw Error('INVALID_SOURCE')
-          const state=await deps.loadDemandState!(principal,demandId,exec.signal)
-          exec.signal.throwIfAborted()
+          const state=await deps.loadDemandState!(principal,demandId,signal)
+          signal.throwIfAborted()
           if(state==null)throw Error('NOT_FOUND')
-          const result=await deps.profileData!({principal,demandId,sourceId,sourceRevision,signal:exec.signal})
-          exec.signal.throwIfAborted()
+          const result=await deps.profileData!({principal,demandId,sourceId,sourceRevision,signal:signal})
+          signal.throwIfAborted()
           const output=JSON.stringify({demandId,profile:result,authorized:false})
           if(Buffer.byteLength(output,'utf8')>32768)throw Error('PROFILE_OUTPUT_TOO_LARGE')
           return output
@@ -175,17 +183,15 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
         output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
         isConcurrencySafe:()=>true,
         async execute({demandId,sourceId,sourceRevision,rule},exec){
-          exec.signal.throwIfAborted()
-          const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
-          exec.signal.throwIfAborted()
+          const {principal,signal}=await executionFor(exec,demandId)
           if(!principal.roles.includes('DATA_BP'))throw Error('FORBIDDEN')
           if(!sourceId.trim()||Buffer.byteLength(sourceId,'utf8')>256||!Number.isSafeInteger(sourceRevision)||sourceRevision<1)throw Error('INVALID_SOURCE')
           if(!rule.trim()||Buffer.byteLength(rule,'utf8')>256)throw Error('INVALID_TRIAL_RULE')
-          const state=await deps.loadDemandState!(principal,demandId,exec.signal)
-          exec.signal.throwIfAborted()
+          const state=await deps.loadDemandState!(principal,demandId,signal)
+          signal.throwIfAborted()
           if(state==null)throw Error('NOT_FOUND')
-          const result=await deps.trialData!({principal,demandId,sourceId,sourceRevision,rule,signal:exec.signal})
-          exec.signal.throwIfAborted()
+          const result=await deps.trialData!({principal,demandId,sourceId,sourceRevision,rule,signal:signal})
+          signal.throwIfAborted()
           const output=JSON.stringify({demandId,trial:result,authorized:false})
           if(Buffer.byteLength(output,'utf8')>32768)throw Error('TRIAL_OUTPUT_TOO_LARGE')
           return output
@@ -199,16 +205,14 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
           output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
           isConcurrencySafe:()=>true,
           async execute({demandId,query},exec){
-            exec.signal.throwIfAborted()
-            const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
-            exec.signal.throwIfAborted()
+            const {principal,signal}=await executionFor(exec,demandId)
             if(!principal.roles.includes('DATA_BP'))throw Error('FORBIDDEN')
             if(!query.trim()||Buffer.byteLength(query,'utf8')>4096)throw Error('INVALID_QUERY')
-            const state=await deps.loadDemandState!(principal,demandId,exec.signal)
-            exec.signal.throwIfAborted()
+            const state=await deps.loadDemandState!(principal,demandId,signal)
+            signal.throwIfAborted()
             if(state==null)throw Error('NOT_FOUND')
-            const hits=await deps.connector.search({kind,tenantId:principal.tenantId,principal,demandId,query,sourceRefs:[],limit:20,signal:exec.signal})
-            exec.signal.throwIfAborted()
+            const hits=await deps.connector.search({kind,tenantId:principal.tenantId,principal,demandId,query,sourceRefs:[],limit:20,signal:signal})
+            signal.throwIfAborted()
             const candidates=hits.filter(h=>h.access==='ALLOW'&&h.status==='ACTIVE'&&h.kind===kind&&typeof h.id==='string'&&h.id.trim()&&Number.isSafeInteger(h.revision)&&h.revision>0&&typeof h.locator==='string'&&h.locator.trim()&&typeof h.summary==='string').slice(0,20).map(h=>({sourceId:h.id,revision:h.revision,locator:h.locator,summary:h.summary,kind,assurance:'RETRIEVED_NOT_VERIFIED'}))
             const output=JSON.stringify({demandId,candidates,authorized:false})
             if(Buffer.byteLength(output,'utf8')>32768)throw Error('SEARCH_OUTPUT_TOO_LARGE')
@@ -228,9 +232,7 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
           output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
           isConcurrencySafe:()=>false,
           async execute({demandId,requestJson},exec){
-            exec.signal.throwIfAborted()
-            const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
-            exec.signal.throwIfAborted()
+            const {principal,signal}=await executionFor(exec,demandId)
             if(!principal.roles.includes('DATA_BP'))throw Error('FORBIDDEN')
             if(Buffer.byteLength(requestJson,'utf8')>16384)throw Error('COMMAND_TOO_LARGE')
             const raw=JSON.parse(requestJson)
@@ -238,9 +240,9 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
             const keys=name==='issue_advance'?['commandId','idempotencyKey','expectedRevision','issueId','expectedIssueRevision','next','reason']:name==='issue_report'?['commandId','idempotencyKey','expectedRevision','issueId','question','intentRevision','intentHash']:name==='collaboration_request'?['commandId','idempotencyKey','expectedRevision','issueId','requestId','reason','targetRole']:['commandId','idempotencyKey','expectedRevision','issueId','evidenceId','candidate']
             const request:Record<string,unknown>={demandId}
             for(const key of keys)request[key]=raw[key]
-            exec.signal.throwIfAborted()
+            signal.throwIfAborted()
             // A committed command must not be misreported as rolled back on late cancellation.
-            const result=await handler(principal,request,exec.signal)
+            const result=await handler(principal,request,signal)
             return JSON.stringify(result)
           }
         }))
@@ -258,17 +260,15 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
           output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
           isConcurrencySafe:()=>false,
           async execute({demandId,requestJson},exec){
-            exec.signal.throwIfAborted()
-            const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
-            exec.signal.throwIfAborted()
+            const {principal,signal}=await executionFor(exec,demandId)
             if(!principal.roles.includes('DATA_BP'))throw Error('FORBIDDEN')
             if(Buffer.byteLength(requestJson,'utf8')>32768)throw Error('COMMAND_TOO_LARGE')
             const raw=JSON.parse(requestJson)
             if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('INVALID_COMMAND')
             const request:Record<string,unknown>={demandId}
             for(const key of ['commandId','idempotencyKey','expectedRevision',...fields])if(Object.hasOwn(raw,key))request[key]=raw[key]
-            exec.signal.throwIfAborted()
-            return JSON.stringify(await handler(principal,request,exec.signal))
+            signal.throwIfAborted()
+            return JSON.stringify(await handler(principal,request,signal))
           }
         }))
       }
@@ -280,13 +280,11 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
         output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
         isConcurrencySafe:()=>true,
         async execute({demandId,kind,id,revision},exec){
-          exec.signal.throwIfAborted()
-          const principal=authenticatedPrincipal(await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal}))
-          exec.signal.throwIfAborted()
+          const {principal,signal}=await executionFor(exec,demandId)
           if(!principal.roles.includes('DATA_BP'))throw Error('FORBIDDEN')
           if(!Number.isSafeInteger(revision)||revision<1)throw Error('INVALID_INPUT')
-          const value=await getArtifact(principal,{demandId,kind,id,revision},exec.signal)
-          exec.signal.throwIfAborted()
+          const value=await getArtifact(principal,{demandId,kind,id,revision},signal)
+          signal.throwIfAborted()
           return JSON.stringify(value)
         }
       }))
@@ -301,15 +299,12 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
         output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
         isConcurrencySafe:()=>true,
         async execute({demandId,intakeJson},exec) {
-          exec.signal.throwIfAborted()
-          const resolved=await deps.resolvePrincipal({agent:exec.agent,signal:exec.signal})
-          exec.signal.throwIfAborted()
-          const principal=authenticatedPrincipal(resolved)
+          const {principal,signal}=await executionFor(exec,demandId)
           if(!principal.roles.includes('BUSINESS')&&!principal.roles.includes('DATA_BP')) throw new Error('FORBIDDEN')
           let intake: unknown
           if(deps.loadInitialIntake){
-            intake=await deps.loadInitialIntake(principal,demandId,exec.signal)
-            exec.signal.throwIfAborted()
+            intake=await deps.loadInitialIntake(principal,demandId,signal)
+            signal.throwIfAborted()
             if(intake===null||intake===undefined) throw new Error('INTAKE_NOT_FOUND')
             if(Buffer.byteLength(JSON.stringify(intake),'utf8')>131072) throw new Error('INTAKE_TOO_LARGE')
           }else{
@@ -317,15 +312,17 @@ export function createRequirementAnalysisPlugin(deps: AnalysisPluginDependencies
             if(Buffer.byteLength(intakeJson,'utf8')>131072)throw new Error('INTAKE_TOO_LARGE')
             try{intake=JSON.parse(intakeJson)}catch{throw new Error('INVALID_INTAKE_JSON')}
           }
-          exec.signal.throwIfAborted()
+          signal.throwIfAborted()
           try {
-            return JSON.stringify(await analysis.analyze({principal,demandId,intake,signal:exec.signal}))
+            const result=await analysis.analyze({principal,demandId,intake,signal})
+            signal.throwIfAborted()
+            return JSON.stringify(result)
           } catch(error) {
             // The domain cancellation code is portable across hosts. At the DSH
             // boundary preserve the native signal reason for registry classification.
             // Do not mask unrelated failures, including resource cleanup failures.
-            if(exec.signal.aborted && error instanceof AnalysisError && error.code==='ABORTED') {
-              exec.signal.throwIfAborted()
+            if(signal.aborted && error instanceof AnalysisError && error.code==='ABORTED') {
+              signal.throwIfAborted()
             }
             throw error
           }

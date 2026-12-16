@@ -1,6 +1,6 @@
 /** Host composition entry. The deployment owns enterprise identity and policy inputs. */
 import type { Context } from '@deepseek-ai/cordis'
-import { createSqliteReviewGateway, type GatewayOptions } from './sqlite-gateway.mjs'
+import { createSqliteReviewGateway, type GatewayOptions, type SqliteReviewGateway } from './sqlite-gateway.mjs'
 import type { HostReviewGateway } from './domain-gateway.ts'
 import type { AnalysisPrincipal } from './analysis.mjs'
 import { createDataOSAuthority, type DataOSAuthority } from './dataos-authority.ts'
@@ -24,7 +24,7 @@ export type HostOptions = Omit<GatewayOptions, 'authenticate'> & {
   /** Explicit deployment opt-in to a dedicated, organization-controlled editor asset origin. */
   readonly editorUrl?: string
 }
-export function installDataOSAuthority(ctx:Context,options:HostOptions):DataOSAuthority {
+export function installDataOSAuthority(ctx:Context,options:HostOptions):DataOSAuthority<SqliteReviewGateway> {
   if (!options || typeof options.authorizeProductMetadata !== 'function' || !options.path) {
     throw Error('DATAOS_HOST_POLICY_REQUIRED')
   }
@@ -38,11 +38,11 @@ export function installDataOSAuthority(ctx:Context,options:HostOptions):DataOSAu
 /** Trusted in-process composition only, never JSON configuration or model input.
  * Factory must authenticate every operation through the supplied opaque-context
  * resolver and enforce the same domain behavior; no runtime fallback on failure. */
-export interface HostGatewayComposition {
+export interface HostGatewayComposition<G extends HostReviewGateway=HostReviewGateway> {
  readonly editorUrl?: string
- createGateway(authenticate:(context:unknown)=>AnalysisPrincipal|null):HostReviewGateway
+ createGateway(authenticate:(context:unknown)=>AnalysisPrincipal|null):G
 }
-export function installDataOSAuthorityWithGateway(ctx:Context,composition:HostGatewayComposition):DataOSAuthority<HostReviewGateway>{
+export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(ctx:Context,composition:HostGatewayComposition<G>):DataOSAuthority<G>{
   if(!composition||typeof composition.createGateway!=='function')throw Error('DATAOS_HOST_GATEWAY_REQUIRED')
   const {editorUrl}=composition
   if(editorUrl!==undefined){

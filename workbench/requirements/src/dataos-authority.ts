@@ -18,7 +18,9 @@ export interface AuthorityLease {
 }
 export interface DataOSAuthority<G extends PortGateway=PortGateway> {
   readonly gateway: G
-  lease(peer: Peer): AuthorityLease | undefined
+  lease(peer: Peer, executionSignal?:AbortSignal): AuthorityLease | undefined
+  /** Trusted Host inspection only; never a Remote result. */
+  principalForContext(context:unknown):AnalysisPrincipal|null
   /** Called only by authenticated deployment code, never a Remote method. */
   bind(peer: Peer, principal: AnalysisPrincipal, expiresAt: number): () => void
   /** Policy writers call this synchronously when authorization changes. */
@@ -41,13 +43,15 @@ export function createDataOSAuthority<G extends PortGateway>(createGateway: (aut
     binding.peer.signal.removeEventListener('abort', binding.disconnect)
     if (peers.get(binding.peer) === binding) peers.delete(binding.peer)
   }
-  const gateway = createGateway(context => {
+  const authenticate=(context:unknown):AnalysisPrincipal|null=>{
     if (typeof context !== 'object' || context === null) return null
     const lease = credentials.get(context)
     return lease && !lease.signal.aborted && active(lease.binding) ? lease.binding.principal : null
-  })
+  }
+  const gateway=createGateway(authenticate)
   return {
     gateway,
+    principalForContext:authenticate,
     bind(peer, input, expiresAt) {
       if (closed || peer.signal.aborted || !Number.isSafeInteger(expiresAt) ||
           expiresAt <= Date.now() || expiresAt - Date.now() > 2_147_000_000) throw Error('INVALID_PEER_LEASE')
@@ -63,10 +67,10 @@ export function createDataOSAuthority<G extends PortGateway>(createGateway: (aut
       if (peer.signal.aborted) disconnect()
       return disconnect
     },
-    lease(peer) {
+    lease(peer,executionSignal) {
       const binding = peers.get(peer)
-      if (!binding || !active(binding)) return undefined
-      const signal = AbortSignal.any([binding.revoked.signal, generation.signal, peer.signal])
+      if (!binding || !active(binding) || executionSignal?.aborted) return undefined
+      const signal = AbortSignal.any([binding.revoked.signal, generation.signal, peer.signal,...(executionSignal?[executionSignal]:[])])
       const context = Object.freeze({})
       credentials.set(context, { binding, signal })
       return { context, signal }
