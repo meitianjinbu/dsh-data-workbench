@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createSqliteReviewGateway, type GatewayOptions, type SqliteReviewGateway } from './sqlite-gateway.mjs'
 import { createDataOSAuthority, type DataOSAuthority } from './dataos-authority.ts'
 import { validatePortCandidate } from './dataos-candidate.ts'
+import { nativeDocumentHash } from './native-contracts.mjs'
 import { readPortFrame } from './dataos-port-reader.ts'
 import DataOSRemote from './dataos-remote.ts'
 
@@ -30,6 +31,30 @@ export function apply(ctx: Context, options: HostOptions): void {
   ctx.provide('dataosHostAuthority', authority)
   ctx.provide('dataosAuthority', {
     lease: peer => authority.lease(peer),
+    recoverCandidate: async (context, request, signal) => {
+      try {
+        if (!sqlite) return { status: 'unavailable' }
+        const frame = await readPortFrame(sqlite, context, request.port, signal)
+        if (frame.status !== 'available') return { status: 'unavailable' }
+        const result = await sqlite.getContractChangeCandidate(context, { demandId: request.port.demandId, id: request.id })
+        signal.throwIfAborted()
+        if (!result || typeof result !== 'object' || !('document' in result) ||
+            !('contentHash' in result) || typeof result.contentHash !== 'string' ||
+            nativeDocumentHash(result.document) !== result.contentHash) return { status: 'unavailable' }
+        const document = result.document
+        if (!document || typeof document !== 'object' || !('base' in document) ||
+            !('id' in document) || document.id !== request.id || !('authorized' in document) ||
+            document.authorized !== false) return { status: 'unavailable' }
+        const base = document.base
+        if (!base || typeof base !== 'object' || !('productRef' in base) ||
+            !('releaseHash' in base) || base.releaseHash !== request.port.releaseHash ||
+            !('portId' in base) || base.portId !== request.port.portId ||
+            nativeDocumentHash(base.productRef) !== nativeDocumentHash(request.port.productRef) ||
+            !('contractRef' in base) || !base.contractRef || typeof base.contractRef !== 'object' ||
+            !('contentHash' in base.contractRef) || base.contractRef.contentHash !== request.baseHash) return { status: 'unavailable' }
+        return { status: 'available', documentJson: JSON.stringify(document), contentHash: result.contentHash }
+      } catch { return { status: 'unavailable' } }
+    },
     candidateRevision: async (context, request, signal) => {
       try {
         const gateway = sqlite
