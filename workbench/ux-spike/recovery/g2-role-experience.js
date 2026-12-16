@@ -132,7 +132,107 @@ recoveryNav=function(){
  for(const icon of group.querySelectorAll('button > span:first-child'))icon.setAttribute('aria-hidden','true');
  nav.prepend(group);
 };
+
+/* G2-02/03: scoped collaboration and manual professional control.
+ * Project cases are fixture-only; existing legacy native tabs stay in renewal.
+ * No fake external target resolution or enterprise authorization. */
+const g2LegacyThreadKey=threadKey;
+function g2CaseContext(){
+ return ['fusion','contractStudio'].includes(s.page)&&recovery.project===fx.id&&!!fusionCases[fx.id];
+}
+threadKey=function(){
+ return recovery.project==='renewal'?g2LegacyThreadKey():'case:'+recovery.project+':'+s.role;
+};
+const g2LegacySend=sendRail;
+sendRail=function(){
+ if(!g2CaseContext()){
+  if(recovery.project!=='renewal')return notify('请进入对应项目工作后再委托');
+  return g2LegacySend();
+ }
+ if(s.page!=='fusion')return notify('契约编辑使用当前字段协作入口');
+ const input=$('aiinput'),value=input?.value.trim();
+ if(!value)return;
+ const key=threadKey();
+ s.threads[key]??=[];
+ s.threads[key].push({who:'user',text:value},{who:'ai',text:'已记录当前项目的协作指令（模拟）。尚未执行调查或修改；可继续处理现有工作。'});
+ delete recovery.drafts['ai:'+key];
+ input.value='';
+ save();recoverySave();render();
+};
+function g2ToggleCaseRail(){
+ if(!g2CaseContext()||s.page!=='fusion')return;
+ recoveryCapture();s.rail=!s.rail;save();render();
+}
+function g2CaseRail(){
+ if(!g2CaseContext()||s.page!=='fusion')return;
+ const crumb=$('crumb'),toggle=document.createElement('button');
+ toggle.type='button';toggle.className='smallbtn';toggle.textContent=s.rail?'隐藏 AI 协作':'AI 协作';
+ toggle.setAttribute('aria-expanded',String(s.rail));toggle.onclick=g2ToggleCaseRail;crumb.append(toggle);
+ const rail=$('rail');rail.classList.toggle('hidden',!s.rail);
+ const key=threadKey();
+ // The inherited msg(tool:true) contains a fixed renewal-source explanation.
+ // Case receipts use ordinary messages and never assert retrieved evidence.
+ rail.innerHTML='<div class="row between"><h3>✦ AI 协作</h3><button class="smallbtn" onclick="g2ToggleCaseRail()" aria-label="隐藏 AI 协作">×</button></div>'+
+  '<div class="contextchip" data-g2-ai-context>'+esc(fc().name)+' · '+esc(roleNames[s.role])+'</div>'+
+  '<div class="railmsgs" aria-label="当前项目协作记录">'+(s.threads[key]||[]).map(m=>msg({who:m.who,text:m.text})).join('')+'</div>'+
+  '<div class="composer"><textarea id="aiinput" aria-label="当前项目 AI 指令" placeholder="针对当前项目询问或委托…"></textarea><div class="row between"><small>模拟 · 未执行工具</small><button class="primary send" onclick="sendRail()">发送</button></div></div>';
+ const input=$('aiinput');
+ input.value=recovery.drafts['ai:'+key]?.value||'';
+ input.addEventListener('input',()=>{
+  if(!g2CaseContext()||threadKey()!==key)return;
+  if(input.value)recovery.drafts['ai:'+key]={value:input.value};else delete recovery.drafts['ai:'+key];
+  recoverySave();
+ });
+ input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendRail()}});
+}
+function g2ToolAllowed(tool){
+ return !!toolsV2[tool]&&((s.role==='dev'&&tool.endsWith('dev'))||(s.role==='ops'&&tool.endsWith('ops')));
+}
+const g2OldPersonalTabs=personalTabs;
+personalTabs=function(){return g2OldPersonalTabs().filter(t=>g2ToolAllowed(t.tool))};
+const g2OldNewBrowser=newBrowser;
+newBrowser=function(tool,object,ret,activate,duplicate){
+ if(recovery.project!=='renewal'||!g2ToolAllowed(tool)){
+  notify('当前项目未接入该专业对象，或工具与角色不匹配');return;
+ }
+ return g2OldNewBrowser(tool,object,ret,activate,duplicate);
+};
+const g2OldSelectBrowser=selectBrowser;
+selectBrowser=function(id){
+ if(recovery.project!=='renewal'||!personalTabs().some(t=>t.id===id))return notify('请恢复所属项目和角色的专业标签');
+ return g2OldSelectBrowser(id);
+};
+openBrowserMenu=function(){
+ if(recovery.project!=='renewal'||!['dev','ops'].includes(s.role))return notify('当前项目尚未接入专业对象');
+ modal('打开专业页面','<div class="v4menu">'+Object.entries(toolsV2).filter(([id])=>g2ToolAllowed(id)).map(([id,v])=>b(v[0]+' · '+v[1],"closeModal();newBrowser('"+id+"',null,'"+(s.role==='ops'?'incident':'dev')+"',true,true)")).join('')+'</div>');
+};
+const g2OldRequestFocus=requestFocus,g2OldAcceptFocus=acceptFocus;
+requestFocus=function(tool,object,label,version){
+ if(recovery.project!=='renewal'||!g2ToolAllowed(tool))return notify('定位目标尚未接入当前项目或角色');
+ if(s.focusRequest&&s.focusRequest.owner!==s.role)return notify('另一角色仍有待处理定位建议');
+ // The inherited auto-focus checks browser drafts but not the internal SQL
+ // editor. Temporarily enforce suggest when that editor has unsaved input.
+ const policy=s.focusPolicy;
+ if(s.internalDraft!==null&&s.internalDraft!==undefined)s.focusPolicy='suggest';
+ try{return g2OldRequestFocus(tool,object,label,version)}finally{s.focusPolicy=policy;save()}
+};
+acceptFocus=function(){
+ const f=s.focusRequest;
+ if(!f||f.owner!==s.role||recovery.project!=='renewal'||!g2ToolAllowed(f.tool))return notify('定位建议不属于当前项目或角色');
+ return g2OldAcceptFocus();
+};
+const g2OldDismissFocus=dismissFocus;
+dismissFocus=function(){
+ if(recovery.project!=='renewal'||s.focusRequest?.owner!==s.role)return;
+ return g2OldDismissFocus();
+};
+
 const g2OldRender=render;
-render=function(){g2OldRender();if(s.page==='g2Acceptance')$('rail').classList.add('hidden');if(s.page==='home')$('headcount').textContent=g2HomeRows().filter(r=>r.urgent).length;};
+render=function(){
+ g2OldRender();
+ if(s.page==='g2Acceptance'||(recovery.project!=='renewal'&&!g2CaseContext()))$('rail').classList.add('hidden');
+ if(s.page==='home')$('headcount').textContent=g2HomeRows().filter(r=>r.urgent).length;
+ if(g2CaseContext()&&s.page==='fusion')g2CaseRail();
+};
 render();
 }
