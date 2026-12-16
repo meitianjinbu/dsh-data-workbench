@@ -1,0 +1,44 @@
+name: DataOS native graph integration preparation
+on:
+  push:
+    branches: [spike/dataos-v5-component-smoke]
+    paths:
+      - 'workbench/ux-spike/graph-integration/**'
+      - '.github/workflows/dataos-native-graph-preparation.yml'
+permissions:
+  contents: read
+jobs:
+  native-graph:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      DSH_GATE_CONCURRENCY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Prepare exact native integration and resolve dependencies
+        run: |
+          corepack enable
+          node workbench/ux-spike/graph-integration/prepare.mjs
+          pnpm install --lockfile-only --no-frozen-lockfile --ignore-scripts
+          git diff -- package.json packages/extensions/dataos/package.json pnpm-lock.yaml > graph-dependencies.patch
+          git diff -- packages/extensions/dataos/package.json pnpm-lock.yaml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: graph-resolved-lock
+          path: |
+            graph-dependencies.patch
+            packages/extensions/dataos/package.json
+            pnpm-lock.yaml
+      - name: Frozen install of resolved native integration
+        run: pnpm install --frozen-lockfile
+      - name: Build actual DSH artifacts including integrated graph
+        run: pnpm run build:artifacts
+      - name: Check actual DSH build
+        run: pnpm run build:check
+      - name: DataOS unit regression
+        run: pnpm exec vitest run packages/extensions/dataos/tests
