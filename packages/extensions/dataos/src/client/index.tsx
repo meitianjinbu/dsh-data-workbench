@@ -90,10 +90,10 @@ export function apply(ctx: Context): void {
   const followSessionWork:FollowSessionWork=(sessionId,signal)=>ctx.remote.dataos.followAssignedWork({scope:'session',sessionId},signal)
   ctx.slots.inject('conversation.session.header.actions',()=>ctx.slots.register({name:'conversation.session.header.actions',id:'dataos-work-scope',order:10,inject:()=>({followSessionWork})},WorkHeader))
   ctx.effect(() => ctx.resources.register(portProvider(ctx.remote.dataos)), 'dataos: native port provider')
-  ctx.plugin({name:'dataos-my-work',inject:['layout','uiWorkspace','uiSession.sessionStatus','slots'],apply(scope:Context){
+  ctx.inject(['layout','uiWorkspace','uiSession.sessionStatus','slots'],(scope:Context)=>{
     scope.slots.inject('main',()=>scope.slots.register({name:'main',key:'dataos-my-work',inject:()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),returnToConversation:()=>scope.layout.selectPanel(null),followAssignedWork:(signal:AbortSignal)=>ctx.remote.dataos.followAssignedWork({scope:'assigned'},signal)})},MyWork))
     scope.slots.inject('sidebar.panellist',()=>scope.slots.register({name:'sidebar.panellist',id:'dataos-my-work',order:-100,label:()=> '我的工作'},MyWorkIcon))
-  }})
+  })
   ctx.slots.inject('tool.call.toolview',()=>ctx.slots.register({
     name:'tool.call.toolview',key:'product_port_resolve',
     inject:sessionId=>({openPort:(reference:PortResultReference,view:'contract'|'relations'|'quality')=>{

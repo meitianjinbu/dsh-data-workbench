@@ -78,7 +78,10 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
   if(!revoke)revoke=authority.bind(peer,bp,Date.now()+300_000)
  })
  onTestFinished(()=>{off();revoke?.()})
- await scaffold.ctx.loader.create({name:'@deepseek-ai/dsh-dataos'})
+ const entryId=await scaffold.ctx.loader.create({name:'@deepseek-ai/dsh-dataos'})
+ await scaffold.ctx.loader.await()
+ expect(scaffold.ctx.loader.resolve(entryId).fiber?.state).toBe(2)
+ await expect.poll(()=>scaffold.ctx.clientModules.clientPath('@deepseek-ai/dsh-dataos'),{timeout:10_000}).toBeDefined()
  const browser=await chromium.launch()
  try{
   const page=await newEnglishPage(browser)
@@ -131,6 +134,15 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    revoke()
    await expect.poll(()=>page.getByRole('region',{name:'授权端口契约'}).count(),{timeout:20_000}).toBe(0)
    expect(console.pageErrors).toEqual([])
-  }catch(error){await saveFailureShot(page,'dataos-project-work');throw error}
+   expect(console.warnings).toEqual([])
+  }catch(error){
+   await saveFailureShot(page,'dataos-project-work')
+   const dir=process.env.DATAOS_WEB_EVIDENCE_DIR
+   if(dir){
+    try{await mkdir(dir,{recursive:true});await page.screenshot({path:join(dir,'failure.png'),fullPage:true,timeout:5000})}catch(_captureFailed){/* retain original error */}
+   }
+   const panels=await page.getByRole('navigation',{name:'Global panels'}).getByRole('button').all().then(async buttons=>Promise.all(buttons.map(button=>button.getAttribute('aria-label',{timeout:1000})))).catch(()=>[])
+   throw Error('DataOS Web journey failed; native panel labels='+JSON.stringify(panels)+'; boot warnings='+JSON.stringify(console.warnings)+'; page errors='+JSON.stringify(console.pageErrors),{cause:error})
+  }
  }finally{await browser.close()}
 },180_000)

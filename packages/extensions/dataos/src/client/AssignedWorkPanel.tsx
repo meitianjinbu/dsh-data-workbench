@@ -2,10 +2,11 @@ import {useEffect,useMemo,useRef,useState} from 'react'
 import {Button,Input,Tag} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {AssignedWork,WorkListFrame} from '../types.ts'
 import {orderAssignedWork,sameWorkBinding,verifyAssignedWork} from './assigned-work.ts'
+import type {AttentionPresentation} from './execution-attention.ts'
 export type FollowAssignedWork=(signal:AbortSignal)=>AsyncIterable<WorkListFrame>
 const statusLabels:Record<string,string>={SUBMITTED:'已提交',ANALYZING:'需求分析',READY_FOR_REVIEW:'待审阅',FULFILLED:'已交付',BASELINED:'已基线化'}
 export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention,attentionOrder}:{
- follow:FollowAssignedWork;sessionAvailable:(id:string)=>boolean;openSession:(id:string)=>void;attention:(id:string)=>string|undefined;attentionOrder:readonly string[]
+ follow:FollowAssignedWork;sessionAvailable:(id:string)=>boolean;openSession:(id:string)=>void;attention:(id:string)=>AttentionPresentation|undefined;attentionOrder:readonly string[]
 }){
  const [frame,setFrame]=useState<WorkListFrame>()
  const [refresh,setRefresh]=useState(0)
@@ -58,10 +59,10 @@ export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention
   <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8}}><div><h2 style={{margin:0,fontSize:18}}>项目工作</h2><small>当前分配给你的需求 · 数据 BP 视角</small></div><Button size="sm" variant="outline" disabled={!!opening} onClick={()=>{live.current=undefined;setFrame(undefined);setRefresh(v=>v+1)}}>刷新工作</Button></header>
   {!frame?<p role="status">正在读取授权项目工作…</p>:frame.status==='unavailable'?<p role="status">项目工作清单不可用。不会从执行会话推断项目归属。</p>:<>
    <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}><label>项目空间 <select value={selected} onChange={e=>setProject(e.currentTarget.value)}><option value="">全部已授权项目</option>{projects.map(id=><option key={id} value={id}>{id}</option>)}</select></label><Input aria-label="搜索项目工作" placeholder="搜索需求标题" value={query} onChange={e=>setQuery(e.currentTarget.value)}/></div>
-   {visible.length===0?<p role="status">当前授权清单无匹配工作。</p>:visible.map(item=><article key={item.demandId} style={{display:'flex',gap:12,justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',padding:'12px 0',borderBottom:'1px solid var(--dsw-alias-border-l2)'}}>
-    <div style={{display:'grid',gap:5,minWidth:0,overflowWrap:'anywhere'}}><strong>{item.title}</strong><small>项目 {item.projectId} / 需求 {item.demandId} · r{item.revision}</small><div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Tag>{statusLabels[item.status]??item.status}</Tag>{item.sessionId&&sessionAvailable(item.sessionId)&&attention(item.sessionId)&&<Tag tone="info">{attention(item.sessionId)}</Tag>}</div></div>
-    {item.sessionId&&sessionAvailable(item.sessionId)?<Button size="sm" variant="primary" disabled={!!opening} onClick={()=>void resume(item)}>{opening===item.demandId?'正在确认授权…':'继续工作'}</Button>:<small>{item.sessionId?'已绑定会话当前不可用':'尚未绑定执行会话'}</small>}
-   </article>)}
+   {visible.length===0?<p role="status">当前授权清单无匹配工作。</p>:visible.map(item=>{const presentation=item.sessionId&&sessionAvailable(item.sessionId)?attention(item.sessionId):undefined;return <article key={item.demandId} style={{display:'flex',gap:12,justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',padding:'12px 0',borderBottom:'1px solid var(--dsw-alias-border-l2)'}}>
+    <div style={{display:'grid',gap:5,minWidth:0,overflowWrap:'anywhere'}}><strong>{item.title}</strong><small>项目 {item.projectId} / 需求 {item.demandId} · r{item.revision}</small><div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Tag>{statusLabels[item.status]??item.status}</Tag>{presentation&&<Tag tone={presentation.urgent?'warning':'neutral'}>{presentation.label}</Tag>}</div></div>
+    {item.sessionId&&sessionAvailable(item.sessionId)?<Button size="sm" variant="primary" disabled={!!opening} onClick={()=>void resume(item)}>{opening===item.demandId?'正在确认授权…':presentation?.action??'继续工作'}</Button>:<small>{item.sessionId?'已绑定会话当前不可用':'尚未绑定执行会话'}</small>}
+   </article>})}
    {frame.hasMore&&<small>当前展示前 50 项已分配需求，项目筛选仅作用于此清单。</small>}
   </>}
   {error&&<p role="alert">{error}</p>}

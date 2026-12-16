@@ -7,8 +7,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import { AssignedWorkPanel,type FollowAssignedWork } from './AssignedWorkPanel.tsx'
-import { executionAttention,type Attention } from './execution-attention.ts'
-const copy:Record<Attention,string>={decision:'待人工处理',failed:'执行异常未读',running:'AI 执行中',unread:'有未读完成',recent:'最近会话'}
+import { attentionPresentation,executionAttention } from './execution-attention.ts'
 type Filter='attention'|'running'|'recent'
 export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,returnToConversation,followAssignedWork}:PropsRuntime<'main'> &{
  openSession:Context['uiWorkspace']['openSession'];returnToConversation:()=>void;followAssignedWork:FollowAssignedWork
@@ -29,7 +28,7 @@ export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,r
   <div style={{maxWidth:1080,margin:'0 auto',display:'grid',gap:20}}>
    <header style={{display:'flex',justifyContent:'space-between',gap:12,flexWrap:'wrap',alignItems:'center'}}><div><small>DataOS / 个人工作入口</small><h1 style={{margin:'6px 0'}}>我的工作</h1><p style={{margin:0}}>按注意力需求恢复 AI 协同现场</p></div><Button variant="outline" onClick={returnToConversation}>返回当前会话</Button></header>
    <nav aria-label="工作入口" style={{display:'flex',gap:8,flexWrap:'wrap'}}><Button variant={mode==='project'?'outline':'ghost'} aria-pressed={mode==='project'} onClick={()=>setMode('project')}>项目工作</Button><Button variant={mode==='execution'?'outline':'ghost'} aria-pressed={mode==='execution'} onClick={()=>setMode('execution')}>执行会话</Button></nav>
-   {mode==='project'?<AssignedWorkPanel follow={followAssignedWork} attentionOrder={ready?rows.map(row=>row.id):[]} sessionAvailable={id=>ready&&rows.some(row=>row.id===id)} attention={id=>{const row=rows.find(row=>row.id===id);return row?copy[row.attention]:undefined}} openSession={id=>{const row=rows.find(row=>row.id===id);if(row)openSession(row.id)}}/>:<><div role="note"><small>执行会话视角，不代表领域项目归属。</small></div>
+   {mode==='project'?<AssignedWorkPanel follow={followAssignedWork} attentionOrder={ready?rows.map(row=>row.id):[]} sessionAvailable={id=>ready&&rows.some(row=>row.id===id)} attention={id=>{const row=rows.find(row=>row.id===id);return ready&&row?attentionPresentation(row.id,row.attention,statuses.get(row.id)):undefined}} openSession={id=>{const row=rows.find(row=>row.id===id);if(row)openSession(row.id)}}/>:<><div role="note"><small>执行会话视角，不代表领域项目归属。</small></div>
    <nav aria-label="工作注意力筛选" style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(140px,1fr))',gap:8}}>
     {([{id:'attention',label:'需要我关注',count:needs.length},{id:'running',label:'AI 正在执行',count:running.length},{id:'recent',label:'可继续的会话',count:rows.length}] as const).map(item=><Button key={item.id} variant={filter===item.id?'outline':'ghost'} aria-pressed={filter===item.id} onClick={()=>setFilter(item.id)}><span style={{display:'grid',gap:5,textAlign:'start',padding:5}}><small>{item.label}</small><strong style={{fontSize:22}}>{ready?item.count:'—'}</strong></span></Button>)}
    </nav>
@@ -37,9 +36,10 @@ export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,r
     <Input aria-label="搜索执行会话" placeholder="搜索会话名称" value={query} onChange={e=>setQuery(e.currentTarget.value)}/>
     {!ready?<p role="status">原生会话或工作空间清单尚未就绪。</p>:visible.length===0?<p role="status">{query?'无匹配会话':filter==='attention'?'当前没有已知的待关注执行会话。':filter==='running'?'当前没有已知的执行中会话。':'当前没有可继续的会话。'}</p>:visible.map(row=>{
      const workspace=workspaces.items.find(w=>w.sessionIds.includes(row.id))
+     const presentation=attentionPresentation(row.id,row.attention,statuses.get(row.id))
      return <article key={row.id} style={{display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:12,borderBottom:'1px solid var(--dsw-alias-border-default,currentColor)',padding:'12px 0'}}>
-      <div style={{display:'grid',gap:6,minWidth:0,overflowWrap:'anywhere'}}><strong>{row.displayTitle}</strong><small>执行工作空间：{workspace?.title??'未关联'}</small><div><Tag tone={row.attention==='decision'||row.attention==='failed'?'warning':'neutral'}>{copy[row.attention]}</Tag></div></div>
-      <Button size="sm" variant={row.attention==='decision'?'primary':'outline'} onClick={()=>openSession(row.id)}>{row.attention==='decision'?'进入会话处理':'恢复协同现场'}</Button>
+      <div style={{display:'grid',gap:6,minWidth:0,overflowWrap:'anywhere'}}><strong>{row.displayTitle}</strong><small>执行工作空间：{workspace?.title??'未关联'}</small><div><Tag tone={presentation.urgent?'warning':'neutral'}>{presentation.label}</Tag></div></div>
+      <Button size="sm" variant={row.attention==='decision'?'primary':'outline'} onClick={()=>openSession(row.id)}>{presentation.action}</Button>
      </article>
     })}
    </section></>}

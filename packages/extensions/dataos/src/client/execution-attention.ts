@@ -20,3 +20,26 @@ export function executionAttention<Id extends string>(
    return [{...row,attention}]
  }).sort((a,b)=>priority[a.attention]-priority[b.attention]||b.updatedAt-a.updatedAt||a.id.localeCompare(b.id))
 }
+
+export interface AttentionPresentation {label:string;action:string;urgent:boolean}
+const generic:Record<Attention,AttentionPresentation>={
+ decision:{label:'待人工处理',action:'进入会话处理',urgent:true},
+ failed:{label:'执行异常未读',action:'查看执行异常',urgent:true},
+ running:{label:'AI 执行中',action:'查看执行进展',urgent:false},
+ unread:{label:'有未读完成',action:'查看执行结果',urgent:false},
+ recent:{label:'最近会话',action:'继续工作',urgent:false},
+}
+/** Navigation only: the native composer still owns the request and its decision. */
+export function attentionPresentation(sessionId:string,attention:Attention,status:ExecutionStatus|undefined):AttentionPresentation{
+ const pending=status?.pendingInteraction
+ if(attention!=='decision'||!pending||typeof pending!=='object'||
+  !('sessionId' in pending)||pending.sessionId!==sessionId||
+  !('key' in pending)||typeof pending.key!=='string'||!pending.key||
+  !('kind' in pending)||('answerable' in pending&&pending.answerable===false))return generic[attention]
+ switch(pending.kind){
+  case 'question':return {label:'待补充信息',action:'回答问题',urgent:true}
+  case 'plan-review':return {label:'待审阅方案',action:'审阅方案',urgent:true}
+  case 'approval':return {label:'待操作审批',action:'查看审批',urgent:true}
+  default:return generic.decision
+ }
+}
