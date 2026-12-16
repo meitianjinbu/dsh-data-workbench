@@ -262,8 +262,23 @@ function g2ProofCurrent(state,id){
  const implementation=g2Implementation(state,id);
  return g2BaselineCurrent(state,id)&&!!implementation&&state.test==='PASS'&&state.g2Proof?.result==='PASS'&&state.g2Proof?.implementation===implementation&&g2SqlReceiptValid(state.g2Proof.sql,id,'correct',g2Implementation({...state,round:state.round-1},id),state.round)&&state.g2Proof.sql.pass===true;
 }
+
+const g2RunFixtures={
+ A01:{signal:'任务运行正常，消费清单缺少客户',impact:'销售可能遗漏需要干预的客户',declared:'合同明细 → 客户风险指标 → 销售看板',observed:'固定样例：C002 风险结果恢复',check:'对照客户粒度与业务消费样例',scope:'销售客户级；不推广至财务合同级'},
+ A02:{signal:'Flink Running，迟到订单未补齐',impact:'实时告警与 T+1 核对可能不一致',declared:'Paimon 明细 → Flink 指标 → 告警；批量对账独立',observed:'固定样例：窗口订单数恢复为 98',check:'核对事件时间、重复与迟到样例；实际运行血缘未接入',scope:'当前窗口及迟到事件夹具；不推广至其他窗口或引擎'},
+ A03:{signal:'审批成功，但平台策略未生效',impact:'合作方可能看到不应访问的字段',declared:'风险数据与策略 → 受控消费端口',observed:'固定样例：合作方联系方式访问被拒绝',check:'核对脱敏字段与合作方范围；实际权限网关未接入',scope:'仅当前案例内受控风险等级；禁止跨项目传播'}
+};
+function g2ObservationRecord(state,id){
+ const f=g2RunFixtures[id];
+ return {caseId:id,implementation:state.g2Proof?.implementation,signal:f.signal,declared:f.declared,observed:f.observed,check:f.check,source:'case fixture',fixture:true,authorized:false};
+}
+function g2KnowledgeCurrent(state,id){
+ const k=state.g2Knowledge;
+ return g2ObservationCurrent(state,id)&&state.knowledge===true&&!!k&&k.caseId===id&&k.implementation===state.g2Proof.implementation&&k.observation===JSON.stringify(state.g2Observation)&&k.scope===g2RunFixtures[id].scope&&k.fixture===true&&k.authorized===false;
+}
+
 function g2ObservationCurrent(state,id){
- return g2ProofCurrent(state,id)&&state.consumed&&state.observed&&state.g2Observation?.implementation===state.g2Proof.implementation;
+ return g2ProofCurrent(state,id)&&state.consumed&&state.observed&&state.g2Observation?.implementation===state.g2Proof.implementation&&JSON.stringify(state.g2Observation)===JSON.stringify(g2ObservationRecord(state,id));
 }
 const g2OldValidate=csValidate,g2OldReview=csReview;
 function g2HasFieldDraft(){
@@ -363,21 +378,21 @@ fxAccept=function(){
 fxObserve=function(){
  if(!g2CaseContext()||!g2ProofCurrent(fx,fx.id))return notify('交付证据失效，不能核对履约');
  const before=fx.observed;g2OldObserve();
- if(!before&&fx.observed){fx.g2Observation={implementation:fx.g2Proof.implementation,fixture:true};render()}
+ if(!before&&fx.observed){fx.g2Observation=g2ObservationRecord(fx,fx.id);render()}
 };
 fxGov=function(){
  if(!g2CaseContext()||!g2ObservationCurrent(fx,fx.id))return notify('缺少当前版本的运行观测证据');
  const before=fx.knowledge;g2OldGov();
- if(!before&&fx.knowledge){fx.g2Knowledge={implementation:fx.g2Proof.implementation,fixture:true};render()}
+ if(!before&&fx.knowledge){fx.g2Knowledge={caseId:fx.id,implementation:fx.g2Proof.implementation,observation:JSON.stringify(fx.g2Observation),scope:g2RunFixtures[fx.id].scope,fixture:true,authorized:false};render()}
 };
 csPublish=function(){
- if(!g2CaseContext()||!g2ObservationCurrent(fx,fx.id)||!fx.knowledge||fx.g2Knowledge?.implementation!==fx.g2Proof.implementation)return notify('当前版本的验收、观测或知识审查证据不足');
+ if(!g2CaseContext()||!g2KnowledgeCurrent(fx,fx.id))return notify('当前版本的验收、观测或知识审查证据不足');
  return g2OldPublish();
 };
 function g2EvidenceRows(){
  const c=fx.contract,review=!!c&&c.reviewed===c.revision&&c.g2Review?.snapshot===g2ContractSnapshot(fx,fx.id);
  const proof=g2ProofCurrent(fx,fx.id),observed=g2ObservationCurrent(fx,fx.id);
- return [['契约审查',fx.route==='reuse'?'引用夹具':review?'当前候选已审查':'待审查或失效'],['交付承诺',g2BaselineCurrent(fx,fx.id)?'当前版本已绑定':'缺少或已失效'],['独立消费验证',proof?'当前实现通过（夹具）':fx.test==='FAIL'?'失败 · 阻断交付':fx.test==='PASS'?'证据已失效':'待验证'],['业务消费确认',fx.consumed&&proof?'已确认':'未确认或证据失效'],['运行观测',observed?'已核对（夹具）':'待核对或失效'],['知识适用范围',observed&&fx.knowledge&&fx.g2Knowledge?.implementation===fx.g2Proof?.implementation?'已审查（夹具）':'待审查或失效']];
+ return [['契约审查',fx.route==='reuse'?'引用夹具':review?'当前候选已审查':'待审查或失效'],['交付承诺',g2BaselineCurrent(fx,fx.id)?'当前版本已绑定':'缺少或已失效'],['独立消费验证',proof?'当前实现通过（夹具）':fx.test==='FAIL'?'失败 · 阻断交付':fx.test==='PASS'?'证据已失效':'待验证'],['业务消费确认',fx.consumed&&proof?'已确认':'未确认或证据失效'],['运行观测',observed?'已核对（夹具）':'待核对或失效'],['知识适用范围',g2KnowledgeCurrent(fx,fx.id)?'已审查（夹具）':'待审查或失效']];
 }
 function g2EvidencePanel(){
  return '<section class="cs-detail" aria-label="版本关联证据"><strong>交付证据链</strong><p class="muted tiny">当前案例 '+esc(fx.id)+' · '+(fx.contract?'候选修订 '+esc(fx.contract.revision):'引用夹具')+'。以下为模拟证据，不是生产授权、真实运行观测或实际血缘。</p>'+
@@ -404,7 +419,7 @@ function g2CanStartVersion(){
  return g2CaseContext()&&s.role==='bp'&&!!c?.publication&&
  c.publication.revision===c.revision&&c.publication.version===c.contract.version&&
  c.reviewed===c.revision&&c.g2Review?.snapshot===g2ContractSnapshot(fx,fx.id)&&
- g2ObservationCurrent(fx,fx.id)&&fx.knowledge&&fx.g2Knowledge?.implementation===fx.g2Proof?.implementation;
+ g2KnowledgeCurrent(fx,fx.id);
 }
 function g2NextVersion(){
  const v=fx.contract?.contract.version;
@@ -564,6 +579,40 @@ fxRoleText=function(){
  return html+'<section class="v4section" aria-label="独立 SQL 执行证据"><div class="v4sectionhead"><strong>独立 SQL 执行证据</strong>'+tag('SQLite · 夹具')+'</div><p class="muted">服务端执行固定的错误/修正 SQL 夹具，不执行实际交付 SQL，也不代表跨引擎或生产授权。</p>'+
  (pending?'<p role="status">正在运行独立 SQL 验证…</p>':fx.g2AcceptanceError?'<p role="alert">'+esc(fx.g2AcceptanceError)+'</p>':valid?
  '<p>执行结果：'+(sql.pass?'PASS':'FAIL')+'</p><p>字段集合：'+(sql.columnsMatch?'一致':'不一致')+'；结果行：'+(sql.rowsMatch?'一致':'不一致')+'</p><p>预期 '+sql.expectedRows+' 行 / 实际 '+sql.actualRows+' 行</p><small>'+esc(sql.scope)+'</small>':'<p>当前没有有效执行回执。</p>')+'</section>';
+};
+
+
+function g2WithdrawKnowledge(){
+ if(!g2CaseContext()||s.page!=='fusion'||s.role!=='gov'||!g2KnowledgeCurrent(fx,fx.id))return notify('仅治理可撤回当前已审查知识');
+ fx.g2WithdrawnKnowledge??=[];
+ fx.g2WithdrawnKnowledge.push(structuredClone(fx.g2Knowledge));
+ fx.knowledge=false;fx.g2Knowledge=null;
+ fxLog('withdraw knowledge [fixture]','撤回当前知识引用；历史记录保留，不代表生产撤权');render();
+}
+function g2UseKnowledge(){
+ if(!g2CaseContext()||s.page!=='fusion'||s.role!=='ops'||!g2KnowledgeCurrent(fx,fx.id))return notify('当前项目知识不可引用或已失效');
+ // Reference only. No execution, no new approval and no cross-case copy.
+ fxLog('reference reviewed knowledge [fixture]','仅当前版本与适用范围；不执行补救动作');render();
+}
+function g2RunPanel(){
+ const f=g2RunFixtures[fx.id],proof=g2ProofCurrent(fx,fx.id),observed=g2ObservationCurrent(fx,fx.id);
+ return '<section class="v4section" aria-label="运行调查与业务影响"><div class="v4sectionhead"><strong>运行调查与业务影响</strong>'+tag('案例夹具')+'</div><p><strong>事件：</strong>'+esc(f.signal)+'</p><p><strong>可能业务影响：</strong>'+esc(f.impact)+'</p>'+
+ '<div class="fx-diff"><div><strong>声明关系</strong><p>'+esc(f.declared)+'</p></div><div><strong>观测证据</strong><p>'+esc(observed?f.observed:'当前无有效运行核对回执')+'</p></div></div><p><strong>核对方法：</strong>'+esc(f.check)+'</p><p class="muted">未接真实观测平台，不把声明依赖等同于运行血缘。模拟补救不执行外部动作，也不代表实际授权。</p>'+
+ (!proof?'<div class="notice error">当前交付验证证据失效，不能确认恢复。</div>':'')+'</section>';
+}
+function g2KnowledgePanel(){
+ const valid=g2KnowledgeCurrent(fx,fx.id),observed=g2ObservationCurrent(fx,fx.id);
+ return '<section class="v4section" aria-label="知识引用与适用范围"><div class="v4sectionhead"><strong>知识引用与适用范围</strong>'+tag('当前项目 · 夹具')+'</div>'+
+ (valid?'<p>已审查知识仅关联当前交付版本及观测回执。</p><p><strong>适用范围：</strong>'+esc(fx.g2Knowledge.scope)+'</p><p class="muted">引用仅提供核对依据，不授权执行、跨项目共享或真实生产知识发布。</p>'+
+ (s.role==='ops'?b('引用当前处置知识','g2UseKnowledge()'):s.role==='gov'?b('撤回知识引用','g2WithdrawKnowledge()'):''):
+ '<p role="status">'+(observed?'暂无可引用的已审查知识；需治理确认。':'运行或交付证据缺失/失效，不可引用知识。')+'</p>')+
+ (fx.g2WithdrawnKnowledge?.length?'<small>历史撤回记录 '+fx.g2WithdrawnKnowledge.length+' 项 · 只读保留</small>':'')+'</section>';
+}
+const g2PriorOperationsRole=fxRoleText;
+fxRoleText=function(){
+ const html=g2PriorOperationsRole();
+ if(!fx.goal||!fx.consumed||!['ops','gov'].includes(s.role))return html;
+ return html+(s.role==='ops'?g2RunPanel():'')+g2KnowledgePanel();
 };
 
 const g2OldRender=render;

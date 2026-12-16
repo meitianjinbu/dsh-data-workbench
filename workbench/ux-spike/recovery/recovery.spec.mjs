@@ -146,7 +146,7 @@ for(const [width,height] of g2Viewports){
 }
 test('G2 acceptance negative paths: wrong role, failed result, case isolation',async({page})=>{
  const errors=await start(page);
- await page.evaluate(()=>{recoveryProject('A01');fx.goal='独立检查';fx.route='extend';fx.answer='客户';fx.decision=true;fx.feas=true;fx.agreement=true;for(const [id] of fc().components)fx.states[id]='通过';fx.fixtureActual=fc().actual;render()});
+ await page.evaluate(()=>{recoveryProject('A01');fx.goal='独立检查';fx.route='extend';fx.answer='客户';fx.decision=true;fx.feas=true;fx.agreement=true;for(const [id] of fc().components)fx.states[id]='通过';fx.fixtureActual=fc().actual;cs();render()});
  await expect(button(page,'运行夹具检查')).toHaveCount(0);
  await page.evaluate(()=>fxTest());expect(await page.evaluate(()=>fx.test)).toBe(null);
  await role(page,'acceptance');await click(page,'运行夹具检查');
@@ -459,9 +459,36 @@ test('G2 late SQL receipt cannot cross project or changed implementation',async(
  await click(page,'运行夹具检查');await started;
  await page.evaluate(()=>{recoveryProject('A01')});
  const arrived=page.waitForResponse(r=>r.url().endsWith('/spike/recovery-acceptance'));release();await arrived;
- await expect.poll(()=>page.evaluate(()=>g2AcceptancePending)).toBe(null);
  expect(await page.evaluate(()=>[fx.id,fx.test,fx.g2Proof??null])).toEqual(['A01',null,null]);
- await page.evaluate(()=>recoveryProject('A02'));expect(await page.evaluate(()=>fx.test)).toBe(null);
+ await page.evaluate(()=>recoveryProject('A02'));
+ const evidence=page.getByRole('region',{name:'独立 SQL 执行证据'});
+ await expect(evidence).toContainText('当前没有有效执行回执。');
+ expect(await page.evaluate(()=>[fx.test,fx.g2Proof??null])).toEqual([null,null]);
  await page.unroute('**/spike/recovery-acceptance');await click(page,'运行夹具检查');await expect.poll(()=>page.evaluate(()=>fx.test)).toBe('PASS');
+ expect(errors).toEqual([]);
+});
+
+test('G2 scoped operational evidence and reviewed knowledge withdraw without cross-case reuse',async({page})=>{
+ const errors=await start(page);await seedG2Portfolio(page,'business');await role(page,'business');await page.evaluate(()=>recoveryProject('A03'));
+ await click(page,'确认可用');await role(page,'ops');
+ const run=page.getByRole('region',{name:'运行调查与业务影响'}),knowledge=page.getByRole('region',{name:'知识引用与适用范围'});
+ await expect(run).toContainText('当前无有效运行核对回执');
+ await expect(knowledge.getByRole('button',{name:'引用当前处置知识'})).toHaveCount(0);
+ await click(page,'模拟补救并核对观测');
+ await expect(run).toContainText('固定样例：合作方联系方式访问被拒绝');
+ await role(page,'gov');await click(page,'确认适用范围');
+ await expect(knowledge).toContainText('禁止跨项目传播');
+ await role(page,'ops');await click(page,'引用当前处置知识');
+ await expect(knowledge).toContainText('当前交付版本');
+ expect(await page.evaluate(()=>fx.history.filter(h=>h.command==='reference reviewed knowledge [fixture]').length)).toBe(1);
+ await page.evaluate(()=>recoveryProject('A02'));await page.evaluate(()=>g2UseKnowledge());
+ expect(await page.evaluate(()=>fx.history.some(h=>h.command==='reference reviewed knowledge [fixture]'))).toBe(false);
+ await page.evaluate(()=>recoveryProject('A03'));await role(page,'gov');
+ await click(page,'撤回知识引用');
+ expect(await page.evaluate(()=>[fx.knowledge,fx.g2Knowledge,fx.g2WithdrawnKnowledge.length,fx.observed])).toEqual([false,null,1,true]);
+ await page.evaluate(()=>{csOpen();csTab('life');csPublish()});expect(await page.evaluate(()=>cs().publication)).toBe(null);
+ await click(page,'返回当前工作');await role(page,'ops');
+ await expect(knowledge.getByRole('button',{name:'引用当前处置知识'})).toHaveCount(0);
+ await page.screenshot({path:'recovery-g2-knowledge-withdrawn.png'});
  expect(errors).toEqual([]);
 });
