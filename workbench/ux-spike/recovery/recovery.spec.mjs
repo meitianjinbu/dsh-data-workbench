@@ -172,7 +172,14 @@ async function seedG2Portfolio(page,roleName){
    if(id==='A02'||id==='A03'){
     Object.assign(state,{decision:true,feas:true,agreement:true,states:Object.fromEntries(c.components.map(([k])=>[k,'通过'])),fixtureActual:c.expected});
    }
-   if(id==='A03'){state.test='PASS';state.consumed=roleName!=='business';}
+   if(state.agreement){
+    const prior=fx;fx=state;const cdoc=cs();fx=prior;
+    cdoc.contract.schema[0].properties[1].description=contractFixtures[id].rule;cdoc.reviewed=cdoc.revision;
+    const snapshot=JSON.stringify({caseId:id,revision:cdoc.revision,product:cdoc.product,contract:cdoc.contract});
+    cdoc.g2Review={snapshot,fixture:true};
+    state.g2Baseline={subject:JSON.stringify({id,route:state.route,goal:state.goal,answer:state.answer,document:snapshot}),fixture:true};
+   }
+   if(id==='A03'){state.test='PASS';state.consumed=roleName!=='business';state.g2Proof={result:'PASS',implementation:JSON.stringify({subject:state.g2Baseline.subject,states:state.states,actual:state.fixtureActual,round:state.round}),fixture:true};}
    recovery.cases[id]=state;
   }
   Object.assign(s,{submitted:true,baseline:true,test:'pass',approved:true,incident:'resolved',knowledge:'candidate'});
@@ -286,5 +293,38 @@ test('G2 professional tool roles, deferred AI focus and preserved native draft',
  await expect(page.getByRole('dialog')).not.toContainText('SQL / JAR 开发');
  await page.evaluate(()=>closeModal());
  await page.screenshot({path:'recovery-g2-professional-ops.png'});
+ expect(errors).toEqual([]);
+});
+
+test('G2 exact-version evidence blocks stale consumption, observation and publication',async({page})=>{
+ const errors=await start(page);await seedG2Portfolio(page,'business');await role(page,'business');
+ await page.evaluate(()=>recoveryProject('A03'));
+ await expect(button(page,'确认可用')).toBeVisible();
+ await page.evaluate(()=>{cs().contract.schema[0].properties[1].description='changed without review';render()});
+ await expect(button(page,'确认可用')).toHaveCount(0);
+ await expect(page.locator('#content')).toContainText('交付证据已失效');
+ await page.evaluate(()=>fxAccept());expect(await page.evaluate(()=>fx.consumed)).toBe(false);
+ await role(page,'acceptance');
+ await click(page,'运行夹具检查');expect(await page.evaluate(()=>fx.test)).toBe(null);
+ await role(page,'ops');await page.evaluate(()=>fxObserve());expect(await page.evaluate(()=>fx.observed)).toBe(false);
+ await role(page,'gov');await page.evaluate(()=>{csOpen();csTab('life');csPublish()});
+ await expect(page.getByRole('region',{name:'版本关联证据'})).toContainText('缺少或已失效');
+ expect(await page.evaluate(()=>cs().publication)).toBe(null);
+ await page.screenshot({path:'recovery-g2-stale-evidence.png'});
+ expect(errors).toEqual([]);
+});
+test('G2 unsaved contract draft cannot validate or approve; real graph remains read-only',async({page})=>{
+ const errors=await start(page);
+ await page.evaluate(()=>{recoveryProject('A01');fx.goal='测试目标';fx.route='extend';fx.answer='客户';fx.decision=true;render();switchRole('bp');csOpen()});
+ await click(page,'生成字段候选');await click(page,'纳入草稿');await click(page,'验证');await click(page,'运行夹具检查');
+ await expect(page.getByRole('region',{name:'原生校验证据'})).toContainText('业务规则（夹具）PASS');
+ await click(page,'结构与语义');await page.locator('#csDescription').fill('未保存的口径修改');
+ await click(page,'验证');await click(page,'运行夹具检查');await click(page,'BP 确认候选');
+ expect(await page.evaluate(()=>cs().reviewed)).toBe(null);
+ await click(page,'结构与语义');await expect(page.locator('#csDescription')).toHaveValue('未保存的口径修改');
+ await click(page,'放弃');await click(page,'验证');await click(page,'运行夹具检查');await expect(page.getByRole('region',{name:'原生校验证据'})).toContainText('业务规则（夹具）PASS');
+ await click(page,'BP 确认候选');expect(await page.evaluate(()=>cs().g2Review.snapshot)).toBeTruthy();
+ await click(page,'生命周期');await expect(page.getByRole('region',{name:'版本关联证据'})).toContainText('当前候选已审查');
+ await page.screenshot({path:'recovery-g2-version-evidence.png'});
  expect(errors).toEqual([]);
 });

@@ -51,6 +51,7 @@ function g2Task(state,id,role){
  const c=fusionCases[id];
  if(!state?.goal)return role==='business'?['表达业务目标','待处理']:['等待业务目标','等待'];
  const ready=state.route==='reuse'||(state.agreement&&c.components.every(([k])=>state.states[k]==='通过'));
+ if(state.test==='PASS'&&!g2ProofCurrent(state,id))return role==='acceptance'?['复核失效的交付证据','待复核']:['交付证据失效，等待复验','等待'];
  switch(role){
  case 'business': return state.consumed?['查看消费结果','已确认']:state.test==='PASS'?['确认业务结果','待处理']:state.test==='FAIL'?['等待缺陷修复','等待']:!state.route?['核查复用候选','待处理']:state.questionOpen?['补充必要业务约定','待处理']:!state.agreement&&state.route!=='reuse'&&state.decision&&state.feas?['确认交付承诺','待处理']:['查看交付进展','等待'];
  case 'bp': return state.test==='FAIL'&&ready&&state.route!=='reuse'?['定位受影响组件','待处理']:state.route==='reuse'?['核查复用范围','只读']:!state.answer?['等待业务约定','等待']:!state.decision?['审查证据与专业判断','待处理']:['核对承诺与契约','查看'];
@@ -225,6 +226,140 @@ const g2OldDismissFocus=dismissFocus;
 dismissFocus=function(){
  if(recovery.project!=='renewal'||s.focusRequest?.owner!==s.role)return;
  return g2OldDismissFocus();
+};
+
+
+/* G2-04/05: exact fixture evidence binding, not a new release authority.
+ * Reuse existing case/contract state. Content snapshots are exact serialized
+ * fixture references, not cryptographic hashes or actual production receipts. */
+const g2OldRoleSwitch=switchRole;
+switchRole=function(r){
+ const preserve=recovery.project!=='renewal'&&s.page==='fusion'&&s.rail;
+ g2OldRoleSwitch(r);
+ if(preserve&&s.page==='fusion'&&recovery.project===fx.id){
+  s.rail=true;save();render();
+ }
+};
+function g2ContractSnapshot(state,id){
+ const c=state.contract;
+ return c?JSON.stringify({caseId:id,revision:c.revision,product:c.product,contract:c.contract}):null;
+}
+function g2Subject(state,id){
+ const document=state.route==='reuse'?fusionCases[id].existing:g2ContractSnapshot(state,id);
+ if(!document)return null;
+ return JSON.stringify({id,route:state.route,goal:state.goal,answer:state.answer,document});
+}
+function g2Implementation(state,id){
+ const subject=g2Subject(state,id);
+ return subject?JSON.stringify({subject,states:state.states,actual:state.fixtureActual,round:state.round}):null;
+}
+function g2BaselineCurrent(state,id){
+ const subject=g2Subject(state,id);
+ return !!subject&&state.g2Baseline?.subject===subject;
+}
+function g2ProofCurrent(state,id){
+ const implementation=g2Implementation(state,id);
+ return g2BaselineCurrent(state,id)&&!!implementation&&state.test==='PASS'&&state.g2Proof?.result==='PASS'&&state.g2Proof?.implementation===implementation;
+}
+function g2ObservationCurrent(state,id){
+ return g2ProofCurrent(state,id)&&state.consumed&&state.observed&&state.g2Observation?.implementation===state.g2Proof.implementation;
+}
+const g2OldValidate=csValidate,g2OldReview=csReview;
+function g2HasFieldDraft(){
+ recoveryCapture();
+ return Object.keys(recovery.drafts).some(k=>k.startsWith(fx.id+':bp:'));
+}
+csValidate=function(){
+ if(!g2CaseContext()||!csCanEdit()||g2HasFieldDraft())return notify('请先保存或放弃当前契约草稿');
+ return g2OldValidate();
+};
+csReview=function(){
+ if(!g2CaseContext()||!csCanEdit()||g2HasFieldDraft()||!csCheck?.ok||!recoveryEvidenceCurrent(csCheck))return notify('需当前无未保存草稿且校验通过');
+ g2OldReview();
+ const c=cs();
+ if(c.reviewed===c.revision){
+  c.g2Review={snapshot:g2ContractSnapshot(fx,fx.id),fixture:true};
+  render();
+ }
+};
+const g2OldConfirm=fxConfirm,g2OldRoute=fxRoute;
+fxConfirm=function(){
+ if(!g2CaseContext()||s.role!=='business'||fx.agreement)return notify('需当前业务确认工作');
+ const c=cs();
+ if(c.reviewed!==c.revision||c.g2Review?.snapshot!==g2ContractSnapshot(fx,fx.id))return notify('契约内容或审查证据已变化，需重新核对');
+ g2OldConfirm();
+ if(fx.agreement){fx.g2Baseline={subject:g2Subject(fx,fx.id),fixture:true};render()}
+};
+fxRoute=function(route){
+ if(!g2CaseContext())return;
+ g2OldRoute(route);
+ if(s.role==='business'&&route==='reuse'&&fx.route==='reuse'&&!fx.g2Baseline){
+  // A reuse candidate is only the fixture reference, not a published asset grant.
+  fx.g2Baseline={subject:g2Subject(fx,fx.id),fixture:true};render();
+ }
+};
+const g2OldBuild=fxBuild,g2OldInvalidate=fxInvalidate;
+function g2ClearProof(){
+ fx.g2Proof=null;fx.g2Observation=null;fx.g2Knowledge=null;
+}
+fxBuild=function(){
+ if(!g2CaseContext()||!g2BaselineCurrent(fx,fx.id))return notify('当前承诺已变化或缺少版本依据');
+ if(s.role==='dev'&&fx.agreement&&Object.values(fx.states).some(x=>x==='待验证'||x==='失效'))g2ClearProof();
+ return g2OldBuild();
+};
+fxInvalidate=function(){
+ if(!g2CaseContext())return;
+ if(s.role==='bp'&&fx.test==='FAIL'&&Object.values(fx.states).every(x=>x==='通过'))g2ClearProof();
+ return g2OldInvalidate();
+};
+fxTest=function(){
+ if(!fxGuard('acceptance',g2CanVerify(),'需验收角色、可验证实现及当前项目'))return;
+ const result=fx.fixtureActual===fc().expected?'PASS':'FAIL';
+ if(result==='PASS'&&!g2BaselineCurrent(fx,fx.id)){
+  fx.test=null;g2ClearProof();render();return notify('缺少当前版本的承诺证据，不能确认通过');
+ }
+ fx.round++;fx.test=result;
+ fx.g2Proof={result,implementation:g2Implementation(fx,fx.id),fixture:true};
+ fxLog('recordConsumptionVerification [fixture]',result+' / authorized:false / acceptance');fxRefresh();
+};
+const g2OldAccept=fxAccept,g2OldObserve=fxObserve,g2OldGov=fxGov,g2OldPublish=csPublish;
+fxAccept=function(){
+ if(!g2CaseContext()||!g2ProofCurrent(fx,fx.id))return notify('当前版本缺少有效独立验证证据');
+ return g2OldAccept();
+};
+fxObserve=function(){
+ if(!g2CaseContext()||!g2ProofCurrent(fx,fx.id))return notify('交付证据失效，不能核对履约');
+ const before=fx.observed;g2OldObserve();
+ if(!before&&fx.observed){fx.g2Observation={implementation:fx.g2Proof.implementation,fixture:true};render()}
+};
+fxGov=function(){
+ if(!g2CaseContext()||!g2ObservationCurrent(fx,fx.id))return notify('缺少当前版本的运行观测证据');
+ const before=fx.knowledge;g2OldGov();
+ if(!before&&fx.knowledge){fx.g2Knowledge={implementation:fx.g2Proof.implementation,fixture:true};render()}
+};
+csPublish=function(){
+ if(!g2CaseContext()||!g2ObservationCurrent(fx,fx.id)||!fx.knowledge||fx.g2Knowledge?.implementation!==fx.g2Proof.implementation)return notify('当前版本的验收、观测或知识审查证据不足');
+ return g2OldPublish();
+};
+function g2EvidenceRows(){
+ const c=fx.contract,review=!!c&&c.reviewed===c.revision&&c.g2Review?.snapshot===g2ContractSnapshot(fx,fx.id);
+ const proof=g2ProofCurrent(fx,fx.id),observed=g2ObservationCurrent(fx,fx.id);
+ return [['契约审查',fx.route==='reuse'?'引用夹具':review?'当前候选已审查':'待审查或失效'],['交付承诺',g2BaselineCurrent(fx,fx.id)?'当前版本已绑定':'缺少或已失效'],['独立消费验证',proof?'当前实现通过（夹具）':fx.test==='FAIL'?'失败 · 阻断交付':fx.test==='PASS'?'证据已失效':'待验证'],['业务消费确认',fx.consumed&&proof?'已确认':'未确认或证据失效'],['运行观测',observed?'已核对（夹具）':'待核对或失效'],['知识适用范围',observed&&fx.knowledge&&fx.g2Knowledge?.implementation===fx.g2Proof?.implementation?'已审查（夹具）':'待审查或失效']];
+}
+function g2EvidencePanel(){
+ return '<section class="cs-detail" aria-label="版本关联证据"><strong>交付证据链</strong><p class="muted tiny">当前案例 '+esc(fx.id)+' · '+(fx.contract?'候选修订 '+esc(fx.contract.revision):'引用夹具')+'。以下为模拟证据，不是生产授权、真实运行观测或实际血缘。</p>'+
+  g2EvidenceRows().map(([label,value])=>'<div class="v4task"><div class="taskbody"><strong>'+label+'</strong><small>'+esc(value)+'</small></div></div>').join('')+'</section>';
+}
+const g2OldStudio=views.contractStudio;
+views.contractStudio=function(){
+ const html=g2OldStudio();
+ return csView==='life'?html.replace('</main>',g2EvidencePanel()+'</main>'):html;
+};
+const g2OldRoleTextEvidence=fxRoleText;
+fxRoleText=function(){
+ if(s.role==='business'&&fx.test==='PASS'&&!g2ProofCurrent(fx,fx.id))
+  return fxSection('交付证据已失效','<div class="notice error">当前版本或实现已变化，需重新进行独立验证。不能确认消费结果。</div>');
+ return g2OldRoleTextEvidence()+(s.role==='acceptance'||s.role==='ops'||s.role==='gov'?g2EvidencePanel():'');
 };
 
 const g2OldRender=render;
