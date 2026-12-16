@@ -23,3 +23,15 @@
   --dataos-body-size: 14px;
   --dataos-body-line-height: 1.55;
 }
+
+/* Decision-oriented home: real case projection, not another dashboard/store. */
+[data-g2-home] .g2-decision-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px;align-items:start}
+[data-g2-home] .g2-decision-card{min-width:0;display:grid;gap:8px;padding:14px;border:1px solid var(--dataos-border,#e1e7ef);border-radius:10px;background:var(--dataos-surface,#fff);overflow-wrap:anywhere}
+[data-g2-home] .g2-decision-top{display:flex;gap:8px;justify-content:space-between;align-items:center}
+[data-g2-home] .g2-decision-title{font-size:16px;line-height:1.4}
+[data-g2-home] .g2-decision-goal{font-size:12px;margin:0;color:var(--dataos-muted,#68778c)}
+[data-g2-home] .g2-decision-card dl{display:grid;gap:4px;margin:0}
+[data-g2-home] .g2-decision-card dt{font-size:11px;color:var(--dataos-muted,#68778c);margin-top:4px}
+[data-g2-home] .g2-decision-card dd{margin:0;line-height:1.5;font-size:13px}
+[data-g2-home] .g2-decision-actions{display:flex;justify-content:flex-end}
+[data-g2-home] .g2-decision-grid>.v4task{grid-column:1/-1}

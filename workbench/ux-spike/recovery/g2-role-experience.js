@@ -82,6 +82,27 @@ function g2OpenProjectWork(id){
  if(!fusionCases[id])return;
  recoveryProject(id);
 }
+
+function g2HomeDecision(state,id,role){
+ const c=fusionCases[id],proof=g2ProofCurrent(state,id);
+ if(state.test==='PASS'&&!proof)return ['当前交付证据与实现不一致','原通过结果已失效，需重新核对'];
+ switch(role){
+ case 'business':
+  return state.test==='PASS'&&proof?['需要你判断结果是否符合业务目标','当前版本独立夹具验证通过']:state.questionOpen?['只需补充必要业务约定','已有目标，专业调查由 BP 承担']:!state.route?['确认希望解决的业务结果','已有目标，复用候选尚未确定']:['核对交付承诺是否满足目标','已有业务约定；候选审查及可行性需核对'];
+ case 'bp':
+  return state.test==='FAIL'?['定位受影响组件，避免全面返工','当前实现未通过独立验证']:!g2SupportedChoice(state,id)?['补充证据或请业务纠正','当前业务约定缺少夹具支持']:['完成专业判断，不让业务补技术方案','业务约定：'+state.answer+'；实际来源仍待调查'];
+ case 'dev':
+  return !state.agreement?['评估可行性，不提前实施','业务目标已记录，承诺尚未冻结']:['实现当前承诺或局部修复','组件待验证/失效：'+Object.values(state.states).filter(x=>x==='待验证'||x==='失效').length];
+ case 'acceptance':
+  return state.test==='FAIL'?['核查反例及复验条件','当前 SQL 夹具结果失败']:['独立判断实现是否符合承诺','实现样例可验证；未取得当前通过回执'];
+ case 'ops':
+  return ['核对运行异常是否影响消费结果',g2RunFixtures[id].signal+'（案例夹具）'];
+ case 'gov':
+  return ['审查知识是否可在当前情境引用',g2ObservationCurrent(state,id)?'当前运行观测夹具有效':'运行观测缺失或失效'];
+ }
+ return ['继续当前工作','当前案例已有工作记录'];
+}
+
 function g2HomeRows(){
  const items=[];
  for(const t of taskRows().filter(t=>t.owner===s.role)){
@@ -96,11 +117,12 @@ function g2HomeRows(){
   const [title,status]=g2Task(state,id,s.role);
   if(status==='无需处理')continue;
   const urgent=status==='待处理'||status==='待复核';
-  items.push({key:id+':'+s.role,project:c.name,title,status,action:"g2OpenProjectWork('"+id+"')",label:urgent?'继续处理 →':'查看进展',urgent});
+  items.push({key:id+':'+s.role,project:c.name,title,status,action:"g2OpenProjectWork('"+id+"')",label:urgent?'继续处理 →':'查看进展',urgent,...(urgent?{decision:g2HomeDecision(state,id,s.role),goal:state.goal}:{})});
  }
  return items;
 }
 function g2HomeRow(row){
+ if(row.urgent&&row.decision)return '<article class="g2-decision-card" data-g2-decision data-g2-work="'+esc(row.key)+'"><div class="g2-decision-top"><small>'+esc(row.project)+'</small>'+tag(row.status,'blue')+'</div><strong class="g2-decision-title">'+esc(row.title)+'</strong><p class="g2-decision-goal">'+esc(row.goal)+'</p><dl><dt>为什么需要我</dt><dd>'+esc(row.decision[0])+'</dd><dt>当前依据</dt><dd>'+esc(row.decision[1])+'</dd></dl><div class="g2-decision-actions">'+b(row.label,row.action,'primary')+'</div></article>';
  return '<article class="v4task" data-g2-work="'+esc(row.key)+'"><span class="v4dot '+(row.urgent?'active':'')+'"></span><div class="taskbody"><strong>'+esc(row.title)+'</strong><small>'+esc(row.project)+'</small></div>'+tag(row.status,row.urgent?'blue':'wait')+b(row.label,row.action,row.urgent?'primary':'')+'</article>';
 }
 views.home=function(){
@@ -110,7 +132,7 @@ views.home=function(){
  const restore=personalTabs().length&&tools.length?'<section class="v4section" aria-label="恢复专业工作"><div class="v4sectionhead"><strong>恢复专业工作</strong></div>'+personalTabs().map(t=>'<div class="v4task"><div class="taskbody"><strong>'+esc(t.label)+'</strong><small>'+esc(t.object)+'</small></div>'+tag(t.draft!==null?'未保存':'可恢复')+b('恢复', "recoveryProject('renewal');selectBrowser('"+esc(t.id)+"')")+'</div>').join('')+'</section>':'';
  return '<div class="v4home" data-g2-home><div class="v4heading"><div><h1>'+g2Headings[s.role]+'</h1><p class="muted">'+g2Labels[s.role]+'</p></div>'+action+'</div>'+
  '<section class="v4section" aria-label="待我处理"><div class="v4sectionhead"><strong>待我处理</strong>'+tag(pending.length+' 项')+'</div>'+
- (pending.length?pending.map(g2HomeRow).join(''):'<div class="v4quiet">当前没有需要你处理的已知事项。</div>')+'</section>'+
+ (pending.length?'<div class="g2-decision-grid">'+pending.map(g2HomeRow).join('')+'</div>':'<div class="v4quiet">当前没有需要你处理的已知事项。</div>')+'</section>'+
  (s.focusRequest&&tools.length&&recovery.project==='renewal'?focusBanner():'')+
  (other.length?'<details class="v4section" open><summary>等待、已完成与可查看 · '+other.length+' 项</summary>'+other.map(g2HomeRow).join('')+'</details>':'')+
  (tools.length?'<section class="v4section" aria-label="专业工具"><div class="v4sectionhead"><strong>专业工具</strong>'+tag('模拟工作区')+'</div><div class="actions">'+tools.map(([id,label])=>b(label,"g2LegacyTool('"+id+"')")).join('')+'</div><small class="muted">当前示例对象属于历史续约项目；其他项目的原生对象定位尚未接入。</small></section>':'')+

@@ -5,6 +5,19 @@ import {AssignedWorkPanel} from '../src/client/AssignedWorkPanel.tsx'
 import type {WorkListFrame} from '../src/types.ts'
 afterEach(cleanup)
 describe('project attention preserves explicit scope',()=>{
+ it('separates verified urgent actions without inventing a decision for an unavailable session',async()=>{
+  const first={demandId:'a',projectId:'p1',title:'Needs review',status:'ANALYZING',revision:2,sessionId:'s1'}
+  const other={...first,demandId:'b',title:'Background work',sessionId:'s2'}
+  const absent={...first,demandId:'c',title:'Unavailable session',sessionId:'s3'}
+  const follow=async function*(signal:AbortSignal){yield {status:'available',items:[first,other,absent],hasMore:false} satisfies WorkListFrame;await new Promise<void>(resolve=>{if(signal.aborted)resolve();else signal.addEventListener('abort',()=>resolve(),{once:true})})}
+  const ui=render(<AssignedWorkPanel follow={follow} sessionAvailable={id=>id!=='s3'} openSession={vi.fn()} attention={id=>id==='s2'?{label:'AI 执行中',action:'查看执行进展',urgent:false}:{label:'待审阅方案',action:'审阅方案',urgent:true}} attentionOrder={['s1','s2','s3']}/>)
+  await ui.findByText('Needs review')
+  const urgent=ui.getByRole('region',{name:'需要人工处理'})
+  expect(urgent.textContent).toContain('Needs review');expect(urgent.textContent).not.toContain('Unavailable session')
+  expect(ui.getByRole('region',{name:'其他项目工作'}).textContent).toContain('Background work')
+  expect(ui.getByRole('region',{name:'其他项目工作'}).textContent).toContain('Unavailable session')
+  expect(ui.getAllByRole('button',{name:'审阅方案'})).toHaveLength(1)
+ })
  it('never broadens a selected project after an authorized roster changes',async()=>{
   const a={demandId:'a',projectId:'p1',title:'First work',status:'ANALYZING',revision:2,sessionId:'s1'}
   const b={...a,demandId:'b',projectId:'p2',title:'Other work',sessionId:'s2'}

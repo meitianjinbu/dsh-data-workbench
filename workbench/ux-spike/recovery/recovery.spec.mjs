@@ -208,6 +208,8 @@ for(const [width,height] of g2Viewports){
     if(mode==='candidate'){
      const queue=page.getByRole('region',{name:'待我处理',exact:true});
      await expect(queue.getByText(g2ExpectedAction[r],{exact:true})).toBeVisible();
+     const decision=queue.locator('[data-g2-decision]').filter({hasText:g2ExpectedAction[r]});
+     if(await decision.count()){await expect(decision.getByText('为什么需要我',{exact:true})).toBeVisible();await expect(decision.getByText('当前依据',{exact:true})).toBeVisible();}
      await expect(page.locator('[data-g2-home] .recovery-case-list')).toHaveCount(0);
      if(r==='dev'||r==='ops'){
       const tools=page.getByRole('region',{name:'专业工具',exact:true});
@@ -490,5 +492,18 @@ test('G2 scoped operational evidence and reviewed knowledge withdraw without cro
  await click(page,'返回当前工作');await role(page,'ops');
  await expect(knowledge.getByRole('button',{name:'引用当前处置知识'})).toHaveCount(0);
  await page.screenshot({path:'recovery-g2-knowledge-withdrawn.png'});
+ expect(errors).toEqual([]);
+});
+
+test('G2 role home decision cards expose scoped reasons and never turn evidence into an approval',async({page})=>{
+ const errors=await start(page);await seedG2Portfolio(page,'business');await role(page,'business');await home(page);
+ const queue=page.getByRole('region',{name:'待我处理',exact:true}),card=queue.locator('[data-g2-work="A03:business"]');
+ await expect(card).toContainText('确认业务结果');await expect(card).toContainText('当前版本独立夹具验证通过');
+ await expect(card).not.toContainText('SQL / JAR');await expect(card.getByRole('button')).toHaveCount(1);
+ await card.getByRole('button',{name:'继续处理 →'}).click();expect(await page.evaluate(()=>[fx.id,fx.consumed])).toEqual(['A03',false]);
+ await role(page,'bp');await home(page);
+ const bp=queue.locator('[data-g2-work="A01:bp"]');
+ await expect(bp).toContainText('业务约定');await expect(bp).not.toContainText('合作方');
+ await bp.getByRole('button',{name:'继续处理 →'}).click();expect(await page.evaluate(()=>[fx.id,fx.decision])).toEqual(['A01',false]);
  expect(errors).toEqual([]);
 });
