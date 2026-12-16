@@ -177,7 +177,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   }
   const projected = useMemo(() => projectDraft(view.contract,draft),[view.contract,draft])
   const { fields, quality, sla } = useMemo(() => inspectContract(projected ?? view.contract), [projected,view.contract])
-  function canNavigate(pointer:string) { return !fieldEdit && !saving && !recovering && canLocatePublishedField(view.contract,projected,pointer) }
+  function canNavigate(pointer:string) { return !editorSession && !fieldEdit && !checking && !editLocked && canLocatePublishedField(view.contract,projected,pointer) }
   function saveField() {
     if (!fieldEdit || editLocked) return
     try {
