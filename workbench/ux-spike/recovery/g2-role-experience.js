@@ -91,6 +91,8 @@ recoveryNav=function(){
  }
  const group=document.createElement('div');group.dataset.g2Global='';group.setAttribute('role','group');group.setAttribute('aria-label','全局工作空间');
  for(const child of [...nav.children]){if(child===sub||child.classList.contains('navfoot'))break;group.append(child)}
+ // Decorative symbols are not part of the accessible navigation names.
+ for(const icon of group.querySelectorAll('button > span:first-child'))icon.setAttribute('aria-hidden','true');
  nav.prepend(group);
 };
 const g2OldRender=render;
