@@ -164,7 +164,10 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await analysisHome.getByText('月度客户续约业务目标',{exact:true}).waitFor({timeout:20_000})
    await analysisHome.getByText('客户与合同统计粒度如何对齐？',{exact:true}).waitFor()
    await capture('01c-native-demand-analysis-home')
-   await analysisHome.getByRole('button',{name:'返回原生协作会话'}).click()
+   const resumeAnalysis=analysisHome.getByRole('button',{name:'返回原生协作会话'})
+   await resumeAnalysis.scrollIntoViewIfNeeded()
+   await capture('01c2-native-demand-analysis-home-action')
+   await resumeAnalysis.click()
    // Native settled Turns fold their process by default. Exercise the same
    // disclosure path as the shipped seeded-history/tool-details E2Es; never
    // bypass the native history with an injected card or synthetic locator.
@@ -172,9 +175,19 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await page.getByRole('button',{name:'需求调查',exact:true}).click()
    const analysisTab=page.getByRole('region',{name:'需求分析工作区'})
    await analysisTab.getByText('客户与合同统计粒度如何对齐？',{exact:true}).waitFor({timeout:20_000})
-   await capture('01d-native-demand-analysis-session')
-   await analysisTab.getByRole('button',{name:'引用此问题到 AI 会话'}).click()
+   // Visible in DOM is insufficient during DockKit's opening transition.
+   // Verify the panel occupies usable viewport area before recording evidence.
+   await expect.poll(async()=>{
+    const rect=await analysisTab.boundingBox(),viewport=page.viewportSize()
+    if(!rect||!viewport)return 0
+    return Math.max(0,Math.min(rect.x+rect.width,viewport.width)-Math.max(rect.x,0))
+   },{timeout:20_000}).toBeGreaterThanOrEqual(240)
+   const issueQuote=analysisTab.getByRole('button',{name:'引用此问题到 AI 会话'})
+   await issueQuote.scrollIntoViewIfNeeded()
+   await page.screenshot({animations:'disabled',...(process.env.DATAOS_WEB_EVIDENCE_DIR?{path:join(process.env.DATAOS_WEB_EVIDENCE_DIR,'01d-native-demand-analysis-session.png')}:{})})
+   await issueQuote.click()
    await analysisTab.getByText('已将调查引用加入当前 AI 会话草稿；尚未发送。',{exact:true}).waitFor({timeout:20_000})
+   await capture('01e-native-demand-analysis-quoted')
    await analysisTab.getByRole('button',{name:'关闭调查',exact:true}).click()
    const recordedCall=page.locator('[data-chat-call-id="'+recordedCallId+'"]')
    await recordedCall.waitFor({state:'attached',timeout:30_000})

@@ -13,6 +13,7 @@ on:
       - 'apps/cli/tests/workbench-*.spec.ts'
       - 'apps/cli/tests/profiles/workbench-*.e2e.ts'
       - 'apps/cli/tests/profiles/fixtures/workbench-*'
+      - 'vitest.config.ts'
       - 'tsconfig.host.json'
       - 'tsconfig.client.json'
       - 'tsconfig.base.json'
@@ -59,8 +60,21 @@ jobs:
         run: pnpm run build:check
       - name: Verify DSH CLI entry
         run: pnpm dsh --help
-      - name: DataOS component and domain unit tests
-        run: pnpm exec vitest run packages/extensions/dataos/tests packages/client/ui-approval/tests packages/client/ui-conversation/tests workbench/requirements/src/dataos-port-reader.test.ts workbench/requirements/src/dataos-authority.test.ts workbench/requirements/src/dataos-candidate.test.ts workbench/requirements/src/dataos-host-plugin.test.ts workbench/requirements/src/dataos-analysis-reader.test.ts workbench/requirements/src/dataos-scoped-agent-analysis.test.ts
+      - name: DataOS component unit tests
+        run: pnpm exec vitest run packages/extensions/dataos/tests packages/client/ui-approval/tests packages/client/ui-conversation/tests
+      - name: DataOS Host boundary tests (explicit inventory)
+        run: |
+          pnpm exec vitest run workbench/requirements/src/dataos-port-reader.test.ts workbench/requirements/src/dataos-authority.test.ts workbench/requirements/src/dataos-candidate.test.ts workbench/requirements/src/dataos-host-plugin.test.ts workbench/requirements/src/dataos-analysis-reader.test.ts workbench/requirements/src/dataos-scoped-agent-analysis.test.ts --reporter=default --reporter=json --outputFile.json="${RUNNER_TEMP}/dataos-host-tests.json"
+          node --input-type=module -e '
+            import {readFileSync} from "node:fs";
+            const report=JSON.parse(readFileSync(process.env.RUNNER_TEMP+"/dataos-host-tests.json","utf8"));
+            const required=["/workbench/requirements/src/dataos-port-reader.test.ts","/workbench/requirements/src/dataos-authority.test.ts","/workbench/requirements/src/dataos-candidate.test.ts","/workbench/requirements/src/dataos-host-plugin.test.ts","/workbench/requirements/src/dataos-analysis-reader.test.ts","/workbench/requirements/src/dataos-scoped-agent-analysis.test.ts"];
+            for(const suffix of required){
+              const suite=report.testResults?.find(r=>r.name.endsWith(suffix));
+              if(!suite||suite.status!=="passed"||!suite.assertionResults?.length||suite.assertionResults.some(t=>t.status!=="passed"))throw Error("Missing or incomplete required Host suite: "+suffix);
+            }
+            console.log("Verified all "+required.length+" required Host test files executed and passed");
+          '
       - name: Native Agent investigation and persistent candidate journey
         run: pnpm exec vitest run --config vitest.e2e.config.ts apps/cli/tests/profiles/workbench-requirements.e2e.ts -t 'N01 native Mock LLM discovers|N02 native scoped Agent' --retry=0
       - name: Install native browser test engine
