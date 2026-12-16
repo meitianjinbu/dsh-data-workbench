@@ -22,3 +22,22 @@ describe('demand investigation view',()=>{
   expect(ui.queryByRole('button',{name:'返回原生协作会话'})).toBeNull()
  })
 })
+
+it('reauthorizes an exact selected issue before inserting a draft reference; refuses changed evidence',async()=>{
+ let reads=0
+ const follow=async function*(_id:string,signal:AbortSignal){
+  reads++
+  const value=reads===3?{...frame,items:[{...work,revision:5}],analysis:{...frame.analysis,revision:5}}:frame
+  yield value satisfies WorkListFrame
+  await new Promise<void>(r=>{if(signal.aborted)r();else signal.addEventListener('abort',()=>r(),{once:true})})
+ }
+ const insert=vi.fn((_text:string)=>true)
+ const ui=render(<DemandAnalysisPanel work={work} follow={follow} onClose={vi.fn()} insertQuote={insert}/>)
+ await ui.findByText('Monthly review')
+ fireEvent.click(ui.getByRole('button',{name:'引用此问题到 AI 会话'}))
+ await ui.findByText('已将调查引用加入当前 AI 会话草稿；尚未发送。')
+ expect(JSON.parse(insert.mock.calls[0]![0] as string)).toMatchObject({kind:'DataOSAnalysisReference',issueId:'scope',aggregateRevision:4,authorized:false})
+ fireEvent.click(ui.getByRole('button',{name:'引用需求到 AI 会话'}))
+ await ui.findByText('调查已变化或授权不可用，未引用。请刷新后重试。')
+ expect(insert).toHaveBeenCalledTimes(1)
+})

@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest'
-import {initialToolOpen,investigationQuote,makeToolFocus,verifiedSuggestion} from '../src/client/work-navigation.ts'
+import {initialToolOpen,investigationQuote,makeToolFocus,verifiedSuggestion,analysisQuote} from '../src/client/work-navigation.ts'
 import type {PortView} from '../src/client/contract-view.ts'
 const address='dsh-resource://dataos-port/d1/sales/orders/v1/'+'a'.repeat(64)+'/out/'+'b'.repeat(64)
 const baseHash='c'.repeat(64),scope={sessionId:'s1',address,baseHash}
@@ -38,4 +38,15 @@ describe('authorized work presentation navigation',()=>{
   expect(investigationQuote(address,view,'/wrong')).toBeUndefined()
   expect(investigationQuote(address.replace('/out/','/other/'),view)).toBeUndefined()
  })
+})
+
+it('quotes only current-session investigation identifiers, never stale issues or private text',()=>{
+ const work={demandId:'d1',projectId:'p1',sessionId:'s1',title:'Private title',status:'ANALYZING',revision:4}
+ const snapshot={demandId:'d1',projectId:'p1',sessionId:'s1',revision:4,intent:{goal:'Private goal',scenarios:[],revision:1},issues:[{id:'i1',question:'Private question',status:'OPEN',stale:false,evidence:[],hasMoreEvidence:false},{id:'i2',question:'Old question',status:'OPEN',stale:true,evidence:[],hasMoreEvidence:false}],collaboration:[],hasMore:false,authorized:false as const}
+ expect(JSON.parse(analysisQuote(work,snapshot,'s1','i1')!)).toEqual({kind:'DataOSAnalysisReference',demandId:'d1',projectId:'p1',sessionId:'s1',aggregateRevision:4,issueId:'i1',authorized:false})
+ expect(analysisQuote(work,snapshot,'s1')).not.toContain('Private')
+ expect(analysisQuote(work,snapshot,'s2','i1')).toBeUndefined()
+ expect(analysisQuote(work,snapshot,'s1','i2')).toBeUndefined()
+ expect(analysisQuote({...work,revision:5},snapshot,'s1')).toBeUndefined()
+ expect(analysisQuote({...work,projectId:'other'},snapshot,'s1')).toBeUndefined()
 })

@@ -1,42 +1,66 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {Button,Tag} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {AssignedWork,AnalysisSnapshot} from '../types.ts'
 import type {FollowSessionWork} from './WorkScope.tsx'
+import {analysisQuote} from './work-navigation.ts'
 import {sameWorkBinding,verifyAssignedWork} from './assigned-work.ts'
 
 /** No approval surface. An exact authorized snapshot is discarded on carrier loss. */
-export function DemandAnalysisPanel({work,follow,onClose,onResume}:{work:AssignedWork;follow:FollowSessionWork;onClose:()=>void;onResume:()=>void}){
+export function DemandAnalysisPanel({work,follow,onClose,onResume,insertQuote}:{work:AssignedWork;follow:FollowSessionWork;onClose:()=>void;onResume?:()=>void;insertQuote?:(text:string)=>boolean}){
  const [state,setState]=useState<{binding:string;value:AnalysisSnapshot|null}>()
  const [refresh,setRefresh]=useState(0)
+ const [quoting,setQuoting]=useState(false)
+ const [quoteStatus,setQuoteStatus]=useState('')
+ const quoteController=useRef<AbortController|undefined>(undefined)
+ const latest=useRef<AnalysisSnapshot|undefined>(undefined)
  const binding=JSON.stringify([work.projectId,work.demandId,work.sessionId,work.revision,refresh])
  useEffect(()=>{
-  setState(undefined)
+  setState(undefined);latest.current=undefined;setQuoteStatus('')
   if(!work.sessionId)return
   const controller=new AbortController()
   void(async()=>{
    try{
-    for await(const value of follow(work.sessionId!,controller.signal,()=>{if(!controller.signal.aborted)setState(undefined)})){
+    for await(const value of follow(work.sessionId!,controller.signal,()=>{if(!controller.signal.aborted){latest.current=undefined;quoteController.current?.abort();setState(undefined)}})){
      if(controller.signal.aborted)return
      const frame=verifyAssignedWork(value),row=frame?.items[0]
-     if(!frame?.analysis||!row||!sameWorkBinding(row,work)||row.revision<work.revision){setState({binding,value:null});return}
-     setState({binding,value:frame.analysis})
+     if(!frame?.analysis||!row||!sameWorkBinding(row,work)||row.revision<work.revision){latest.current=undefined;quoteController.current?.abort();setState({binding,value:null});return}
+     latest.current=frame.analysis;setState({binding,value:frame.analysis})
     }
    }catch{/* unavailable */}
-   if(!controller.signal.aborted)setState({binding,value:null})
+   if(!controller.signal.aborted){latest.current=undefined;quoteController.current?.abort();setState({binding,value:null})}
   })()
-  return()=>controller.abort()
+  return()=>{controller.abort();quoteController.current?.abort();latest.current=undefined}
  },[binding,follow,work])
  const current=state?.binding===binding?state.value:undefined
+ async function quote(issueId?:string){
+  if(!insertQuote||!work.sessionId||!current||latest.current!==current||quoteController.current)return
+  if(!analysisQuote(work,current,work.sessionId,issueId))return
+  const controller=new AbortController();quoteController.current=controller;setQuoting(true);setQuoteStatus('')
+  try{
+   for await(const raw of follow(work.sessionId,controller.signal,()=>controller.abort())){
+    if(controller.signal.aborted||latest.current!==current)return
+    const frame=verifyAssignedWork(raw),row=frame?.items[0],fresh=frame?.analysis
+    if(!row||!fresh||!sameWorkBinding(row,work)||fresh.revision!==current.revision||JSON.stringify(fresh)!==JSON.stringify(current)){
+     latest.current=undefined;setState({binding,value:null});setQuoteStatus('调查已变化或授权不可用，未引用。请刷新后重试。');return
+    }
+    const text=analysisQuote(work,fresh,work.sessionId,issueId)
+    setQuoteStatus(text&&insertQuote(text)?'已将调查引用加入当前 AI 会话草稿；尚未发送。':'当前会话无法接收引用，未发送。');return
+   }
+   if(!controller.signal.aborted)setQuoteStatus('未取得当前授权调查，未引用。')
+  }catch{if(!controller.signal.aborted)setQuoteStatus('调查授权核对失败，未引用。')}
+  finally{controller.abort();if(quoteController.current===controller){quoteController.current=undefined;setQuoting(false)}}
+ }
  return <section aria-label="需求分析工作区" style={{display:'grid',gap:14,border:'1px solid var(--dsw-alias-border-l2)',padding:16,borderRadius:10,overflowWrap:'anywhere'}}>
-  <header style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><div><h2 style={{margin:0,fontSize:18}}>需求分析 · {work.title}</h2><small>项目 {work.projectId} / {work.demandId}</small></div><div style={{display:'flex',gap:6}}><Button size="sm" variant="outline" onClick={()=>{setState(undefined);setRefresh(v=>v+1)}}>刷新调查</Button><Button size="sm" variant="ghost" onClick={onClose}>关闭调查</Button></div></header>
+  <header style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><div><h2 style={{margin:0,fontSize:18}}>需求分析 · {work.title}</h2><small>项目 {work.projectId} / {work.demandId}</small></div><div style={{display:'flex',gap:6}}><Button size="sm" variant="outline" disabled={quoting} onClick={()=>{latest.current=undefined;setState(undefined);setRefresh(v=>v+1)}}>刷新调查</Button><Button size="sm" variant="ghost" onClick={onClose}>关闭调查</Button></div></header>
   {current===undefined?<p role="status">正在读取授权调查…</p>:current===null?<p role="status">当前需求调查不可用，请重新确认工作授权。</p>:<>
    <small>需求 r{current.revision} · 授权读取快照，非实时订阅。调查通过不代表批准交付。</small>
-   <section aria-label="业务目标" style={{display:'grid',gap:6}}><strong>业务目标与消费场景</strong>{current.intent?<><p style={{margin:0}}>{current.intent.goal}</p>{current.intent.scenarios.map((s,i)=><small key={i}>{s}</small>)}</>:<p>尚无意图草稿。</p>}</section>
-   <section aria-label="待解决问题与证据" style={{display:'grid',gap:8}}><strong>待解决问题与调查依据</strong>{!current.issues.length?<small>当前无已记录问题。</small>:current.issues.map(i=><article key={i.id} style={{display:'grid',gap:6,padding:'10px 0',borderBottom:'1px solid var(--dsw-alias-border-l2)'}}><div style={{display:'flex',gap:6,flexWrap:'wrap'}}><strong>{i.question}</strong><Tag tone={i.stale?'warning':'neutral'}>{i.stale?'意图已变化':i.status}</Tag></div>{i.evidence.length?<details><summary>查看调查依据（{i.evidence.length}）</summary>{i.evidence.map(e=><p key={e.evidenceId} style={{margin:'6px 0'}}>{e.sourceId} · r{e.revision} · {e.outcome==='PASS'?'支持证据':'反例证据'}{i.stale?' · 已失效':''}</p>)}{i.hasMoreEvidence&&<small>证据仅展示前20项，反例优先。</small>}</details>:<small>尚无已验证证据。</small>}</article>)}</section>
+   <section aria-label="业务目标" style={{display:'grid',gap:6}}><strong>业务目标与消费场景</strong>{insertQuote&&<Button size="sm" variant="outline" disabled={quoting} onClick={()=>void quote()}>引用需求到 AI 会话</Button>}{current.intent?<><p style={{margin:0}}>{current.intent.goal}</p>{current.intent.scenarios.map((s,i)=><small key={i}>{s}</small>)}</>:<p>尚无意图草稿。</p>}</section>
+   <section aria-label="待解决问题与证据" style={{display:'grid',gap:8}}><strong>待解决问题与调查依据</strong>{!current.issues.length?<small>当前无已记录问题。</small>:current.issues.map(i=><article key={i.id} style={{display:'grid',gap:6,padding:'10px 0',borderBottom:'1px solid var(--dsw-alias-border-l2)'}}><div style={{display:'flex',gap:6,flexWrap:'wrap'}}><strong>{i.question}</strong><Tag tone={i.stale?'warning':'neutral'}>{i.stale?'意图已变化':i.status}</Tag></div>{i.evidence.length?<details><summary>查看调查依据（{i.evidence.length}）</summary>{i.evidence.map(e=><p key={e.evidenceId} style={{margin:'6px 0'}}>{e.sourceId} · r{e.revision} · {e.outcome==='PASS'?'支持证据':'反例证据'}{i.stale?' · 已失效':''}</p>)}{i.hasMoreEvidence&&<small>证据仅展示前20项，反例优先。</small>}</details>:<small>尚无已验证证据。</small>}{insertQuote&&!i.stale&&<div><Button size="sm" variant="outline" disabled={quoting} onClick={()=>void quote(i.id)}>引用此问题到 AI 会话</Button></div>}</article>)}</section>
    <section aria-label="协作请求" style={{display:'grid',gap:6}}><strong>需要协作的事项</strong>{!current.collaboration.length?<small>当前无已记录协作请求。</small>:current.collaboration.map(q=><article key={q.id}><p style={{margin:'4px 0'}}>{q.question} · {q.stale?'已失效':q.status}</p><small>关联问题：{q.issueIds.join('、')||'未关联'}</small></article>)}</section>
    {current.hasMore&&<small>当前为有界摘要，部分记录未展示。</small>}
    <small>专业调查与人机协作仍在原生会话进行；此处只读，不回答请求、不授权、不确认承诺。</small>
-   <div><Button variant="primary" onClick={onResume}>返回原生协作会话</Button></div>
+   {onResume&&<div><Button variant="primary" onClick={onResume}>返回原生协作会话</Button></div>}
   </>}
+  {quoteStatus&&<small role="status">{quoteStatus}</small>}
  </section>
 }

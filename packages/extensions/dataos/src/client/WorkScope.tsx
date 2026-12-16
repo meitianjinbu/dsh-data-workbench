@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react'
-import {Tag} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import {Button,Tag} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {PropsRuntime} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {AssignedWork,WorkListFrame} from '../types.ts'
@@ -31,10 +31,10 @@ export function useSessionWork(sessionId:string|undefined,follow:FollowSessionWo
  },[sessionId,follow])
  return state?.sessionId===sessionId?state?.work:undefined
 }
-export function WorkHeader({sessionId,followSessionWork}:PropsRuntime<'conversation.session.header.actions'>&{followSessionWork:FollowSessionWork}){
+export function WorkHeader({sessionId,followSessionWork,openAnalysis}:PropsRuntime<'conversation.session.header.actions'>&{followSessionWork:FollowSessionWork;openAnalysis?:(sessionId:string)=>void}){
  const work=useSessionWork(sessionId,followSessionWork)
  if(!work)return null
- return <span title={'项目 '+work.projectId+' / '+work.title+' / 需求 '+work.demandId} aria-label={'当前项目 '+work.projectId+'，工作 '+work.title} style={{display:'inline-flex',minWidth:0,maxWidth:180,overflow:'hidden',whiteSpace:'nowrap',textOverflow:'ellipsis'}}><Tag tone="info">项目 {work.projectId}</Tag></span>
+ return <span style={{display:'inline-flex',alignItems:'center',gap:6}}><span title={'项目 '+work.projectId+' / '+work.title+' / 需求 '+work.demandId} aria-label={'当前项目 '+work.projectId+'，工作 '+work.title} style={{display:'inline-flex',minWidth:0,maxWidth:180,overflow:'hidden',whiteSpace:'nowrap',textOverflow:'ellipsis'}}><Tag tone="info">项目 {work.projectId}</Tag></span>{openAnalysis&&<Button size="sm" variant="ghost" onClick={()=>openAnalysis(sessionId)}>需求调查</Button>}</span>
 }
 export function WorkScopeLine({work,sessionId,demandId}:{work:AssignedWork|undefined;sessionId:string;demandId:string}){
  const exact=matchesWorkDemand(work,sessionId,demandId)

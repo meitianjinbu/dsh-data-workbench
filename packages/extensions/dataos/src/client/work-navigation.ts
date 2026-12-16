@@ -38,3 +38,11 @@ export function investigationQuote(address:string,view:PortView,pointer?:string)
  if(pointer!==undefined&&!inspectContract(view.contract).fields.some(f=>f.pointer===pointer))return undefined
  return JSON.stringify({kind:'DataOSPublishedReference',address,contractId:view.contractRef.id,contractVersion:view.contractRef.version,baseHash:view.contractRef.contentHash,...(pointer===undefined?{}:{fieldPointer:pointer})})
 }
+
+/** A human-selected investigation target, not an action or a grant.
+ * Consumers must load current authorized demand state and revalidate revision. */
+export function analysisQuote(work:import('../types.ts').AssignedWork,snapshot:import('../types.ts').AnalysisSnapshot,sessionId:string,issueId?:string):string|undefined{
+ if(!work.sessionId||work.sessionId!==sessionId||snapshot.sessionId!==sessionId||work.demandId!==snapshot.demandId||work.projectId!==snapshot.projectId||snapshot.revision<work.revision||snapshot.authorized!==false)return undefined
+ if(issueId!==undefined&&!snapshot.issues.some(issue=>issue.id===issueId&&!issue.stale))return undefined
+ return JSON.stringify({kind:'DataOSAnalysisReference',demandId:snapshot.demandId,projectId:snapshot.projectId,sessionId,aggregateRevision:snapshot.revision,...(issueId===undefined?{}:{issueId}),authorized:false})
+}

@@ -9,6 +9,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-browser/client'
 import { DeclaredRelations } from './DeclaredRelations.tsx'
 import { NativeWorkspaceTools } from './NativeWorkspaceTools.tsx'
 import { ProductPortToolView } from './ProductPortToolView.tsx'
+import { DemandAnalysisPanel } from './DemandAnalysisPanel.tsx'
 import { MyWork, MyWorkIcon } from './MyWork.tsx'
 import { DecisionWorkContext,WorkHeader,WorkScopeLine,useSessionWork,type FollowSessionWork } from './WorkScope.tsx'
 import { matchesWorkDemand } from './assigned-work.ts'
@@ -32,6 +33,8 @@ declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
 }
 
 const id = '@deepseek-ai/dsh-dataos/published-port'
+const analysisId='@deepseek-ai/dsh-dataos/demand-analysis'
+const analysisKind='dataos-demand-analysis'
 const relationId = '@deepseek-ai/dsh-dataos/published-relations'
 const contractKind = 'dataos-published-port'
 const relationsKind = 'dataos-published-relations'
@@ -102,8 +105,17 @@ function registerWorkspace(ctx: Context): void {
   const followAssignedWork=createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),signal=>ctx.remote.dataos.followAssignedWork({scope:'assigned'},signal))
   const followSessionWork:FollowSessionWork=(sessionId,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'session',sessionId},generation))(signal,onCarrierLost)
   const followAnalysis:FollowSessionWork=(sessionId,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'analysis',sessionId},generation))(signal,onCarrierLost)
-  ctx.slots.inject('conversation.session.header.actions',()=>ctx.slots.register({name:'conversation.session.header.actions',id:'dataos-work-scope',order:10,inject:()=>({followSessionWork})},WorkHeader))
+  ctx.slots.inject('conversation.session.header.actions',()=>ctx.slots.register({name:'conversation.session.header.actions',id:'dataos-work-scope',order:10,inject:()=>({followSessionWork,openAnalysis:(sessionId:string)=>{ctx.sidebarRight.openTabIn(sessionId,analysisKind)}})},WorkHeader))
   ctx.effect(() => ctx.resources.register(portProvider(ctx.remote.dataos)), 'dataos: native port provider')
+  ctx.effect(()=>ctx.sidebarRightTabs.register({id:analysisId,kind:analysisKind,title:()=> '需求调查'}),'dataos: native demand analysis tab')
+  function AnalysisBody({useTabInfo,sessionId,inputActions}:PropsRuntime<'sidebar.right.pane.tab'>){
+   const {tab}=useTabInfo()
+   const work=useSessionWork(tab.visible?sessionId:undefined,followSessionWork)
+   if(!tab.visible||tab.signal.aborted)return null
+   if(!work)return <p role="status">当前会话工作归属不可用。</p>
+   return <div style={{height:'100%',overflow:'auto',padding:8,boxSizing:'border-box'}}><DemandAnalysisPanel key={JSON.stringify([work.projectId,work.demandId,sessionId])} work={work} follow={followAnalysis} onClose={()=>tab.actions.close()} insertQuote={text=>{if(tab.signal.aborted||!tab.visible)return false;try{return inputActions.insertQuote(text)}catch{return false}}}/></div>
+  }
+  ctx.effect(()=>ctx.slots.inject('sidebar.right.pane.tab',()=>ctx.slots.register({name:'sidebar.right.pane.tab',key:analysisId},AnalysisBody)),'dataos: native demand analysis body')
   ctx.inject(['layout','uiWorkspace','uiSession.sessionStatus','slots'],(scope:Context)=>{
     scope.slots.inject('conversation.decision.context',()=>scope.slots.register({name:'conversation.decision.context',id:'dataos-decision-scope',order:10,inject:()=>({followSessionWork})},DecisionWorkContext))
     scope.slots.inject('main',()=>scope.slots.register({name:'main',key:'dataos-my-work',inject:()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),returnToConversation:()=>scope.layout.selectPanel(null),followAssignedWork,followAnalysis})},MyWork))
