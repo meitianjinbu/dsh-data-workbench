@@ -512,9 +512,43 @@ describe('ApprovalPanel', () => {
       expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Allow once' }).disabled).toBe(false)
     })
     expect(document.querySelector('[data-approval-key]')?.getAttribute('aria-busy')).toBe('false')
+    expect(screen.getByRole('alert').textContent).toBe('decision.retry')
     pending.abort(new Error('test cleanup'))
     await pending.result.catch(() => {})
   })
+})
+
+it('shows submission state without claiming successful tool execution', async () => {
+  const gate = Promise.withResolvers<void>()
+  const props = {
+    requestKey: 'submit-state', title: 'Run operation?',
+    canAnswer: () => true, onAllow: () => gate.promise, onReject: vi.fn(async () => {}),
+    renderSlot: () => null, t: (key: string) => key, useDocumentPortal: () => Portal,
+  } as FactoryComponentPropsOf<'conversation.approval.card'>
+  render(<ApprovalCard {...props} />)
+  fireEvent.click(screen.getByRole('button', { name: 'allowOnce' }))
+  expect(screen.getByRole('status').textContent).toBe('decision.sending')
+  await act(async () => { gate.resolve(); await gate.promise })
+  expect(screen.getByRole('status').textContent).toBe('decision.submitted')
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'allowOnce' }).disabled).toBe(true)
+})
+
+it('does not reopen a withdrawn request after an uncertain response', async () => {
+  const gate = Promise.withResolvers<void>()
+  let available = true
+  const onAllow = vi.fn(() => gate.promise)
+  const props = {
+    requestKey: 'withdrawn', title: 'Run operation?',
+    canAnswer: () => available, onAllow, onReject: vi.fn(async () => {}),
+    renderSlot: () => null, t: (key: string) => key, useDocumentPortal: () => Portal,
+  } as FactoryComponentPropsOf<'conversation.approval.card'>
+  render(<ApprovalCard {...props} />)
+  fireEvent.click(screen.getByRole('button', { name: 'allowOnce' }))
+  available = false
+  await act(async () => { gate.reject(Error('unknown response')); await gate.promise.catch(() => {}) })
+  expect(screen.getByRole('alert').textContent).toBe('decision.unavailable')
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'reject' }).disabled).toBe(true)
+  expect(onAllow).toHaveBeenCalledOnce()
 })
 
 describe('package entries', () => {

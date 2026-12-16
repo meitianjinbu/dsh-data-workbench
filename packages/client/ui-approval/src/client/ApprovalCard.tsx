@@ -20,6 +20,7 @@ function ApprovalFlow(props: FactoryComponentPropsOf<'conversation.approval.card
   const detail = props.callId === undefined ? null : props.renderSlot('conversation.approval.detail', { callId: props.callId })
   const Portal = props.useDocumentPortal()
   const [answered, setAnswered] = useState(false)
+  const [feedback, setFeedback] = useState<'retry' | 'unavailable' | 'submitted'>()
   const [remembered, setRemembered] = useState(false)
   const waiting = useRef(false)
   const active = useRef(true)
@@ -32,14 +33,23 @@ function ApprovalFlow(props: FactoryComponentPropsOf<'conversation.approval.card
   const currentAllow = remembered && remember !== undefined ? remember.onAllow : onAllow
   const currentReject = remembered && remember !== undefined ? remember.onReject : onReject
   const answer = useCallback((send: () => Promise<void>): void => {
-    if (waiting.current || !canAnswer()) return
+    if (waiting.current) return
+    if (!canAnswer()) { setFeedback('unavailable'); return }
     waiting.current = true
+    setFeedback(undefined)
     setAnswered(true)
-    void send().catch(() => {
-      if (!active.current || !canAnswer()) return
+    const failed = (): void => {
+      if (!active.current) return
+      if (!canAnswer()) { setFeedback('unavailable'); return }
       waiting.current = false
       setAnswered(false)
-    })
+      setFeedback('retry')
+    }
+    try {
+      void send().then(() => {
+        if (active.current) setFeedback('submitted')
+      }, failed)
+    } catch { failed() }
   }, [canAnswer])
   const keydown = (event: KeyboardEvent<HTMLDivElement>): void => {
     const element = event.target as Element
@@ -63,7 +73,7 @@ function ApprovalFlow(props: FactoryComponentPropsOf<'conversation.approval.card
       onCompositionStartCapture={() => { composing.current = true }}
       onCompositionEndCapture={() => { composing.current = false; compositionEnded.current = true }}>
       <div className={[css.card, subject !== undefined && css.withSubject, remember !== undefined && css.withRemember].filter(Boolean).join(' ')}>
-        <div className={css.strip}><StateDot state={answered ? 'ongoing' : 'warning'} />{t('waiting')}</div>
+        <div className={css.strip}><StateDot state={answered ? 'ongoing' : 'warning'} /><span role="status">{t(feedback === 'submitted' ? 'decision.submitted' : answered ? 'decision.sending' : 'waiting')}</span></div>
         <div
           className={css.body}
           data-approval-scroll=""
@@ -80,23 +90,24 @@ function ApprovalFlow(props: FactoryComponentPropsOf<'conversation.approval.card
             {warning !== undefined && <ApprovalWarning warning={warning} Portal={Portal} />}
           </div>
           {description !== undefined && <p className={css.description}>{description}</p>}
-          {detail !== null && <div className={css.command}>{detail}</div>}
+          {detail !== null && <div className={css.command}><div className={css.detailLabel}>{t('decision.detail')}</div>{detail}</div>}
         </div>
+        {(feedback === 'retry' || feedback === 'unavailable') && <p className={css.feedback} role="alert">{t(feedback === 'retry' ? 'decision.retry' : 'decision.unavailable')}</p>}
         <div className={css.actionRow}>
           {remember !== undefined && (
             <Checkbox
               className={css.remember}
               checked={remembered}
-              disabled={answered}
+              disabled={answered || feedback === 'unavailable'}
               label={subject === undefined ? t('rememberChoice') : t('rememberChoiceForApp')}
               onChange={setRemembered}
             />
           )}
           <div className={css.actions}>
-            <Button variant="outline" className={css.reject} disabled={answered} onClick={answerReject}>
+            <Button variant="outline" className={css.reject} disabled={answered || feedback === 'unavailable'} onClick={answerReject}>
               {t('reject')}
             </Button>
-            <Button variant="primary" disabled={answered} onClick={answerAllow}>
+            <Button variant="primary" disabled={answered || feedback === 'unavailable'} onClick={answerAllow}>
               {allowLabel ?? t(remember === undefined ? 'allowOnce' : 'allow')}
             </Button>
           </div>

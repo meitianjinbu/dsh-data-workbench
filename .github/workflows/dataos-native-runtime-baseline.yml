@@ -14,12 +14,14 @@ on:
       - 'tsconfig.client.json'
       - 'tsconfig.base.json'
       - 'packages/extensions/dataos/**'
+      - 'packages/client/ui-approval/**'
       - 'pnpm-lock.yaml'
 permissions:
   contents: read
 concurrency:
   group: dataos-native-runtime-baseline
-  cancel-in-progress: true
+  # Preserve the running verification baseline when another development batch lands.
+  cancel-in-progress: false
 jobs:
   native-baseline:
     runs-on: ubuntu-24.04
@@ -51,4 +53,4 @@ jobs:
       - name: Verify DSH CLI entry
         run: pnpm dsh --help
       - name: DataOS component and domain unit tests
-        run: pnpm exec vitest run packages/extensions/dataos/tests
+        run: pnpm exec vitest run packages/extensions/dataos/tests packages/client/ui-approval/tests
