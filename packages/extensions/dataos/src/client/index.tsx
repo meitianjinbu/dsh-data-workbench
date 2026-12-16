@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
+import dataosRemote from '@deepseek-ai/dsh-dataos/remote'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
@@ -33,7 +34,7 @@ const id = '@deepseek-ai/dsh-dataos/published-port'
 const relationId = '@deepseek-ai/dsh-dataos/published-relations'
 const contractKind = 'dataos-published-port'
 const relationsKind = 'dataos-published-relations'
-export const inject = ['resources', 'remote', 'remote.dataos', 'slots', 'sidebarRightTabs', 'sidebarRight']
+export const inject = ['resources', 'remote', 'slots', 'sidebarRightTabs', 'sidebarRight']
 
 type ListCandidates = (request:CandidateListRequest,signal:AbortSignal)=>Promise<CandidateListResult>
 type Recover = (request: CandidateRecoveryRequest, signal: AbortSignal) => Promise<CandidateRecoveryResult>
@@ -86,7 +87,17 @@ function PortBody({ useTabInfo, useResource, sessionId, inputActions, validate, 
   }
   return <ContractWorkspace tabVisible={tab.visible} {...(initialSuggestion===undefined?{}:{initialSuggestion})} {...(focusSuggestion===undefined?{}:{focusSuggestion})} {...(matchesWorkDemand(work,sessionId,port.demandId)?{quoteForAI}:{})} workScope={<WorkScopeLine work={work} sessionId={sessionId} demandId={port.demandId}/>} listCandidates={signal=>listCandidates({port,baseHash:view.contractRef.contentHash},signal)} workspaceTools={<NativeWorkspaceTools openRelations={()=>liveAction(()=>sidebar.openResourceIn(sessionId,address,{kind:relationsKind,paneId:panel.id,preferNewPane:true}))} openBrowser={url=>liveAction(()=>tab.actions.openTab('browser',{preferNewPane:true,params:{url}}))}/>} {...(navigationField === undefined ? {} : { navigationField })} navigationRevision={tab.navigation.revision} key={JSON.stringify([sessionId,address,verified.view.contractRef.contentHash])} view={view} port={port} revision={signal => revision(port, signal)} save={save} recover={(id, signal) => recover({ port, id, baseHash: view.contractRef.contentHash }, signal)} validate={(documentJson, signal) => validate({ port, baseHash: view.contractRef.contentHash, documentJson }, signal)} />
 }
-export function apply(ctx: Context): void {
+/** Mount this optional package's generated Remote before registering any feature.
+ * The native gateway owns transport, contribution lifetime and cancellation.
+ * @param ctx - Client plugin context.
+ * @returns after contribution installation and feature registration.
+ */
+export async function apply(ctx: Context): Promise<void> {
+  await ctx.remote.$mount(dataosRemote)
+  ctx.inject(['remote.dataos'], registerWorkspace)
+}
+
+function registerWorkspace(ctx: Context): void {
   const followSessionWork:FollowSessionWork=(sessionId,signal)=>ctx.remote.dataos.followAssignedWork({scope:'session',sessionId},signal)
   ctx.slots.inject('conversation.session.header.actions',()=>ctx.slots.register({name:'conversation.session.header.actions',id:'dataos-work-scope',order:10,inject:()=>({followSessionWork})},WorkHeader))
   ctx.effect(() => ctx.resources.register(portProvider(ctx.remote.dataos)), 'dataos: native port provider')

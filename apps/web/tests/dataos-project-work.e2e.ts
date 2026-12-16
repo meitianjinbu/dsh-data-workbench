@@ -89,7 +89,12 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
   const console=watchConsole(page)
   try{
    await page.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
-   await page.getByRole('button',{name:'我的工作',exact:true}).click({timeout:30_000})
+   // The optional plugin must mount its own generated Client Remote. The
+   // original #93/#94 red path was a missing namespace, not a slow locator.
+   const launcher=page.getByRole('navigation',{name:'Global panels'}).getByRole('button',{name:'我的工作',exact:true})
+   await launcher.waitFor({timeout:30_000})
+   expect(console.warnings).toEqual([])
+   await launcher.click()
    const work=page.getByRole('region',{name:'项目工作空间'})
    await work.getByText('V5 月度续约率需求',{exact:true}).waitFor({timeout:30_000})
    const capture=async(stage:string)=>{

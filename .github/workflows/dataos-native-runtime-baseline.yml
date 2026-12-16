@@ -16,6 +16,7 @@ on:
       - 'tsconfig.base.json'
       - 'packages/extensions/dataos/**'
       - 'packages/client/ui-approval/**'
+      - 'packages/client/ui-conversation/**'
       - 'apps/web/tests/dataos-project-work.e2e.ts'
       - 'pnpm-lock.yaml'
 permissions:
@@ -57,7 +58,7 @@ jobs:
       - name: SQLite native consumption and candidate scope regression
         run: node --test workbench/requirements/tests/native-consumption.test.mjs
       - name: DataOS component and domain unit tests
-        run: pnpm exec vitest run packages/extensions/dataos/tests packages/client/ui-approval/tests
+        run: pnpm exec vitest run packages/extensions/dataos/tests packages/client/ui-approval/tests packages/client/ui-conversation/tests
       - name: Native Agent investigation and persistent candidate journey
         run: pnpm exec vitest run --config vitest.e2e.config.ts apps/cli/tests/profiles/workbench-requirements.e2e.ts -t 'N01 native Mock LLM discovers' --retry=0
       - name: Install native browser test engine
