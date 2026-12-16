@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
-import type { CandidateRequest, CandidateResult } from '../types.ts'
+import type { CandidateRequest, CandidateResult, PortRequest, CandidateRevisionResult, SaveCandidateRequest, SaveCandidateResult } from '../types.ts'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { parsePortAddress } from './address.ts'
 import { portProvider } from './provider.ts'
@@ -15,8 +15,10 @@ import { ContractWorkspace } from './ContractWorkspace.tsx'
 const id = '@deepseek-ai/dsh-dataos/published-port'
 export const inject = ['resources', 'remote', 'remote.dataos', 'slots', 'sidebarRightTabs']
 
+type Revision = (port: PortRequest, signal: AbortSignal) => Promise<CandidateRevisionResult>
+type Save = (request: SaveCandidateRequest, signal: AbortSignal) => Promise<SaveCandidateResult>
 type Validate = (request: CandidateRequest, signal: AbortSignal) => Promise<CandidateResult>
-function PortBody({ useTabInfo, useResource, validate }: PropsRuntime<'sidebar.right.pane.tab'> & { validate: Validate }) {
+function PortBody({ useTabInfo, useResource, validate, revision, save }: PropsRuntime<'sidebar.right.pane.tab'> & { validate: Validate; revision: Revision; save: Save }) {
   const { tab } = useTabInfo()
   const state = useResource<'dataos-port'>(tab.contentId)
   const frame = state.status === 'live' && state.value?.status === 'available' ? state.value : undefined
@@ -39,7 +41,7 @@ function PortBody({ useTabInfo, useResource, validate }: PropsRuntime<'sidebar.r
   if (!verified.view) return <p role="alert">资源完整性验证失败</p>
   const port = parsePortAddress(address)
   if (!port) return <p role="alert">资源地址不可用</p>
-  return <ContractWorkspace key={address + ':' + verified.view.contractRef.contentHash} view={verified.view} validate={(documentJson, signal) => validate({ port, baseHash: verified.view!.contractRef.contentHash, documentJson }, signal)} />
+  return <ContractWorkspace key={address + ':' + verified.view.contractRef.contentHash} view={verified.view} port={port} revision={signal => revision(port, signal)} save={save} validate={(documentJson, signal) => validate({ port, baseHash: verified.view!.contractRef.contentHash, documentJson }, signal)} />
 }
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.resources.register(portProvider(ctx.remote.dataos)), 'dataos: native port provider')
@@ -52,7 +54,9 @@ export function apply(ctx: Context): void {
     },
   }), 'dataos: native port tab')
   const validate: Validate = (request, signal) => ctx.remote.dataos.validateCandidate(request, signal)
-  function Body(props: PropsRuntime<'sidebar.right.pane.tab'>) { return <PortBody {...props} validate={validate} /> }
+  const revision: Revision = (request, signal) => ctx.remote.dataos.candidateRevision(request, signal)
+  const save: Save = (request, signal) => ctx.remote.dataos.saveCandidate(request, signal)
+  function Body(props: PropsRuntime<'sidebar.right.pane.tab'>) { return <PortBody {...props} validate={validate} revision={revision} save={save} /> }
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab', key: id,
   }, Body)), 'dataos: native port body')
