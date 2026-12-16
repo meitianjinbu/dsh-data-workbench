@@ -8,6 +8,8 @@ on:
       - 'workbench/requirements/src/**'
       - 'workbench/requirements/tests/fixtures/**'
       - 'workbench/requirements/tests/native-consumption.test.mjs'
+      - 'workbench/requirements/tests/sqlite-commands.test.mjs'
+      - 'workbench/requirements/tests/sqlite-gateway.test.mjs'
       - 'apps/cli/tests/workbench-*.spec.ts'
       - 'apps/cli/tests/profiles/workbench-*.e2e.ts'
       - 'apps/cli/tests/profiles/fixtures/workbench-*'
@@ -56,7 +58,7 @@ jobs:
       - name: Verify DSH CLI entry
         run: pnpm dsh --help
       - name: SQLite native consumption and candidate scope regression
-        run: node --test workbench/requirements/tests/native-consumption.test.mjs
+        run: node --test workbench/requirements/tests/native-consumption.test.mjs workbench/requirements/tests/sqlite-commands.test.mjs workbench/requirements/tests/sqlite-gateway.test.mjs
       - name: DataOS component and domain unit tests
         run: pnpm exec vitest run packages/extensions/dataos/tests packages/client/ui-approval/tests packages/client/ui-conversation/tests workbench/requirements/src/dataos-port-reader.test.ts workbench/requirements/src/dataos-authority.test.ts workbench/requirements/src/dataos-candidate.test.ts workbench/requirements/src/dataos-host-plugin.test.ts
       - name: Native Agent investigation and persistent candidate journey

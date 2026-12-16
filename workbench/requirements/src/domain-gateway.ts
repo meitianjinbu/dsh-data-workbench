@@ -46,7 +46,7 @@ export interface DomainReviewGateway {
  rehandoffComponent:Read
  invalidateComponents:Read
  listComponentInvalidations:Read<unknown[]>
- recordConsumptionVerification:Read<VerificationRecord>
+ recordConsumptionVerification:(context:unknown,request:unknown,signal?:AbortSignal)=>Promise<VerificationRecord>
  listConsumptionVerifications:Read<VerificationRecord[]>
  handoffComponent:Read
  listComponentHandoffs:Read<unknown[]>

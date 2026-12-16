@@ -90,3 +90,82 @@ test('review survives restart; revoked actor cannot replay answer',async()=>{
  assert.equal((await gateway.getCollaboration({},{requestId:'q1'})).status,'ANSWERED')
  }finally{gateway?.close();rmSync(dir,{recursive:true,force:true})}
 })
+
+test('issue evidence investigation reauthenticates after external work and never commits revoked or cancelled evidence',async()=>{
+ let current=business,entered,release,mode='pause',calls=0
+ let started=new Promise(r=>{entered=r}),gate=new Promise(r=>{release=r})
+ const verifier=async()=>{
+  calls++;if(mode==='pause'){entered();await gate}
+  return {access:'ALLOW',sourceId:'contracts',revision:1,independent:true,method:'sample',locator:'fixture:sample',outcome:'FAIL'}
+ }
+ const gateway=createSqliteReviewGateway({path:':memory:',authenticate:()=>current,verifier})
+ try{
+  await gateway.submitDemand({},request);current=bp
+  await gateway.advanceDemand({},{demandId:'d1',next:'ANALYZING',expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
+  const intent=await gateway.saveIntentDraft({},{demandId:'d1',expectedRevision:2,commandId:'intent',idempotencyKey:'intent',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Monthly dashboard'}]}})
+  await gateway.reportIssueDraft({},{demandId:'d1',expectedRevision:3,commandId:'issue',idempotencyKey:'issue',issueId:'scope',question:'Correct source?',intentRevision:1,intentHash:intent.contentHash})
+  const req={demandId:'d1',issueId:'scope',evidenceId:'e1',expectedRevision:4,commandId:'e1',idempotencyKey:'e1',candidate:{sourceId:'contracts',revision:1,locator:'catalog:contracts',assurance:'RETRIEVED_NOT_VERIFIED'}}
+  const attempt=gateway.verifyIssueEvidence({},req)
+  const rejected=rejects('UNAUTHENTICATED',()=>attempt)
+  await started;current=null;release();await rejected
+  current=bp
+  assert.equal((await gateway.listIssueEvidence({},{demandId:'d1',issueId:'scope'})).length,0)
+  assert.equal((await gateway.getDemand({},{demandId:'d1'})).revision,4)
+  started=new Promise(r=>{entered=r});gate=new Promise(r=>{release=r})
+  const controller=new AbortController(),cancelled=gateway.verifyIssueEvidence({},req,controller.signal)
+  const cancelledCheck=assert.rejects(cancelled,e=>e.name==='AbortError')
+  await started;controller.abort();release();await cancelledCheck
+  assert.equal((await gateway.listIssueEvidence({},{demandId:'d1',issueId:'scope'})).length,0)
+  mode='run'
+  const result=await gateway.verifyIssueEvidence({},req)
+  assert.equal(result.outcome,'FAIL');assert.equal(calls,3)
+  assert.deepEqual(await gateway.verifyIssueEvidence({},req),result);assert.equal(calls,3)
+ }finally{release?.();gateway.close()}
+})
+
+test('consumption verification runs outside the write transaction, rechecks identity and exact subject, and replays without external work',async()=>{
+ let current=business,entered,release,mode='pause',calls=0
+ let started=new Promise(r=>{entered=r}),gate=new Promise(r=>{release=r})
+ const verifier=async({subjectHash})=>{
+  calls++;if(mode==='pause'){entered();await gate}
+  return {subjectHash,independent:true,sourcesCurrent:true,evidenceRef:'fixture:independent',keys:['month'],expected:[{month:'2026-01',rate:0.8}],actual:[{month:'2026-02',rate:0.8}],componentResults:[{componentId:'metric',status:'PASS'}]}
+ }
+ const permit=({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,authorizationId:'fixture-baseline'})
+ const handoff=({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'fixture-handoff',ownerRole:'DATA_OWNER'})
+ const gateway=createSqliteReviewGateway({path:':memory:',authenticate:()=>current,authorizeBaseline:permit,authorizeHandoff:handoff,verifyConsumption:verifier})
+ try{
+  await gateway.submitDemand({},request);current=bp
+  const command=(id,expectedRevision)=>({demandId:'d1',commandId:id,idempotencyKey:id,expectedRevision})
+  await gateway.advanceDemand({},{...command('claim',1),next:'ANALYZING'})
+  const intent=await gateway.saveIntentDraft({},{...command('intent',2),intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Monthly dashboard'}]}})
+  await gateway.saveAgreementDraft({},{...command('draft',3),intentRevision:1,intentHash:intent.contentHash,components:[{id:'metric',type:'METRIC',action:'REUSE',workScope:'NONE',specification:{name:'Renewal'}}]})
+  await gateway.advanceDemand({},{...command('review',4),next:'READY_FOR_REVIEW'})
+  const prepared=await gateway.prepareAgreementBaseline({},{demandId:'d1',draftRevision:1})
+  const baseline=await gateway.baselineAgreement({},{...command('baseline',5),draftRevision:1,subjectHash:prepared.subjectHash})
+  await gateway.handoffComponent({},{...command('handoff',6),componentId:'metric',agreementHash:baseline.contentHash})
+  const req={...command('verify',7),agreementHash:baseline.contentHash}
+  const attempt=gateway.recordConsumptionVerification({},req)
+  const rejected=rejects('UNAUTHENTICATED',()=>attempt)
+  await started;current=null;release();await rejected;current=bp
+  assert.equal((await gateway.listConsumptionVerifications({},{demandId:'d1'})).length,0)
+  assert.equal((await gateway.getDemand({},{demandId:'d1'})).revision,7)
+  started=new Promise(r=>{entered=r});gate=new Promise(r=>{release=r})
+  const controller=new AbortController(),cancelled=gateway.recordConsumptionVerification({},req,controller.signal)
+  const cancelledCheck=assert.rejects(cancelled,e=>e.name==='AbortError')
+  await started;controller.abort();release();await cancelledCheck
+  assert.equal((await gateway.listConsumptionVerifications({},{demandId:'d1'})).length,0)
+  started=new Promise(r=>{entered=r});gate=new Promise(r=>{release=r})
+  const stale=gateway.recordConsumptionVerification({},req)
+  const staleCheck=rejects('REVISION_CONFLICT',()=>stale)
+  await started
+  // A separate command can commit while the first external verifier is paused.
+  mode='run'
+  const other={...req,commandId:'verify-other',idempotencyKey:'verify-other'}
+  const result=await gateway.recordConsumptionVerification({},other)
+  assert.equal(result.consumptionStatus,'FAIL')
+  release();await staleCheck
+  assert.deepEqual(await gateway.listConsumptionVerifications({},{demandId:'d1'}),[result])
+  assert.deepEqual(await gateway.recordConsumptionVerification({},other),result)
+  assert.equal(calls,4)
+ }finally{release?.();gateway.close()}
+})

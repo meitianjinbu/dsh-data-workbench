@@ -705,6 +705,51 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       }
       return result
     }
+
+    // Read and commit are separate short transactions. Only the trusted host
+    // obtains the immutable subject; the proof is never a wire/model argument.
+    const consumptionSubject=(d,r)=>{
+      if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
+      if(d.status!=='HANDED_OFF')fail('INVALID_TRANSITION')
+      const row=db.prepare('SELECT document,content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId)
+      if(!row||row.content_hash!==r.agreementHash)fail('STALE_CONFIRMATION')
+      const baseline=JSON.parse(row.document)
+      const handoffs=db.prepare('SELECT document FROM component_handoff WHERE tenant_id=? AND demand_id=? ORDER BY component_id').all(d.tenantId,d.demandId).map(x=>JSON.parse(x.document))
+      const currentComponents=componentState(d)
+      if(currentComponents.some(x=>x.status==='INVALIDATED'))fail('COMPONENT_REPAIR_REQUIRED')
+      const productReleases=releasedChanges(d,baseline,row.content_hash)
+      const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:row.content_hash,baseline,handoffs,currentComponents,...(productReleases.length?{productReleases}:{})}
+      const subjectHash=hash(subject)
+      return {subject,subjectHash}
+    }
+    const prepareConsumptionVerification=(p,r)=>transaction(()=>{
+      const d=domain.get(p,r.demandId)
+      if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+      if(!text(r.commandId)||!text(r.idempotencyKey))fail('INVALID_INPUT')
+      if(storage.getReceipt(p.tenantId,r.idempotencyKey)){
+        return {replay:true,result:receipt(p,r,'consumption-verification',d.demandId,()=>{throw Error('RECEIPT_MISSING')})}
+      }
+      return {replay:false,...consumptionSubject(d,r)}
+    })
+    const commitConsumptionVerification=(p,r,proof)=>transaction(()=>{
+      const d=domain.get(p,r.demandId)
+      if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
+      return receipt(p,r,'consumption-verification',d.demandId,()=>{
+        const {subject,subjectHash}=consumptionSubject(d,r)
+        const {baseline,currentComponents,productReleases=[]}=subject
+        if(!proof||proof.subjectHash!==subjectHash||proof.independent!==true||proof.sourcesCurrent!==true||!text(proof.evidenceRef))fail('FORBIDDEN')
+        const results=proof.componentResults
+        if(!Array.isArray(results)||results.length!==baseline.components.length||new Set(results.map(x=>x?.componentId)).size!==results.length||!baseline.components.every(c=>results.some(x=>x?.componentId===c.id&&['PASS','FAIL'].includes(x.status))))fail('INVALID_VERIFICATION_INPUT')
+        let comparison
+        try{comparison=compareConsumption({expected:proof.expected,actual:proof.actual,keys:proof.keys,componentResults:results})}catch{fail('INVALID_VERIFICATION_INPUT')}
+        const revision=db.prepare('SELECT coalesce(max(revision),0)+1 AS n FROM consumption_verification WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
+        const doc={revision,agreementHash:subject.agreementHash,subjectHash,componentStateHash:hash(currentComponents),evidenceRef:proof.evidenceRef,inputHash:hash([proof.expected,proof.actual,proof.keys,results]),componentResults:results,...comparison,...(productReleases.length?{productReleases}:{}),authorized:false}
+        db.prepare('INSERT INTO consumption_verification VALUES(?,?,?,?)').run(d.tenantId,d.demandId,revision,JSON.stringify(doc))
+        event(d,comparison.consumptionStatus==='FAIL'?'counterexample.reported':'consumption.verified',r,{revision,agreementHash:subject.agreementHash,consumptionStatus:comparison.consumptionStatus,componentStatus:comparison.componentStatus})
+        return doc
+      })
+    })
+
     const reservedReleaseSubject=(p,r)=>{
       nativeOwner(p,r?.productRef?.domainId)
       if(!text(r.demandId)||!text(r.agreementHash))fail('INVALID_INPUT')
@@ -1202,36 +1247,18 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
         return db.prepare('SELECT document FROM component_invalidation WHERE tenant_id=? AND demand_id=? ORDER BY verification_revision,component_id').all(d.tenantId,id).map(x=>JSON.parse(x.document))
       },
+      prepareConsumptionVerification(p,r){return prepareConsumptionVerification(p,r)},
+      commitConsumptionVerification(p,r,proof){return commitConsumptionVerification(p,r,proof)},
       recordConsumptionVerification(p,r,verify){
-        return transaction(()=>{
-          const d=domain.get(p,r.demandId)
-          if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')
-          return receipt(p,r,'consumption-verification',d.demandId,()=>{
-            if(d.revision!==r.expectedRevision)fail('REVISION_CONFLICT')
-            if(d.status!=='HANDED_OFF')fail('INVALID_TRANSITION')
-            const row=db.prepare('SELECT document,content_hash FROM agreement_baseline WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId)
-            if(!row||row.content_hash!==r.agreementHash)fail('STALE_CONFIRMATION')
-            const baseline=JSON.parse(row.document)
-            const handoffs=db.prepare('SELECT document FROM component_handoff WHERE tenant_id=? AND demand_id=? ORDER BY component_id').all(d.tenantId,d.demandId).map(x=>JSON.parse(x.document))
-            const currentComponents=componentState(d)
-            if(currentComponents.some(x=>x.status==='INVALIDATED'))fail('COMPONENT_REPAIR_REQUIRED')
-            const productReleases=releasedChanges(d,baseline,row.content_hash)
-            const subject={tenantId:d.tenantId,projectId:d.projectId,demandId:d.demandId,aggregateRevision:d.revision,agreementHash:row.content_hash,baseline,handoffs,currentComponents,...(productReleases.length?{productReleases}:{})}
-            const subjectHash=hash(subject)
-            if(typeof verify!=='function')fail('CAPABILITY_UNAVAILABLE')
-            const proof=verify(structuredClone({principal:p,subject,subjectHash}))
-            if(!proof||proof.subjectHash!==subjectHash||proof.independent!==true||proof.sourcesCurrent!==true||!text(proof.evidenceRef))fail('FORBIDDEN')
-            const results=proof.componentResults
-            if(!Array.isArray(results)||results.length!==baseline.components.length||new Set(results.map(x=>x?.componentId)).size!==results.length||!baseline.components.every(c=>results.some(x=>x?.componentId===c.id&&['PASS','FAIL'].includes(x.status))))fail('INVALID_VERIFICATION_INPUT')
-            let comparison
-            try{comparison=compareConsumption({expected:proof.expected,actual:proof.actual,keys:proof.keys,componentResults:results})}catch{fail('INVALID_VERIFICATION_INPUT')}
-            const revision=db.prepare('SELECT coalesce(max(revision),0)+1 AS n FROM consumption_verification WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
-            const doc={revision,agreementHash:row.content_hash,subjectHash,componentStateHash:hash(currentComponents),evidenceRef:proof.evidenceRef,inputHash:hash([proof.expected,proof.actual,proof.keys,results]),componentResults:results,...comparison,...(productReleases.length?{productReleases}:{}),authorized:false}
-            db.prepare('INSERT INTO consumption_verification VALUES(?,?,?,?)').run(d.tenantId,d.demandId,revision,JSON.stringify(doc))
-            event(d,comparison.consumptionStatus==='FAIL'?'counterexample.reported':'consumption.verified',r,{revision,agreementHash:row.content_hash,consumptionStatus:comparison.consumptionStatus,componentStatus:comparison.componentStatus})
-            return doc
-          })
-        })
+        p=structuredClone(p);r=structuredClone(r)
+        const prepared=prepareConsumptionVerification(p,r)
+        if(prepared.replay)return prepared.result
+        if(typeof verify!=='function')fail('CAPABILITY_UNAVAILABLE')
+        const proof=verify(structuredClone({principal:p,subject:prepared.subject,subjectHash:prepared.subjectHash}))
+        // The direct store API is synchronous; asynchronous adapters use the
+        // trusted gateway's prepare/await/commit path.
+        if(proof&&typeof proof.then==='function')fail('INVALID_VERIFICATION_INPUT')
+        return commitConsumptionVerification(p,r,proof)
       },
       listConsumptionVerifications(p,id){
         const d=domain.get(p,id)
@@ -1507,7 +1534,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         const latest=db.prepare('SELECT max(revision) AS n FROM intent_revision WHERE tenant_id=? AND demand_id=?').get(d.tenantId,id).n
         return db.prepare('SELECT document FROM issue_draft WHERE tenant_id=? AND demand_id=? ORDER BY issue_id').all(d.tenantId,id).map(row=>{const issue=JSON.parse(row.document);return {...issue,stale:issue.intentRevision!==latest}})
       },
-      async verifyIssueEvidence(p,r,verifier,signal){
+      async verifyIssueEvidence(p,r,verifier,signal,refreshPrincipal){
         p=structuredClone(p);r=structuredClone(r)
         const check=()=>{
           const d=domain.get(p,r.demandId)
@@ -1525,11 +1552,18 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           if(issue.intentRevision!==latest)fail('STALE_INTENT')
           return issue
         }
+        signal?.throwIfAborted()
         const d=check()
         const old=storage.getReceipt(p.tenantId,r.idempotencyKey)
         if(old)return transaction(()=>receipt(p,r,'verify-issue',check().demandId,()=>{throw Error('RECEIPT_MISSING')}))
         currentIssue(d)
         const evidence=await verifyCandidate({candidate:r.candidate,principal:structuredClone(p),demandId:d.demandId,verifier,signal})
+        signal?.throwIfAborted()
+        if(refreshPrincipal){
+          const fresh=await refreshPrincipal()
+          if(!fresh||fresh.actorId!==p.actorId||fresh.tenantId!==p.tenantId)fail('FORBIDDEN')
+          p=structuredClone(fresh)
+        }
         signal?.throwIfAborted()
         return transaction(()=>{
           const fresh=check()

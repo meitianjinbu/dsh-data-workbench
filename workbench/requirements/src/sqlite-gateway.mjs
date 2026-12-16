@@ -159,11 +159,25 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       const {demandId}=request
       return store.listComponentInvalidations(await identity(context,'DATA_BP'),demandId)
     },
-    async recordConsumptionVerification(context,request){
+    async recordConsumptionVerification(context,request,signal){
       requestFields(request,['demandId','agreementHash','commandId','idempotencyKey'])
       const {demandId,agreementHash,commandId,idempotencyKey,expectedRevision}=request
       if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1)fail('INVALID_INPUT')
-      return store.recordConsumptionVerification(await identity(context,'DATA_BP'),{demandId,agreementHash,commandId,idempotencyKey,expectedRevision},verifyConsumption)
+      const command={demandId,agreementHash,commandId,idempotencyKey,expectedRevision}
+      signal?.throwIfAborted()
+      const principal=await identity(context,'DATA_BP')
+      signal?.throwIfAborted()
+      const prepared=store.prepareConsumptionVerification(principal,command)
+      if(prepared.replay)return prepared.result
+      if(typeof verifyConsumption!=='function')fail('CAPABILITY_UNAVAILABLE')
+      // External work never runs inside the SQLite transaction. Only a trusted
+      // host verifier receives this subject; reauthorize and recheck before commit.
+      const proof=structuredClone(await verifyConsumption({...structuredClone({principal,subject:prepared.subject,subjectHash:prepared.subjectHash}),signal}))
+      signal?.throwIfAborted()
+      const fresh=await identity(context,'DATA_BP')
+      signal?.throwIfAborted()
+      if(fresh.tenantId!==principal.tenantId||fresh.actorId!==principal.actorId)fail('FORBIDDEN')
+      return store.commitConsumptionVerification(fresh,command,proof)
     },
     async listConsumptionVerifications(context,request){
       requestFields(request,['demandId'])
@@ -266,7 +280,7 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       const p=await identity(context,'DATA_BP')
       requestFields(request,['demandId','issueId','evidenceId','commandId','idempotencyKey'])
       if(typeof verifier!=='function')fail('CAPABILITY_UNAVAILABLE')
-      return store.verifyIssueEvidence(p,structuredClone(request),verifier,signal)
+      return store.verifyIssueEvidence(p,structuredClone(request),verifier,signal,()=>identity(context,'DATA_BP'))
     },
     async listIssueEvidence(context,request) {
       requestFields(request,['demandId','issueId'])
