@@ -39,6 +39,17 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       if(d.bpId!==p.actorId)fail('FORBIDDEN')
       return store.resolvePublishedPort(p,{projectId:d.projectId,productRef:r.productRef,portId:r.portId,releaseHash:r.releaseHash},authorizeProductMetadata)
     },
+    async saveContractChangeCandidate(context,request){
+      requestFields(request,['commandId','idempotencyKey','candidateHash','baseHash','documentJson'])
+      requestFields(request.port,['demandId','portId','releaseHash'])
+      if(!Number.isSafeInteger(request.expectedRevision)||request.expectedRevision<1)fail('INVALID_INPUT')
+      const r=structuredClone(request)
+      return store.saveContractChangeCandidate(await identity(context,'DATA_BP'),r,authorizeProductMetadata)
+    },
+    async getContractChangeCandidate(context,request){
+      requestFields(request,['demandId','id'])
+      return store.getContractChangeCandidate(await identity(context,'DATA_BP'),structuredClone(request),authorizeProductMetadata)
+    },
     async discoverNativeProducts(context,request){
       requestFields(request,['projectId'])
       const r=structuredClone(request)
