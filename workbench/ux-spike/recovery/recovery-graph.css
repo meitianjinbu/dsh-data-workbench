@@ -9,3 +9,8 @@
 .dataos-recovery-graph .rg-label{display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere;text-align:left}
 .dataos-recovery-graph .rg-detail{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:54px;padding:8px 14px;border-top:1px solid var(--dataos-border)}
 .dataos-recovery-graph .react-flow__controls button{border-radius:0;padding:0}
+
+.dataos-recovery-graph .rg-list{padding:8px 14px;border-top:1px solid var(--dataos-border)}
+.dataos-recovery-graph .rg-list summary{cursor:pointer;color:var(--dataos-muted)}
+.dataos-recovery-graph .rg-list-items{display:flex;flex-wrap:wrap;gap:8px;padding-top:8px}
+.dataos-recovery-graph .rg-list-items button[aria-pressed=true]{border-color:var(--dataos-brand);background:var(--dataos-selected)}

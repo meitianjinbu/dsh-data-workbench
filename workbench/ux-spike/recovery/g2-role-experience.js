@@ -362,6 +362,63 @@ fxRoleText=function(){
  return g2OldRoleTextEvidence()+(s.role==='acceptance'||s.role==='ops'||s.role==='gov'?g2EvidencePanel():'');
 };
 
+
+/* G2-04 version evolution: retain previous release and its evidence as a
+ * historical fixture, then create an explicitly unapproved successor.
+ * This is not a production publishing service or a version policy. */
+function g2CanStartVersion(){
+ const c=fx.contract;
+ return g2CaseContext()&&s.role==='bp'&&!!c?.publication&&
+ c.publication.revision===c.revision&&c.publication.version===c.contract.version&&
+ c.reviewed===c.revision&&c.g2Review?.snapshot===g2ContractSnapshot(fx,fx.id)&&
+ g2ObservationCurrent(fx,fx.id)&&fx.knowledge&&fx.g2Knowledge?.implementation===fx.g2Proof?.implementation;
+}
+function g2NextVersion(){
+ const v=fx.contract?.contract.version;
+ const m=/^(\d+)\.(\d+)\.(\d+)$/.exec(v||'');
+ if(!m||!m.slice(1).every(x=>Number.isSafeInteger(Number(x))))return '';
+ const patch=Number(m[3])+1;
+ return Number.isSafeInteger(patch)?m[1]+'.'+m[2]+'.'+patch:'';
+}
+function g2StartVersion(){
+ if(!g2CanStartVersion())return notify('需 BP 和当前已发布版本的完整有效证据');
+ if(g2HasFieldDraft())return notify('先处理未保存草稿');
+ const next=g2NextVersion(),c=cs();
+ if(!next||c.product.version!==c.contract.version||(fx.g2Releases||[]).some(r=>r.version===next))return notify('版本不符合当前夹具的后继规则');
+ // Retain independent deep copies; never mutate the previous published data.
+ fx.g2Releases??=[];
+ if(fx.g2Releases.some(r=>r.version===c.contract.version))return notify('历史版本已存在，不能覆盖');
+ fx.g2Releases.push(structuredClone({version:c.contract.version,revision:c.revision,document:c,baseline:fx.g2Baseline,proof:fx.g2Proof,observation:fx.g2Observation,knowledge:fx.g2Knowledge,consumed:fx.consumed,states:fx.states,actual:fx.fixtureActual,fixture:true}));
+ const candidate=structuredClone(c);
+ candidate.revision++;candidate.product.version=next;candidate.contract.version=next;
+ candidate.product.outputPorts=candidate.product.outputPorts.map(p=>p.contractId===c.contract.id&&p.version===c.contract.version?{...p,version:next}:p);
+ candidate.reviewed=null;candidate.publication=null;candidate.g2Review=null;
+ candidate.events=['从已发布版本 '+c.contract.version+' 创建后继候选 '+next+'（夹具）'];
+ fx.contract=candidate;fx.agreement=false;fx.states={};fx.test=null;fx.fixtureActual=null;
+ fx.consumed=false;fx.observed=false;fx.knowledge=false;fx.g2Baseline=null;g2ClearProof();
+ csCheck=null;csProposal=null;csMessage='后继候选未审查；历史版本及证据保留。';
+ csView='life';fxLog('successor candidate [fixture]',c.contract.version+' → '+next);render();
+}
+function g2VersionHistory(){
+ const c=fx.contract;
+ if(!c)return '';
+ const history=(fx.g2Releases||[]).map((r,i)=>
+ '<div class="v4task"><div class="taskbody"><strong>'+esc(r.version)+'</strong><small>历史发布 · 修订 '+esc(r.revision)+' · 只读夹具</small></div>'+b('查看历史证据',"g2ReadRelease("+i+")")+'</div>').join('');
+ return '<section class="cs-detail" aria-label="契约版本历史"><strong>契约版本</strong><div class="v4task"><div class="taskbody"><strong>'+esc(c.contract.version)+'</strong><small>当前文档 · 修订 '+esc(c.revision)+'</small></div>'+tag(c.publication?'模拟发布':'候选')+'</div>'+
+ (g2CanStartVersion()&&g2NextVersion()?b('创建后继候选 '+esc(g2NextVersion()),'g2StartVersion()','primary'):'')+
+ history+'<small class="muted">版本规则为夹具示例；历史版本保留，不代表真实生产发布或流量切换。</small></section>';
+}
+function g2ReadRelease(index){
+ if(!g2CaseContext()||s.page!=='contractStudio')return;
+ const r=fx.g2Releases?.[index];if(!r)return;
+ modal('历史版本 '+esc(r.version),'<p>历史发布夹具 · 只读，不可作为当前候选证据。</p><div class="cs-detail"><strong>契约与产品</strong><pre class="cs-code">'+esc(JSON.stringify({product:r.document.product,contract:r.document.contract},null,2))+'</pre></div><div class="cs-detail"><strong>历史证据</strong><p>独立验证：'+esc(r.proof?.result||'无')+' · 消费：'+(r.consumed?'已确认':'未确认')+' · 观测：'+(r.observation?'已记录':'无')+' · 知识：'+(r.knowledge?'已记录':'无')+'</p></div>');
+}
+const g2StudioWithEvidence=views.contractStudio;
+views.contractStudio=function(){
+ const html=g2StudioWithEvidence();
+ return csView==='life'?html.replace('</main>',g2VersionHistory()+'</main>'):html;
+};
+
 const g2OldRender=render;
 render=function(){
  g2OldRender();

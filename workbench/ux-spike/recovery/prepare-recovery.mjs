@@ -13,11 +13,13 @@ window.dataosRecoveryGraph={
    const c=cs();
    return structuredClone({caseId:fx.id,revision:c.revision,product:c.product,contract:c.contract});
  },
- openContract(snapshot){
+ openContract(snapshot,portIndex){
    const current=this.read();
-   if(!current||!snapshot||current.caseId!==snapshot.caseId||current.revision!==snapshot.revision)return;
-   if(!current.product.outputPorts.some(p=>!p.deprecated&&p.contractId===current.contract.id&&p.version===current.contract.version))return;
-   csTab('schema');
+   if(!current||!snapshot||JSON.stringify(current)!==JSON.stringify(snapshot))return false;
+   const ports=current.product.outputPorts||[];
+   const bound=p=>!!p&&!p.deprecated&&p.contractId===current.contract.id&&p.version===current.contract.version;
+   if(portIndex===null? !ports.some(bound):!Number.isInteger(portIndex)||!bound(ports[portIndex]))return false;
+   csTab('schema');return true;
  }
 };
 

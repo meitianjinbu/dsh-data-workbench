@@ -328,3 +328,48 @@ test('G2 unsaved contract draft cannot validate or approve; real graph remains r
  await page.screenshot({path:'recovery-g2-version-evidence.png'});
  expect(errors).toEqual([]);
 });
+
+test('G2 successor preserves published fixture and requires fresh validation and business approval',async({page})=>{
+ const errors=await start(page);await seedG2Portfolio(page,'business');await role(page,'business');await page.evaluate(()=>recoveryProject('A03'));
+ await click(page,'确认可用');await role(page,'ops');await click(page,'模拟补救并核对观测');await role(page,'gov');await click(page,'确认适用范围');
+ await page.evaluate(()=>{csOpen();csTab('life')});await click(page,'模拟发布当前版本');
+ expect(await page.evaluate(()=>cs().publication.version)).toBe('1.0.0');
+ const prior=await page.evaluate(()=>JSON.stringify(cs()));
+ await role(page,'bp');await page.evaluate(()=>{csOpen();csTab('life')});
+ await click(page,'创建后继候选 1.0.1');
+ expect(await page.evaluate(()=>[cs().contract.version,cs().product.version,cs().product.outputPorts[0].version,cs().publication,fx.agreement,fx.test,fx.consumed,fx.observed,fx.knowledge])).toEqual(['1.0.1','1.0.1','1.0.1',null,false,null,false,false,false]);
+ expect(await page.evaluate(()=>JSON.stringify(fx.g2Releases[0].document))).toBe(prior);
+ const history=page.getByRole('region',{name:'契约版本历史'});
+ await expect(history).toContainText('1.0.0');await expect(history).toContainText('1.0.1');
+ await page.screenshot({path:'recovery-g2-contract-successor.png'});
+ await role(page,'business');await page.evaluate(()=>{go('fusion');fxConfirm()});
+ expect(await page.evaluate(()=>fx.agreement)).toBe(false);
+ await role(page,'bp');await page.evaluate(()=>{csOpen();csTab('check')});
+ await click(page,'运行夹具检查');await expect(page.getByRole('region',{name:'原生校验证据'})).toContainText('业务规则（夹具）PASS');
+ await click(page,'BP 确认候选');await click(page,'返回当前工作');await role(page,'business');await page.evaluate(()=>go('fusion'));await click(page,'确认承诺');
+ expect(await page.evaluate(()=>[fx.agreement,fx.test,cs().publication,JSON.stringify(fx.g2Releases[0].document)])).toEqual([true,null,null,prior]);
+ await page.evaluate(()=>{recoveryProject('A01');recoveryProject('A03')});
+ expect(await page.evaluate(()=>[cs().contract.version,fx.g2Releases.length,JSON.stringify(fx.g2Releases[0].document)])).toEqual(['1.0.1',1,prior]);
+ expect(errors).toEqual([]);
+});
+test('G2 graph refuses stale exact content and has keyboard-accessible relation list',async({page})=>{
+ const errors=await start(page);
+ await page.evaluate(()=>{recoveryProject('A01');fx.goal='测试目标';fx.route='extend';fx.answer='客户';fx.decision=true;render();switchRole('bp');csOpen();csTab('product')});
+ const graph=page.locator('.dataos-recovery-graph');await expect(graph.locator('.react-flow__node')).toHaveCount(3);
+ await graph.locator('.rg-list summary').click();
+ const list=graph.locator('.rg-list-items');
+ await list.getByRole('button',{name:/精确引用/}).focus();await page.keyboard.press('Enter');
+ await expect(graph.getByRole('button',{name:'查看契约结构'})).toBeVisible();
+ const before=await page.evaluate(()=>JSON.stringify(cs()));
+ await page.screenshot({path:'recovery-g2-graph-keyboard.png'});
+ await graph.getByRole('button',{name:'查看契约结构'}).click();
+ expect(await page.evaluate(()=>JSON.stringify(cs()))).toBe(before);
+ await click(page,'产品 / 端口');
+ expect(await page.evaluate(()=>{const snapshot=window.dataosRecoveryGraph.read();cs().contract.schema[0].properties[1].description='changed same revision';return window.dataosRecoveryGraph.openContract(snapshot,0)})).toBe(false);
+ expect(await page.evaluate(()=>csView)).toBe('product');
+ await page.evaluate(()=>{cs().product.outputPorts[0].version='bad-version';render()});
+ await expect(graph.locator('.react-flow__edge')).toHaveCount(1);
+ await graph.locator('.rg-list summary').click();await graph.locator('.rg-list-items').getByRole('button',{name:/未解析/}).click();
+ await expect(graph.getByRole('button',{name:'查看契约结构'})).toHaveCount(0);
+ expect(errors).toEqual([]);
+});

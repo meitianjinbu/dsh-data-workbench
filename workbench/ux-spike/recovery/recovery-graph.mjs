@@ -19,8 +19,12 @@ function Graph({snapshot,openContract}){
  return h('section',{'aria-label':'产品与契约关系',className:'rg-section'},
  h('header',{className:'rg-heading'},h('strong',null,'产品与契约关系'),h('small',null,'声明引用 · 模拟项目，非运行血缘')),
  h('div',{className:'rg-canvas'},h(ReactFlow,{nodes,edges,fitView:true,fitViewOptions:{padding:.12},minZoom:.3,maxZoom:1.6,nodesDraggable:false,nodesConnectable:false,deleteKeyCode:null,onNodeClick:(_,n)=>setSelection(n.id),onNodeDoubleClick:(_,n)=>setSelection(n.id)},h(Background,{gap:20,size:1}),h(Controls,{showInteractive:false}))),
+ h('details',{className:'rg-list'},h('summary',null,'关系清单 · 键盘与窄屏替代视图'),
+  h('div',{className:'rg-list-items'},h('button',{'aria-pressed':selection==='product',onClick:()=>setSelection('product')},product.name??product.id),
+   ...ports.map((p,i)=>h('button',{key:p.id??i,'aria-pressed':selection==='port:'+i,onClick:()=>setSelection('port:'+i)},(p.name??p.id)+' · '+(bound(p)?'精确引用':'未解析'))),
+   h('button',{'aria-pressed':selection==='contract',onClick:()=>setSelection('contract')},contract.id+' · '+contract.version))),
  h('div',{className:'rg-detail'},h('span',null,selectedPort?selectedPort.name+' · '+(bound(selectedPort)?'契约引用已匹配':'无可用契约引用'):selection==='contract'?contract.id+' · '+contract.version:selection==='product'?product.id+' · '+product.version:'选择节点查看引用关系'),
- canOpen?h('button',{className:'primary',onClick:()=>queueMicrotask(()=>openContract(snapshot))},'查看契约结构'):null));
+ canOpen?h('button',{className:'primary',onClick:()=>queueMicrotask(()=>openContract(snapshot,selection==='contract'?null:Number(selection.slice(5))))},'查看契约结构'):null));
 }
 let root=null;
 function unmount(){if(root){root.unmount();root=null;}}
