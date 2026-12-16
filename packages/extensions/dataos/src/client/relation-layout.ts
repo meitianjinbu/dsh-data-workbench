@@ -4,6 +4,10 @@ import type {RelationGraph} from './declared-graph-slice.ts'
 export type RelationDirection='RIGHT'|'DOWN'
 export type RelationPositions=Record<string,{x:number;y:number}>
 export const relationNodeWidth=216,relationNodeHeight=76
+/** Use measured canvas room, not window width; explicit user choice wins. */
+export function preferredRelationDirection(width:number,manual?:RelationDirection):RelationDirection{
+ return manual??(Number.isFinite(width)&&width>0&&width<560?'DOWN':'RIGHT')
+}
 /** Reject malformed/partial layout rather than applying coordinates to a different object set. */
 export function validatedPositions(graph:RelationGraph,children:readonly {id:string;x?:number;y?:number}[]):RelationPositions{
  const expected=new Set(graph.nodes.map(n=>n.id))

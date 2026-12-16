@@ -21,9 +21,13 @@ export function DeclaredRelations({port,view,canLocate,onLocate,workspace=false}
   const [mode,setMode]=useState<'canvas'|'list'>('canvas')
   const visibleFields=useMemo(()=>matches.slice(current*pageSize,(current+1)*pageSize),[matches,current])
   const visibleGraph=useMemo(()=>declaredGraphSlice(graph,visibleFields.map(node=>node.id)),[graph,visibleFields])
+  const fieldFilter=<div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
+      <Input aria-label="关系字段搜索" placeholder="搜索关系中的字段" value={query} onChange={event=>{setQuery(event.currentTarget.value);setPage(0)}}/>
+      <Tag tone="neutral">{matches.length} 个字段</Tag>
+    </div>
   return <section aria-label="已发布声明关系" style={{display:'flex',flexDirection:'column',gap:10,minWidth:0,...(workspace?{flex:'1 0 auto',minHeight:'min-content'}:{})}}>
     <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}><Tag tone="info">DECLARED</Tag><span>已发布声明关系</span><Tag>{graph.nodes.length} 对象 · {graph.edges.length} 关系</Tag></div>
-    <small>来自已验证的发布版本，不代表运行血缘、实际影响范围或数据访问授权。</small>
+    <small>{workspace?'声明关系 · 非运行血缘 · 不授予访问权限':'来自已验证的发布版本，不代表运行血缘、实际影响范围或数据访问授权。'}</small>
     <div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Button size="sm" variant={mode==='canvas'?'outline':'ghost'} aria-pressed={mode==='canvas'} onClick={()=>setMode('canvas')}>画布</Button><Button size="sm" variant={mode==='list'?'outline':'ghost'} aria-pressed={mode==='list'} onClick={()=>setMode('list')}>清单</Button></div>
     {mode==='list'&&<div role="group" aria-label="产品到契约关系" style={{display:'grid',justifyItems:'stretch',gap:0,maxWidth:560,margin:'0 auto',width:'100%'}}>
       {roots.map((node,i)=><div key={node.id} style={{display:'grid',justifyItems:'stretch'}}>
@@ -34,10 +38,7 @@ export function DeclaredRelations({port,view,canLocate,onLocate,workspace=false}
       </div>)}
       <div style={{textAlign:'center',padding:'8px 0'}}><small>DECLARES_FIELD</small><div aria-hidden="true">↓</div></div>
     </div>}
-    <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
-      <Input aria-label="关系字段搜索" placeholder="搜索关系中的字段" value={query} onChange={event=>{setQuery(event.currentTarget.value);setPage(0)}}/>
-      <Tag tone="neutral">{matches.length} 个字段</Tag>
-    </div>
+    {(!workspace||mode==='list')&&fieldFilter}
     {mode==='canvas'?<RelationCanvas graph={visibleGraph} canLocate={canLocate} onLocate={onLocate} workspace={workspace}/>:<div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(180px,100%),1fr))',gap:8}}>
       {visibleFields.map(node=>{
         const pointer=node.pointer
@@ -48,6 +49,7 @@ export function DeclaredRelations({port,view,canLocate,onLocate,workspace=false}
         </div>
       })}
     </div>}
+    {workspace&&mode==='canvas'&&fieldFilter}
     {!matches.length && <p role="status">没有匹配的已发布字段。</p>}
     {matches.length>0 && <div aria-label="关系字段分页" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:6}}>
       <Button size="sm" disabled={current===0} onClick={()=>setPage(current-1)}>上一页</Button><span>{current+1} / {pages}</span><Button size="sm" disabled={current+1>=pages} onClick={()=>setPage(current+1)}>下一页</Button>

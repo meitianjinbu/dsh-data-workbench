@@ -73,7 +73,7 @@ function PortBody({ useTabInfo, useResource, sessionId, inputActions, validate, 
     try { run(); return true } catch { return false }
   }
   if (relationsOnly) return <section style={{padding:12,height:'100%',minHeight:0,boxSizing:'border-box',display:'flex',flexDirection:'column',gap:8,overflow:'auto'}}>
-    <WorkScopeLine work={work} sessionId={sessionId} demandId={port.demandId}/>
+    <details style={{flex:'0 0 auto',overflowWrap:'anywhere'}}><summary>{matchesWorkDemand(work,sessionId,demandId)&&work?'项目 '+work.projectId+' · r'+work.revision:'工作归属待确认'} · 工作情境</summary><WorkScopeLine work={work} sessionId={sessionId} demandId={port.demandId}/></details>
     <DeclaredRelations key={JSON.stringify([sessionId,address,view.contractRef.contentHash])} workspace port={port} view={view} canLocate={()=>tab.visible && !tab.signal.aborted} onLocate={pointer=>{liveAction(()=>sidebar.openResourceIn(sessionId,address,{kind:contractKind,paneId:panel.id,preferNewPane:true,params:{dataosField:pointer,baseHash:view.contractRef.contentHash}}))}}/>
   </section>
   const navigationField = resolveFieldNavigation(tab.navigation.params, view.contractRef.contentHash, view.contract)

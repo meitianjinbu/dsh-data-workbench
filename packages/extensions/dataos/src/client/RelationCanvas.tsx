@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {ReactFlow,Background,Controls,MiniMap,Handle,Position,type Node,type Edge,type NodeProps,type ReactFlowInstance} from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import {layoutDeclaredGraph,relationNodeWidth,relationNodeHeight,type RelationDirection,type RelationPositions} from './relation-layout.ts'
+import {layoutDeclaredGraph,relationNodeWidth,relationNodeHeight,preferredRelationDirection,type RelationDirection,type RelationPositions} from './relation-layout.ts'
 import {Button,Tag} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {declaredTrace,type RelationGraph} from './declared-graph-slice.ts'
 import type {RelationNode} from './relation-projection.ts'
@@ -26,7 +26,10 @@ export function RelationCanvas({graph,canLocate,onLocate,workspace=false}:{
  graph:RelationGraph;canLocate:(pointer:string)=>boolean;onLocate:(pointer:string)=>void;workspace?:boolean
 }){
  const [selected,setSelected]=useState<string>()
- const [direction,setDirection]=useState<RelationDirection>('RIGHT')
+ const [manualDirection,setManualDirection]=useState<RelationDirection>()
+ const [canvasSize,setCanvasSize]=useState({width:0,height:0})
+ const canvasHost=useRef<HTMLDivElement|null>(null)
+ const direction=preferredRelationDirection(canvasSize.width,manualDirection)
  const [retry,setRetry]=useState(0)
  const [layout,setLayout]=useState<{graph:RelationGraph;direction:RelationDirection;retry:number;positions?:RelationPositions;failed?:true}>()
  const settled=layout?.graph===graph&&layout.direction===direction&&layout.retry===retry?layout:undefined
@@ -52,22 +55,34 @@ export function RelationCanvas({graph,canLocate,onLocate,workspace=false}:{
   if(!positions)return
   const frame=requestAnimationFrame(()=>{void instance.current?.fitView({padding:.18,duration:0})})
   return()=>cancelAnimationFrame(frame)
- },[positions])
- const pointer=current?.pointer
- return <section aria-label="声明关系画布" style={{display:'flex',flexDirection:'column',gap:8,minWidth:0,...(workspace?{flex:'1 0 auto',minHeight:'min-content'}:{})}}>
-   <div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}>
-    <Button size="sm" variant="outline" aria-pressed={direction==='DOWN'} onClick={()=>setDirection(v=>v==='RIGHT'?'DOWN':'RIGHT')}>{direction==='RIGHT'?'纵向布局':'横向布局'}</Button>
+ },[positions,canvasSize.width,canvasSize.height])
+ const controls=<div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}>
+    <Button size="sm" variant="outline" aria-pressed={direction==='DOWN'} onClick={()=>setManualDirection(direction==='RIGHT'?'DOWN':'RIGHT')}>{direction==='RIGHT'?'纵向布局':'横向布局'}</Button>
+    {manualDirection!==undefined&&<Button size="sm" variant="ghost" onClick={()=>setManualDirection(undefined)}>自动布局方向</Button>}
     {layoutState==='failed'&&<Button size="sm" variant="outline" onClick={()=>setRetry(v=>v+1)}>重试自动布局</Button>}
     <Button size="sm" variant="ghost" onClick={()=>void instance.current?.fitView({padding:.18,duration:180})}>适应画布</Button>
     <Button size="sm" variant="ghost" aria-pressed={minimap} onClick={()=>setMinimap(v=>!v)}>缩略图</Button>
     <Button size="sm" variant="ghost" disabled={!current} onClick={()=>setSelected(undefined)}>清除选择</Button>
     <small role="status">{layoutState==='running'?'正在计算布局':layoutState==='failed'?'布局不可用，保留原布局':'声明关系 · 非运行血缘'}</small>
    </div>
-   <div style={{...(workspace?{flex:'1 0 280px',minHeight:280}:{height:460,minHeight:300}),width:'100%',minWidth:0,border:'1px solid var(--dsw-alias-border-l2)',borderRadius:10,overflow:'hidden'}}>
+ const pointer=current?.pointer
+ useEffect(()=>{
+  const host=canvasHost.current
+  if(!host)return
+  const measure=()=>{const {width,height}=host.getBoundingClientRect();if(width>0&&height>0)setCanvasSize(prev=>prev.width===width&&prev.height===height?prev:{width,height})}
+  measure()
+  if(typeof ResizeObserver==='undefined')return
+  const observer=new ResizeObserver(measure);observer.observe(host)
+  return()=>observer.disconnect()
+ },[])
+ return <section aria-label="声明关系画布" data-dataos-relation-direction={direction} style={{display:'flex',flexDirection:'column',gap:8,minWidth:0,...(workspace?{flex:'1 0 auto',minHeight:'min-content'}:{})}}>
+   {!workspace&&controls}
+   <div ref={canvasHost} style={{...(workspace?{flex:'1 0 280px',minHeight:280}:{height:460,minHeight:300}),width:'100%',minWidth:0,border:'1px solid var(--dsw-alias-border-l2)',borderRadius:10,overflow:'hidden'}}>
     <ReactFlow<CanvasNode,Edge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} onInit={flow=>{instance.current=flow}} onNodeClick={(_,node)=>setSelected(node.id)} onSelectionChange={({nodes:selection})=>{if(selection.length===1)setSelected(selection[0]?.id)}} onPaneClick={()=>setSelected(undefined)} nodesDraggable={false} nodesConnectable={false} elementsSelectable multiSelectionKeyCode={null} deleteKeyCode={null} fitView minZoom={.15} maxZoom={2} proOptions={{hideAttribution:false}}>
      <Background/><Controls showInteractive={false}/>{minimap&&<MiniMap pannable zoomable/>}
     </ReactFlow>
    </div>
+   {workspace&&controls}
    {current&&<div style={{display:'grid',gap:5,overflowWrap:'anywhere'}}><div><Tag>{names[current.kind]}</Tag></div><strong>{current.label}</strong><small>高亮为当前声明路径；实际消费影响尚无证据。</small>{pointer!==undefined&&<><code>{pointer}</code><div><Button size="sm" variant="primary" disabled={!canLocate(pointer)} onClick={()=>{if(canLocate(pointer))onLocate(pointer)}}>定位契约字段</Button></div></>}</div>}
  </section>
 }

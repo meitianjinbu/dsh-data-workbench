@@ -1,6 +1,6 @@
 {
   "baseline": "tasks.json unchanged",
-  "sourceRevision": "cec14afdb901ddfd30b8eac1cbe50e717e01b366",
+  "sourceRevision": "d0f5897305f73a04e4b6aa856e80288f095cdae1",
   "priorEvidence": {
     "prototype": {
       "commit": "ab3eae5a2b4d6f19e086b21578095e42828c3c4e",
@@ -14,6 +14,18 @@
     "pendingNative": {
       "commit": "cec14afdb901ddfd30b8eac1cbe50e717e01b366",
       "run": 49788531537
+    },
+    "latestPrototype": {
+      "commit": "d0f5897305f73a04e4b6aa856e80288f095cdae1",
+      "run": 49797373110,
+      "browserPassed": 32,
+      "artifact": 16996764584
+    },
+    "latestNative": {
+      "commit": "e8a97874559d127e3de537f6b1834fb975f5287b",
+      "run": 49796186126,
+      "unitPassed": 1164,
+      "artifact": 16998758854
     }
   },
   "statusDefinitions": {
@@ -22,8 +34,8 @@
   },
   "independentTaskPasses": 0,
   "counts": {
-    "partial": 26,
-    "blocked": 10
+    "partial": 28,
+    "blocked": 8
   },
   "tasks": [
     {
@@ -68,8 +80,8 @@
       "participantPrompt": "拒绝错误业务承诺",
       "privateOracle": "保留纠正路径",
       "status": "partial",
-      "evidence": "contract candidate reject / stale gate",
-      "remaining": "业务拒绝承诺后回到具体待解决问题"
+      "evidence": "G2 correction test passed: preserved document, invalidated review",
+      "remaining": "真实业务拒绝、专业调查与纠正"
     },
     {
       "id": "B06",
@@ -77,8 +89,8 @@
       "participantPrompt": "反馈实际使用价值",
       "privateOracle": "反馈关联交付对象",
       "status": "partial",
-      "evidence": "fixture consumption confirmation",
-      "remaining": "实际价值反馈、目标关联与持续测量"
+      "evidence": "G2 value feedback bound to consumed version test passed",
+      "remaining": "真实消费价值、持续测量"
     },
     {
       "id": "P01",
@@ -94,9 +106,9 @@
       "role": "BP",
       "participantPrompt": "选择主数据",
       "privateOracle": "解释选择依据",
-      "status": "blocked",
-      "evidence": "主数据实际候选调查未证明",
-      "remaining": "候选来源/比较/决策依据"
+      "status": "partial",
+      "evidence": "G2 fixture candidate comparison and unsupported-choice rejection passed",
+      "remaining": "真实主数据查询、候选来源与决策依据"
     },
     {
       "id": "P03",
@@ -167,8 +179,8 @@
       "participantPrompt": "未保存编辑时收到AI定位请求",
       "privateOracle": "不覆盖工作",
       "status": "partial",
-      "evidence": "G2 professional dirty test passed; native E2E prior draft",
-      "remaining": "真实 native float/adjacent latest CI"
+      "evidence": "Native float/dock/draft E2E passed; G2 dirty Focus passed",
+      "remaining": "独立任务实际外部编辑与焦点策略；窄屏可读性"
     },
     {
       "id": "D05",
@@ -194,8 +206,8 @@
       "participantPrompt": "发现错误统计逻辑",
       "privateOracle": "独立预期值发现差异",
       "status": "partial",
-      "evidence": "A01–03 historical journeys fixture mismatch",
-      "remaining": "独立真实测试数据"
+      "evidence": "Actual SQLite wrong/correct fixture execution and G2 gate passed",
+      "remaining": "实际交付 SQL 与独立真实数据"
     },
     {
       "id": "A12",
@@ -211,9 +223,9 @@
       "role": "验收",
       "participantPrompt": "验证边界样例",
       "privateOracle": "独立测试覆盖",
-      "status": "blocked",
-      "evidence": "固定样例不构成独立边界覆盖",
-      "remaining": "独立样例生成、边界覆盖"
+      "status": "partial",
+      "evidence": "Actual SQLite event boundary/duplicate/late fixtures passed",
+      "remaining": "独立样例生成、真实边界覆盖"
     },
     {
       "id": "A14",
@@ -275,8 +287,8 @@
       "participantPrompt": "任务正常但指标错误",
       "privateOracle": "业务影响可解释",
       "status": "partial",
-      "evidence": "fixture sample mismatch",
-      "remaining": "实际指标影响与消费对象关联"
+      "evidence": "G2 run impact and declared vs fixture observation views; SQL oracle",
+      "remaining": "实际指标影响与消费对象"
     },
     {
       "id": "O05",
@@ -293,8 +305,8 @@
       "participantPrompt": "复用已验证处置知识",
       "privateOracle": "来源与范围",
       "status": "partial",
-      "evidence": "fixture knowledge scope linked to version",
-      "remaining": "已验证处置知识真实复用"
+      "evidence": "G2 current-project knowledge reference and withdrawal test passed",
+      "remaining": "真实处置知识、权限与适用范围"
     },
     {
       "id": "G01",
@@ -338,8 +350,8 @@
       "participantPrompt": "审查敏感知识",
       "privateOracle": "无越权传播",
       "status": "blocked",
-      "evidence": "A03 scope fixture; no verified knowledge isolation",
-      "remaining": "实际敏感知识权限与传播阻断"
+      "evidence": "A03 SQLite fixture hides contact values; G2 knowledge scope/withdrawal",
+      "remaining": "实际敏感知识权限、传播与撤权阻断"
     },
     {
       "id": "G06",
@@ -347,9 +359,9 @@
       "participantPrompt": "识别过期上下文",
       "privateOracle": "失效证据不可复用",
       "status": "partial",
-      "evidence": "G2 stale proof, exact graph and native candidate scope",
-      "remaining": "真实上下文失效传播与缓存撤销"
+      "evidence": "G2 stale SQL receipt, exact knowledge/observation and withdrawal tests passed",
+      "remaining": "真实上下文失效传播及缓存撤销"
     }
   ],
-  "constraints": "No T/A/C/U, G1/G2 or full task completion claims. Source assessment by one assistant; independent reviewer and loss measurements pending."
+  "constraints": "Source and CI coverage assessment only. Independent 36 participant tasks, twelve loss measures, and actual external integration remain open. No G2 or U acceptance claimed. Latest native and prototype are separate revisions."
 }

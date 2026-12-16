@@ -188,9 +188,23 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    // A default small float must offer real canvas area and a reachable control,
    // not merely an attached graph under overflowing zero-height flex boxes.
    await expect.poll(async()=>Math.round((await floatCanvas.locator('.react-flow').boundingBox())?.height??0)).toBeGreaterThanOrEqual(280)
+   // Check the actual clipped viewport, not just the graph's intrinsic box.
+   await expect.poll(()=>floatCanvas.locator('.react-flow').evaluate(el=>{
+    const graph=el.getBoundingClientRect(),host=el.closest('[data-dockkit-float]')?.getBoundingClientRect()
+    return host?Math.max(0,Math.min(graph.bottom,host.bottom)-Math.max(graph.top,host.top)):0
+   }),{timeout:20_000}).toBeGreaterThanOrEqual(80)
+   await expect.poll(()=>floatCanvas.getAttribute('data-dataos-relation-direction')).toBe('DOWN')
+   await capture('02a-native-float-dirty-1440')
    await floatCanvas.getByRole('button',{name:'适应画布',exact:true}).click()
    expect(await editor.inputValue()).toBe(unsaved)
-   await capture('02a-native-float-dirty-1440')
+   const grip=await float.locator('[data-dockkit-float-resize]').boundingBox()
+   if(!grip)throw Error('Native float resize handle missing')
+   await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2)
+   await page.mouse.down();await page.mouse.move(grip.x+grip.width/2+320,grip.y+grip.height/2+300,{steps:12});await page.mouse.up()
+   await expect.poll(()=>floatCanvas.getAttribute('data-dataos-relation-direction'),{timeout:20_000}).toBe('RIGHT')
+   await floatCanvas.getByRole('button',{name:'适应画布',exact:true}).click()
+   await capture('02b-native-float-resized-1440')
+   expect(await editor.inputValue()).toBe(unsaved)
    await float.locator('[data-dockkit-float-dock]').click()
    await expect.poll(()=>float.count(),{timeout:20_000}).toBe(0)
    // The tool card reveals the same contract occurrence; the unsaved editor survives.
