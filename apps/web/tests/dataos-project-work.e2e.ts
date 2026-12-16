@@ -44,7 +44,7 @@ function portHistory(text:string,args:string,result:string):string{
 }
 
 it('loads real DataOS Web package, resumes assigned work, opens contract, restores candidate and withdraws revoked scope',async()=>{
- const scaffold=await launchWebScaffold({extraInstallAnchors:[manifest]})
+ const scaffold=await launchWebScaffold({extraInstallAnchors:[manifest],extraOverlayPath:fileURLToPath(new URL('./sidebar-browser.overlay.yml',import.meta.url))})
  onTestFinished(()=>scaffold.close())
  const path=join(scaffold.harnessHome,'dataos-browser.sqlite')
  seedFixtureNativeProducts(path)
@@ -134,6 +134,8 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
   const page=await newEnglishPage(browser)
   await page.context().addCookies([{name:fixtureCookie,value:fixtureMarker,url:new URL(scaffold.baseUrl).origin,httpOnly:true,sameSite:'Strict'}])
   await page.setViewportSize({width:1440,height:900})
+  // Isolated HTTPS fixture: proves the native Browser carrier, not external enterprise SSO or actual platform operations.
+  await page.route('https://browser.test/dataos-console',route=>route.fulfill({contentType:'text/html',body:'<h1>DataOS isolated professional console</h1><p>HTTPS test fixture</p>'}))
   const console=watchConsole(page)
   try{
    await page.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
@@ -177,6 +179,15 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await contract.getByText('未保存候选修改',{exact:true}).first().waitFor()
    expect(await contract.getByRole('button',{name:'恢复并审阅'}).isDisabled()).toBe(true)
    const unsaved=await editor.inputValue()
+   // Use the shipped DockKit surface and explicit float destination, not DOM-injected panes.
+   const float=page.locator('[data-sidebar-right-session]:not([hidden]) [data-dockkit-float]').filter({has:page.getByRole('region',{name:'已发布声明关系'})})
+   await contract.getByRole('button',{name:'浮动查看关系',exact:true}).click()
+   await float.getByRole('region',{name:'声明关系画布'}).waitFor({timeout:20_000})
+   expect(await editor.inputValue()).toBe(unsaved)
+   await capture('02a-native-float-dirty-1440')
+   await float.locator('[data-dockkit-float-dock]').click()
+   await expect.poll(()=>float.count(),{timeout:20_000}).toBe(0)
+   // The tool card reveals the same contract occurrence; the unsaved editor survives.
    await investigation.getByRole('button',{name:'打开契约工作区'}).click()
    await contract.getByRole('button',{name:'查看建议位置'}).waitFor()
    expect(await editor.inputValue()).toBe(unsaved)
@@ -187,6 +198,33 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await contract.getByRole('button',{name:'关系与影响',exact:true}).click()
    await contract.getByRole('region',{name:'声明关系画布'}).waitFor({timeout:20_000})
    await capture('03-relations-1440')
+   // At ample width the explicit adjacent action must use actual DockKit panes.
+   // Fullscreen is the native room policy; no parallel layout store.
+   await page.setViewportSize({width:1920,height:1080})
+   const column=page.locator('[data-rightbar-col]')
+   await column.locator('[data-sidebar-right-mode="fullscreen"]').click()
+   await contract.getByRole('button',{name:'浮动查看关系',exact:true}).click()
+   await float.getByRole('region',{name:'声明关系画布'}).waitFor({timeout:20_000})
+   // Closing only the relation occurrence leaves the contract draft untouched.
+   await float.getByRole('button',{name:'Close',exact:true}).first().click()
+   await expect.poll(()=>float.count(),{timeout:20_000}).toBe(0)
+   await contract.getByRole('button',{name:'并排查看关系',exact:true}).click()
+   await expect.poll(()=>column.locator('[data-dockkit-pane][data-dockkit-column="1"]:visible').count(),{timeout:20_000}).toBeGreaterThan(0)
+   await page.getByRole('region',{name:'已发布声明关系'}).filter({visible:true}).last().waitFor({timeout:20_000})
+   await capture('03a-native-adjacent-1920')
+   // Manual external platform launch uses the shipped Browser plugin and its sandbox.
+   await contract.getByRole('button',{name:'打开专业平台',exact:true}).click()
+   await contract.getByRole('button',{name:'Flink',exact:true}).click()
+   await contract.getByLabel('Flink 控制台地址').fill('https://browser.test/dataos-console')
+   await contract.getByRole('button',{name:'在原生浏览器中打开',exact:true}).click()
+   const browserFrame=column.locator('[data-sidebar-browser-frame]:visible')
+   await browserFrame.waitFor({timeout:20_000})
+   expect(await browserFrame.getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox')
+   await browserFrame.contentFrame().getByRole('heading',{name:'DataOS isolated professional console'}).waitFor({timeout:20_000})
+   await capture('03b-native-browser-1920')
+   await column.locator('[data-sidebar-right-mode="push"]').click()
+   await investigation.getByRole('button',{name:'打开契约工作区'}).click()
+   await contract.waitFor({timeout:20_000})
    for(const [width,height] of [[1366,768],[1920,1080]] as const){
     await page.setViewportSize({width,height})
     await capture('04-relations-'+width)
