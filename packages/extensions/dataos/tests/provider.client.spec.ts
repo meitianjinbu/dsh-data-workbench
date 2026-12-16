@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { RemoteStreamHandle } from '@deepseek-ai/dsh-typert-protocol'
-import type { PortFrame } from '../src/types.ts'
+import type { PortFrame, PortRequest } from '../src/types.ts'
 import { portProvider } from '../src/client/provider.ts'
 
 const address = 'dsh-resource://dataos-port/d1/sales/p1/v1/' + 'a'.repeat(64) + '/out/' + 'b'.repeat(64)
@@ -16,7 +16,7 @@ async function collect(provider: ReturnType<typeof portProvider>, target = addre
 }
 describe('DataOS native Client resource provider', () => {
   it('clears a frame when the trusted stream ends without retaining stale metadata', async () => {
-    const provider = portProvider({ followPort: (query) => {
+    const provider = portProvider({ followPort: (query: PortRequest) => {
       expect(query.demandId).toBe('d1')
       expect(query.productRef.domainId).toBe('sales')
       return handle((async function* () { yield available })())
