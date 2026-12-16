@@ -10,7 +10,14 @@ import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { parsePortAddress } from './address.ts'
 import { portProvider } from './provider.ts'
 import { decodePortView, type PortView } from './contract-view.ts'
+import { resolveFieldNavigation, type FieldNavigationParams } from './edit-history.ts'
 import { ContractWorkspace } from './ContractWorkspace.tsx'
+
+declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
+  interface SidebarRightResourceParamsMap {
+    'dataos-port': FieldNavigationParams
+  }
+}
 
 const id = '@deepseek-ai/dsh-dataos/published-port'
 export const inject = ['resources', 'remote', 'remote.dataos', 'slots', 'sidebarRightTabs']
@@ -24,7 +31,7 @@ function PortBody({ useTabInfo, useResource, validate, revision, save, recover }
   const state = useResource<'dataos-port'>(tab.contentId)
   const frame = state.status === 'live' && state.value?.status === 'available' ? state.value : undefined
   const address = tab.contentId
-  const [verified, setVerified] = useState<{ address: string; json: string; view: PortView | undefined }>()
+  const [verified, setVerified] = useState<{ address: string; frame: Extract<import('../types.ts').PortFrame, {status: 'available'}>; view: PortView | undefined }>()
   useEffect(() => {
     let active = true
     const request = parsePortAddress(address)
@@ -32,17 +39,19 @@ function PortBody({ useTabInfo, useResource, validate, revision, save, recover }
     if (frame && request) {
       const json = frame.viewJson
       void decodePortView(json, request).then(view => {
-        if (active) setVerified({ address, json, view })
+        if (active) setVerified({ address, frame, view })
       })
     }
     return () => { active = false }
   }, [address, frame])
   if (!frame) return <p role="status">{state.status === 'loading' ? '正在读取授权资源…' : '资源不可用'}</p>
-  if (!verified || verified.address !== address || verified.json !== frame.viewJson) return <p role="status">正在验证契约版本…</p>
+  if (!verified || verified.address !== address || verified.frame !== frame) return <p role="status">正在验证契约版本…</p>
   if (!verified.view) return <p role="alert">资源完整性验证失败</p>
   const port = parsePortAddress(address)
   if (!port) return <p role="alert">资源地址不可用</p>
-  return <ContractWorkspace key={address + ':' + verified.view.contractRef.contentHash} view={verified.view} port={port} revision={signal => revision(port, signal)} save={save} recover={(id, signal) => recover({ port, id, baseHash: verified.view!.contractRef.contentHash }, signal)} validate={(documentJson, signal) => validate({ port, baseHash: verified.view!.contractRef.contentHash, documentJson }, signal)} />
+  const view = verified.view
+  const navigationField = resolveFieldNavigation(tab.navigation.params, view.contractRef.contentHash, view.contract)
+  return <ContractWorkspace navigationField={navigationField} navigationRevision={tab.navigation.revision} key={address + ':' + verified.view.contractRef.contentHash} view={view} port={port} revision={signal => revision(port, signal)} save={save} recover={(id, signal) => recover({ port, id, baseHash: view.contractRef.contentHash }, signal)} validate={(documentJson, signal) => validate({ port, baseHash: view.contractRef.contentHash, documentJson }, signal)} />
 }
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.resources.register(portProvider(ctx.remote.dataos)), 'dataos: native port provider')
