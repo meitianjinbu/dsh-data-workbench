@@ -165,7 +165,9 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await analysisHome.getByText('客户与合同统计粒度如何对齐？',{exact:true}).waitFor()
    await capture('01c-native-demand-analysis-home')
    const resumeAnalysis=analysisHome.getByRole('button',{name:'返回原生协作会话'})
-   await resumeAnalysis.scrollIntoViewIfNeeded()
+   // At the 1440x900 baseline, the selected investigation's primary action
+   // must be usable before scrolling the list or the details.
+   await expect.poll(async()=>{const r=await resumeAnalysis.boundingBox(),v=page.viewportSize();return !!r&&!!v&&r.y>=0&&r.y+r.height<=v.height&&r.x>=0&&r.x+r.width<=v.width},{timeout:20_000}).toBe(true)
    await capture('01c2-native-demand-analysis-home-action')
    await resumeAnalysis.click()
    // Native settled Turns fold their process by default. Exercise the same
