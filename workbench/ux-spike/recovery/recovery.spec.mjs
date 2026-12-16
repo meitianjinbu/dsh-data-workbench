@@ -161,3 +161,68 @@ test('G2 acceptance negative paths: wrong role, failed result, case isolation',a
  expect(await page.evaluate(()=>fx.test)).toBe('FAIL');
  expect(errors).toEqual([]);
 });
+
+async function seedG2Portfolio(page,roleName){
+ await page.evaluate(roleName=>{
+  // Same deterministic input for baseline/candidate. Not participant oracle
+  // or a claim of actual enterprise assignment.
+  recovery.cases={};
+  for(const id of ['A01','A02','A03']){
+   const c=fusionCases[id],state={...fusionSeed(),id,goal:c.goal,route:'extend',answer:c.options[0],questionOpen:false};
+   if(id==='A02'||id==='A03'){
+    Object.assign(state,{decision:true,feas:true,agreement:true,states:Object.fromEntries(c.components.map(([k])=>[k,'通过'])),fixtureActual:c.expected});
+   }
+   if(id==='A03'){state.test='PASS';state.consumed=roleName!=='business';}
+   recovery.cases[id]=state;
+  }
+  Object.assign(s,{submitted:true,baseline:true,test:'pass',approved:true,incident:'resolved',knowledge:'candidate'});
+  recovery.project='renewal';recoverySave();save();render();
+ },roleName);
+}
+const g2ExpectedAction={
+ business:'确认业务结果',bp:'审查证据与专业判断',dev:'并行可行性调查',
+ acceptance:'独立验证交付结果',ops:'运行履约调查',gov:'知识候选审查'
+};
+for(const [width,height] of g2Viewports){
+ test('G2 populated role journey screenshots '+width,async({page})=>{
+  await page.setViewportSize({width,height});
+  for(const mode of ['baseline','candidate']){
+   await page.goto(url+(mode==='baseline'?'?g2-baseline=1':''));
+   for(const r of g2Roles.filter(r=>mode!=='baseline'||r!=='acceptance')){
+    await seedG2Portfolio(page,r);await role(page,r);
+    await page.locator('#nav').getByRole('button',{name:'我的工作',exact:false}).first().click();
+    if(mode==='candidate'){
+     const queue=page.getByRole('region',{name:'待我处理',exact:true});
+     await expect(queue.getByText(g2ExpectedAction[r],{exact:true})).toBeVisible();
+     await expect(page.locator('[data-g2-home] .recovery-case-list')).toHaveCount(0);
+     if(r==='dev'||r==='ops'){
+      const tools=page.getByRole('region',{name:'专业工具',exact:true});
+      await expect(tools.getByRole('button')).toHaveCount(2);
+      await expect(tools).not.toContainText(r==='dev'?'作业运维':'SQL / JAR 开发');
+     }
+     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    }
+    await page.screenshot({path:'recovery-g2-loaded-'+mode+'-'+r+'-'+width+'.png'});
+   }
+  }
+ });
+}
+test('G2 role work projection keeps projects separate and restores the selected work',async({page})=>{
+ const errors=await start(page);await seedG2Portfolio(page,'bp');await role(page,'bp');await home(page);
+ const first=page.locator('[data-g2-work="A01:bp"]');
+ await expect(first).toContainText('审查证据与专业判断');
+ await first.getByRole('button',{name:'继续处理 →'}).click();
+ expect(await page.evaluate(()=>[recovery.project,fx.id,s.role])).toEqual(['A01','A01','bp']);
+ await click(page,'记录专业判断');await home(page);
+ await expect(first).not.toContainText('审查证据与专业判断');
+ await role(page,'acceptance');await home(page);
+ const second=page.locator('[data-g2-work="A02:acceptance"]');
+ await second.getByRole('button',{name:'继续处理 →'}).click();
+ expect(await page.evaluate(()=>[recovery.project,fx.id,s.role])).toEqual(['A02','A02','acceptance']);
+ await click(page,'运行夹具检查');
+ expect(await page.evaluate(()=>fx.test)).toBe('PASS');
+ await home(page);await expect(second).toContainText('已验证');
+ await page.evaluate(()=>{recoveryProject('A01')});
+ expect(await page.evaluate(()=>[fx.id,fx.decision,fx.test])).toEqual(['A01',true,null]);
+ expect(errors).toEqual([]);
+});

@@ -47,7 +47,6 @@ views.g2Acceptance=()=>'<div class="v4heading"><h1>交付验证</h1>'+tag('模�
 // Preserve V5 legacy home and recovery actions for existing roles. For
 // acceptance and non-legacy projects derive attention from existing case state,
 // never from another case or a second workflow store.
-const g2OldHome=views.home;
 function g2Task(state,id,role){
  const c=fusionCases[id];
  if(!state?.goal)return role==='business'?['表达业务目标','待处理']:['等待业务目标','等待'];
@@ -62,22 +61,60 @@ function g2Task(state,id,role){
  }
  return ['查看项目','查看'];
 }
-views.home=function(){
- if(recovery.project==='renewal'&&s.role!=='acceptance'){
-  const doc=new DOMParser().parseFromString(g2OldHome(),'text/html');
-  const h=doc.querySelector('h1');if(h)h.textContent=g2Headings[s.role];
-  return doc.body.innerHTML;
+
+function g2CaseState(id){
+ return recovery.project===id&&fx.id===id?fx:recovery.cases[id];
+}
+function g2OpenLegacyTask(id){
+ if(!taskRows().some(t=>t.id===id&&t.owner===s.role&&t.state==='待处理'))return notify('当前事项不属于此角色或已变化');
+ if(recovery.project!=='renewal')recoveryProject('renewal');
+ taskOpen(id);
+}
+function g2LegacyTool(tool){
+ if(!(['dev','ops'].includes(s.role)))return notify('当前角色不具备此专业工作区');
+ if((s.role==='ops')!==tool.endsWith('ops'))return notify('专业工具与角色不匹配');
+ if(recovery.project!=='renewal')recoveryProject('renewal');
+ openTool(tool,s.role==='ops'?'incident':'dev');
+}
+function g2OpenProjectWork(id){
+ if(!fusionCases[id])return;
+ recoveryProject(id);
+}
+function g2HomeRows(){
+ const items=[];
+ for(const t of taskRows().filter(t=>t.owner===s.role)){
+  items.push({key:'renewal:'+t.id,project:'续约分析',title:t.title,status:t.state,action:t.state==='待处理'?"g2OpenLegacyTask('"+t.id+"')":"recoveryProject('renewal')",label:t.state==='待处理'?'处理 →':'查看 →',urgent:t.state==='待处理'});
  }
- const id=recovery.project;
- const rows=id==='renewal'?'<div class="v4task"><div class="taskbody"><strong>独立交付验证</strong><small>历史续约工作 · 独立验收未接入</small></div>'+b('查看证据边界',"go('g2Acceptance')")+'</div>':
- Object.entries(fusionCases).map(([caseId,c])=>{
-  const current=caseId===fx.id?fx:recovery.cases[caseId];
-  const [label,status]=g2Task(current,caseId,s.role);
-  return '<div class="v4task"><div class="taskbody"><strong>'+esc(label)+'</strong><small>'+esc(c.name)+'</small></div>'+tag(status,status==='待处理'?'blue':'wait')+b('查看 →',"recoveryProject('"+caseId+"')",status==='待处理'?'primary':'')+'</div>';
- }).join('');
- return '<div class="v4home"><div class="v4heading"><h1>'+g2Headings[s.role]+'</h1>'+tag('模拟角色')+'</div><p class="muted">'+g2Labels[s.role]+'</p>'+
- '<section class="v4section"><div class="v4sectionhead"><strong>工作清单</strong></div>'+rows+'</section></div>'+
- '<section class="v4section recovery-case"><div class="v4sectionhead"><strong>项目空间</strong></div>'+recoveryProjectList()+'</section>';
+ if(s.role==='acceptance'&&s.baseline){
+  items.push({key:'renewal:acceptance',project:'续约分析',title:'历史实现的独立验收尚未接入',status:'待接入',action:"recoveryProject('renewal');go('g2Acceptance')",label:'查看证据边界',urgent:false});
+ }
+ for(const [id,c] of Object.entries(fusionCases)){
+  const state=g2CaseState(id);
+  if(!state?.goal)continue; // unstarted demo cases are projects, not assigned work
+  const [title,status]=g2Task(state,id,s.role);
+  if(status==='无需处理')continue;
+  const urgent=status==='待处理'||status==='待复核';
+  items.push({key:id+':'+s.role,project:c.name,title,status,action:"g2OpenProjectWork('"+id+"')",label:urgent?'继续处理 →':'查看进展',urgent});
+ }
+ return items;
+}
+function g2HomeRow(row){
+ return '<article class="v4task" data-g2-work="'+esc(row.key)+'"><span class="v4dot '+(row.urgent?'active':'')+'"></span><div class="taskbody"><strong>'+esc(row.title)+'</strong><small>'+esc(row.project)+'</small></div>'+tag(row.status,row.urgent?'blue':'wait')+b(row.label,row.action,row.urgent?'primary':'')+'</article>';
+}
+views.home=function(){
+ const rows=g2HomeRows(),pending=rows.filter(r=>r.urgent),other=rows.filter(r=>!r.urgent);
+ const tools=s.role==='dev'?[['dwdev','DataWorks · 开发'],['flinkdev','Flink · SQL / JAR 开发']]:s.role==='ops'?[['dwops','DataWorks · 运维'],['flinkops','Flink · 作业运维']]:[];
+ const action=s.role==='business'?b('＋ 新业务目标',"recoveryProject('renewal');go('delegate')",'primary'):'';
+ const restore=personalTabs().length&&tools.length?'<section class="v4section" aria-label="恢复专业工作"><div class="v4sectionhead"><strong>恢复专业工作</strong></div>'+personalTabs().map(t=>'<div class="v4task"><div class="taskbody"><strong>'+esc(t.label)+'</strong><small>'+esc(t.object)+'</small></div>'+tag(t.draft!==null?'未保存':'可恢复')+b('恢复', "recoveryProject('renewal');selectBrowser('"+esc(t.id)+"')")+'</div>').join('')+'</section>':'';
+ return '<div class="v4home" data-g2-home><div class="v4heading"><div><h1>'+g2Headings[s.role]+'</h1><p class="muted">'+g2Labels[s.role]+'</p></div>'+action+'</div>'+
+ '<section class="v4section" aria-label="待我处理"><div class="v4sectionhead"><strong>待我处理</strong>'+tag(pending.length+' 项')+'</div>'+
+ (pending.length?pending.map(g2HomeRow).join(''):'<div class="v4quiet">当前没有需要你处理的已知事项。</div>')+'</section>'+
+ (s.focusRequest&&tools.length&&recovery.project==='renewal'?focusBanner():'')+
+ (other.length?'<details class="v4section" open><summary>等待、已完成与可查看 · '+other.length+' 项</summary>'+other.map(g2HomeRow).join('')+'</details>':'')+
+ (tools.length?'<section class="v4section" aria-label="专业工具"><div class="v4sectionhead"><strong>专业工具</strong>'+tag('模拟工作区')+'</div><div class="actions">'+tools.map(([id,label])=>b(label,"g2LegacyTool('"+id+"')")).join('')+'</div><small class="muted">当前示例对象属于历史续约项目；其他项目的原生对象定位尚未接入。</small></section>':'')+
+ restore+
+ '<section class="v4section"><div class="v4sectionhead"><strong>项目空间</strong>'+b('查看项目目录 →','recoveryShowProjects()')+'</div><p class="muted tiny">按目标、领域或项目进入，不把未启动的演示案例计作待办。</p></section>'+
+ '<p class="muted tiny">模拟角色与工作清单 · 未连接企业授权或真实分配服务</p></div>';
 };
 // Reuse original navigation buttons and shortcuts. Only the global group is
 // stable; the project context remains in the breadcrumb/work view.
@@ -96,6 +133,6 @@ recoveryNav=function(){
  nav.prepend(group);
 };
 const g2OldRender=render;
-render=function(){g2OldRender();if(s.page==='g2Acceptance')$('rail').classList.add('hidden')};
+render=function(){g2OldRender();if(s.page==='g2Acceptance')$('rail').classList.add('hidden');if(s.page==='home')$('headcount').textContent=g2HomeRows().filter(r=>r.urgent).length;};
 render();
 }
