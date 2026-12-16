@@ -15,6 +15,17 @@ describe('native contract workspace', () => {
     expect(await decodePortView(JSON.stringify(view), request)).toBeUndefined()
     expect(await decodePortView(JSON.stringify({ ...view, port: { id: 'out' }, dataAccessGranted: true }), request)).toBeUndefined()
   })
+  it('retains exact extension keys without prototype coercion and rejects tenant/domain mutations', () => {
+    const base = {...contract,tenant:'tenant-a',domain:'sales'}
+    expect(() => candidateDiff(base,{...base,tenant:'tenant-b'})).toThrow('IDENTITY_CHANGE')
+    expect(() => candidateDiff(base,{...base,domain:'finance'})).toThrow('IDENTITY_CHANGE')
+    const before = {...base, customProperties: JSON.parse('{"__proto__":"old","a/b~c":1}')}
+    const after = {...base, customProperties: JSON.parse('{"__proto__":"new","a/b~c":2}')}
+    expect(candidateDiff(before,after)).toEqual([
+      {path:'/customProperties/__proto__',kind:'replace',before:'old',after:'new'},
+      {path:'/customProperties/a~1b~0c',kind:'replace',before:1,after:2},
+    ])
+  })
   it('preserves immutable identity and produces exact candidate paths', () => {
     expect(candidateDiff(contract, { ...contract, description: 'new' })).toEqual([{ path: '/description', kind: 'add', after: 'new' }])
     expect(() => candidateDiff(contract, { ...contract, id: 'other' })).toThrow('IDENTITY_CHANGE')
