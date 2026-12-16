@@ -25,3 +25,12 @@ export function verifySessionWork(value:unknown,sessionId:string):AssignedWork|u
 export function matchesWorkDemand(work:AssignedWork|undefined,sessionId:string,demandId:string):boolean{
  return work!==undefined&&work.sessionId===sessionId&&work.demandId===demandId
 }
+
+/** Prioritize native execution attention within an already authorized work roster.
+ * An absent session is not evidence of urgency or a reason to hide domain work.
+ */
+export function orderAssignedWork(items:readonly AssignedWork[],orderedSessionIds:readonly string[]):AssignedWork[]{
+ const ranks=new Map(orderedSessionIds.map((id,index)=>[id,index]))
+ const rank=(item:AssignedWork)=>item.sessionId===null?Number.MAX_SAFE_INTEGER:ranks.get(item.sessionId)??Number.MAX_SAFE_INTEGER
+ return [...items].sort((a,b)=>rank(a)-rank(b))
+}

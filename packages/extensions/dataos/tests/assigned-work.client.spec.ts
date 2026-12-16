@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest'
-import {sameWorkBinding,verifyAssignedWork,verifySessionWork,matchesWorkDemand} from '../src/client/assigned-work.ts'
+import {orderAssignedWork,sameWorkBinding,verifyAssignedWork,verifySessionWork,matchesWorkDemand} from '../src/client/assigned-work.ts'
 const item={demandId:'d1',projectId:'p1',title:'Renewal',status:'ANALYZING',revision:2,sessionId:'s1'}
 const frame={status:'available',items:[item],hasMore:false}
 describe('assigned work projection',()=>{
@@ -30,5 +30,23 @@ describe('current session context',()=>{
   expect(matchesWorkDemand(item,'s1','d2')).toBe(false)
   expect(matchesWorkDemand(item,'s2','d1')).toBe(false)
   expect(matchesWorkDemand(undefined,'s1','d1')).toBe(false)
+ })
+})
+
+describe('authorized project work attention order',()=>{
+ it('orders only assigned rows by their native execution attention, retaining unbound work',()=>{
+  const decision={...item,demandId:'d2',sessionId:'s2',projectId:'p2'}
+  const running={...item,demandId:'d3',sessionId:'s3'}
+  const unbound={...item,demandId:'d4',sessionId:null}
+  const unavailable={...item,demandId:'d5',sessionId:'s5'}
+  const input=[unbound,item,unavailable,running,decision]
+  expect(orderAssignedWork(input,['s2','s3','s1','not-assigned'])).toEqual([decision,running,item,unbound,unavailable])
+  expect(input).toEqual([unbound,item,unavailable,running,decision])
+  expect(orderAssignedWork(input.filter(row=>row.projectId==='p1'),['s2','s3','s1'])).toEqual([running,item,unbound,unavailable])
+ })
+ it('preserves the authorized roster order if execution attention is unavailable',()=>{
+  const unbound={...item,demandId:'d2',sessionId:null}
+  const input=[unbound,item]
+  expect(orderAssignedWork(input,[])).toEqual(input)
  })
 })

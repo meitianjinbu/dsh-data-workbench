@@ -61,7 +61,7 @@ jobs:
       - name: Native Agent investigation and persistent candidate journey
         run: pnpm exec vitest run --config vitest.e2e.config.ts apps/cli/tests/profiles/workbench-requirements.e2e.ts -t 'N01 native Mock LLM discovers' --retry=0
       - name: Install native browser test engine
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium
       - name: Native Web project and contract journey
         env:
           DSH_SNAPSHOT: replay

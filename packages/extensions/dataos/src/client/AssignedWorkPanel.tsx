@@ -1,11 +1,11 @@
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {Button,Input,Tag} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {AssignedWork,WorkListFrame} from '../types.ts'
-import {sameWorkBinding,verifyAssignedWork} from './assigned-work.ts'
+import {orderAssignedWork,sameWorkBinding,verifyAssignedWork} from './assigned-work.ts'
 export type FollowAssignedWork=(signal:AbortSignal)=>AsyncIterable<WorkListFrame>
 const statusLabels:Record<string,string>={SUBMITTED:'已提交',ANALYZING:'需求分析',READY_FOR_REVIEW:'待审阅',FULFILLED:'已交付',BASELINED:'已基线化'}
-export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention}:{
- follow:FollowAssignedWork;sessionAvailable:(id:string)=>boolean;openSession:(id:string)=>void;attention:(id:string)=>string|undefined
+export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention,attentionOrder}:{
+ follow:FollowAssignedWork;sessionAvailable:(id:string)=>boolean;openSession:(id:string)=>void;attention:(id:string)=>string|undefined;attentionOrder:readonly string[]
 }){
  const [frame,setFrame]=useState<WorkListFrame>()
  const [refresh,setRefresh]=useState(0)
@@ -34,7 +34,7 @@ export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention
  },[follow,refresh])
  const projects=useMemo(()=>frame?.status==='available'?[...new Set(frame.items.map(item=>item.projectId))].sort():[],[frame])
  const selected=projects.includes(project)?project:''
- const visible=frame?.status==='available'?frame.items.filter(item=>(!selected||item.projectId===selected)&&(!query.trim()||[item.title,item.demandId,item.projectId].some(v=>v.toLowerCase().includes(query.trim().toLowerCase())))):[]
+ const visible=frame?.status==='available'?orderAssignedWork(frame.items.filter(item=>(!selected||item.projectId===selected)&&(!query.trim()||[item.title,item.demandId,item.projectId].some(v=>v.toLowerCase().includes(query.trim().toLowerCase())))),attentionOrder):[]
  async function resume(item:AssignedWork){
   if(openingController.current||!item.sessionId||!sessionAvailable(item.sessionId)||!live.current?.items.some(row=>sameWorkBinding(row,item)))return
   const controller=new AbortController()
