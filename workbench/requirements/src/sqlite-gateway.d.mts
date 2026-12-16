@@ -38,6 +38,8 @@ type Read<T=unknown>=(context:unknown,request:unknown)=>Promise<T>
 export interface SqliteReviewGateway {
  discoverDemandProducts:Read
  resolveDemandProductPort:Read
+ saveContractChangeCandidate:Read
+ getContractChangeCandidate:Read
  discoverNativeProducts:Read
  resolvePublishedPort:Read
  submitDemand:Read
