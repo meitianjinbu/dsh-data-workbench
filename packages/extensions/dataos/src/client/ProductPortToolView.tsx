@@ -6,9 +6,14 @@ export function ProductPortCard({reference,open}:{reference:PortResultReference;
   return <section aria-label="数据产品调查结果" style={{display:'grid',gap:8,border:'1px solid var(--dsw-alias-border-default,currentColor)',borderRadius:8,padding:10}}>
     <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}><Tag tone="info">数据产品调查</Tag><small>已返回契约引用</small></div>
     <div style={{display:'grid',gap:4,overflowWrap:'anywhere'}}><strong style={{fontSize:16}}>{reference.productId}</strong><small>消费端口 {reference.portId} · 产品 v{reference.productVersion}</small><small>契约 {reference.contractId} · v{reference.contractVersion}</small></div>
-    <div style={{padding:'8px 0',borderTop:'1px solid var(--dsw-alias-border-default,currentColor)'}}><strong style={{fontSize:12}}>下一步：核查业务定义和消费约定</strong></div>
+    <section aria-label="调查依据与待判断事项" style={{display:'grid',gap:6,padding:'8px 0',borderTop:'1px solid var(--dsw-alias-border-default,currentColor)'}}>
+      <div><strong>已知：</strong><small>工具回执中的产品、端口与契约版本引用。</small></div>
+      <div><strong>待判断：</strong><small>尚未判断是否满足当前业务目标；需核查业务定义、粒度、质量与消费约定。</small></div>
+      <div><strong>权限边界：</strong><small>未取得数据访问许可；不推断实际运行影响或复用结论。</small></div>
+      <details><summary>原始引用标识</summary><small style={{overflowWrap:'anywhere',display:'block'}}>{reference.address}</small><small style={{overflowWrap:'anywhere',display:'block'}}>契约内容引用 {reference.baseHash}</small></details>
+    </section>
     <div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Button size="sm" variant="primary" onClick={()=>open(reference,'contract')}>打开契约工作区</Button><Button size="sm" variant="outline" onClick={()=>open(reference,'relations')}>查看声明关系</Button><Button size="sm" variant="outline" onClick={()=>open(reference,'quality')}>核查质量规则</Button></div>
-    <small>打开时重新授权并校验版本。调查结果不代表复用、修改或数据访问许可。</small>
+    <small>打开时重新授权并校验版本；任何业务判断仍由原生协作请求承接。</small>
   </section>
 }
 /** The native tool row owns its own Session, not whichever Session is currently selected. */

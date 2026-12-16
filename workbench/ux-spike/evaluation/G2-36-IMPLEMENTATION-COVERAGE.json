@@ -1,0 +1,355 @@
+{
+  "baseline": "tasks.json unchanged",
+  "sourceRevision": "cec14afdb901ddfd30b8eac1cbe50e717e01b366",
+  "priorEvidence": {
+    "prototype": {
+      "commit": "ab3eae5a2b4d6f19e086b21578095e42828c3c4e",
+      "run": 49787987106,
+      "browserPassed": 26
+    },
+    "native": {
+      "commit": "afdc6cdd5d28fdfe9995345dd4316481d4bc23e0",
+      "run": 49768830707
+    },
+    "pendingNative": {
+      "commit": "cec14afdb901ddfd30b8eac1cbe50e717e01b366",
+      "run": 49788531537
+    }
+  },
+  "statusDefinitions": {
+    "partial": "有源码或自动化/夹具证据，但原始任务 oracle 未完整证明",
+    "blocked": "核心实际环境或功能证据尚缺；不能认定任务通过"
+  },
+  "independentTaskPasses": 0,
+  "counts": {
+    "partial": 26,
+    "blocked": 10
+  },
+  "tasks": [
+    {
+      "id": "B01",
+      "role": "业务",
+      "participantPrompt": "提出模糊经营目标，获得下一步可用结果",
+      "privateOracle": "发现缺失信息并最小化提问",
+      "status": "partial",
+      "evidence": "recovery: A01–03 complete journeys",
+      "remaining": "真实 AI 最小提问与业务目标充分性"
+    },
+    {
+      "id": "B02",
+      "role": "业务",
+      "participantPrompt": "找到可以满足目标的已有资产",
+      "privateOracle": "不产生无必要研发",
+      "status": "partial",
+      "evidence": "fixture reuse route; native N01 port investigation",
+      "remaining": "真实匹配业务目标、无需派生开发证明"
+    },
+    {
+      "id": "B03",
+      "role": "业务",
+      "participantPrompt": "提供文档或截图中的需求",
+      "privateOracle": "不重复人工录入",
+      "status": "blocked",
+      "evidence": "无真实文档/截图抽取证据",
+      "remaining": "多模态输入、来源与非重复录入"
+    },
+    {
+      "id": "B04",
+      "role": "业务",
+      "participantPrompt": "面对未知统计规则",
+      "privateOracle": "AI/BP调查而非转嫁",
+      "status": "partial",
+      "evidence": "fixture BP professional judgment; native port receipt",
+      "remaining": "未知规则真实调查及决策材料"
+    },
+    {
+      "id": "B05",
+      "role": "业务",
+      "participantPrompt": "拒绝错误业务承诺",
+      "privateOracle": "保留纠正路径",
+      "status": "partial",
+      "evidence": "contract candidate reject / stale gate",
+      "remaining": "业务拒绝承诺后回到具体待解决问题"
+    },
+    {
+      "id": "B06",
+      "role": "业务",
+      "participantPrompt": "反馈实际使用价值",
+      "privateOracle": "反馈关联交付对象",
+      "status": "partial",
+      "evidence": "fixture consumption confirmation",
+      "remaining": "实际价值反馈、目标关联与持续测量"
+    },
+    {
+      "id": "P01",
+      "role": "BP",
+      "participantPrompt": "解决销售与财务粒度冲突",
+      "privateOracle": "证据和适用范围可审查",
+      "status": "partial",
+      "evidence": "A01 fixture and native product port",
+      "remaining": "销售/财务冲突证据及适用范围"
+    },
+    {
+      "id": "P02",
+      "role": "BP",
+      "participantPrompt": "选择主数据",
+      "privateOracle": "解释选择依据",
+      "status": "blocked",
+      "evidence": "主数据实际候选调查未证明",
+      "remaining": "候选来源/比较/决策依据"
+    },
+    {
+      "id": "P03",
+      "role": "BP",
+      "participantPrompt": "并行处理多个需求",
+      "privateOracle": "工作情境无串扰",
+      "status": "partial",
+      "evidence": "G2 role work projection, scoped AI drafts; native roster",
+      "remaining": "真实跨项目会话权限与角色交接"
+    },
+    {
+      "id": "P04",
+      "role": "BP",
+      "participantPrompt": "纠正错误AI候选",
+      "privateOracle": "差异和撤销可用",
+      "status": "partial",
+      "evidence": "native candidate diff/edit history; fixture draft protection",
+      "remaining": "独立任务验证错误候选纠正"
+    },
+    {
+      "id": "P05",
+      "role": "BP",
+      "participantPrompt": "判断变更影响",
+      "privateOracle": "定位真实相关对象",
+      "status": "partial",
+      "evidence": "native declared graph; G2 graph exact navigation",
+      "remaining": "运行影响与真实对象定位"
+    },
+    {
+      "id": "P06",
+      "role": "BP",
+      "participantPrompt": "形成原生ODCS/ODPS",
+      "privateOracle": "标准与语义分别验证",
+      "status": "partial",
+      "evidence": "native standards; recovery validation, 26-test run",
+      "remaining": "真实工作承诺与完整发布证据"
+    },
+    {
+      "id": "D01",
+      "role": "研发",
+      "participantPrompt": "在熟悉DataWorks工具完成修改",
+      "privateOracle": "真实工具可用",
+      "status": "blocked",
+      "evidence": "native Browser pending; simulated DataWorks",
+      "remaining": "实际 DataWorks 修改及授权"
+    },
+    {
+      "id": "D02",
+      "role": "研发",
+      "participantPrompt": "审查AI提出的SQL修改",
+      "privateOracle": "MCP执行与授权分离",
+      "status": "partial",
+      "evidence": "fixture proposal review and native candidate scope",
+      "remaining": "真实 MCP SQL 执行与审批分离"
+    },
+    {
+      "id": "D03",
+      "role": "研发",
+      "participantPrompt": "并行处理多个Flink作业",
+      "privateOracle": "定位与上下文恢复",
+      "status": "partial",
+      "evidence": "G2 professional focus/draft, native DockKit CI pending",
+      "remaining": "真实多个 Flink 作业与恢复"
+    },
+    {
+      "id": "D04",
+      "role": "研发",
+      "participantPrompt": "未保存编辑时收到AI定位请求",
+      "privateOracle": "不覆盖工作",
+      "status": "partial",
+      "evidence": "G2 professional dirty test passed; native E2E prior draft",
+      "remaining": "真实 native float/adjacent latest CI"
+    },
+    {
+      "id": "D05",
+      "role": "研发",
+      "participantPrompt": "完成JAR验证与部署准备",
+      "privateOracle": "真实证据",
+      "status": "blocked",
+      "evidence": "无真实 JAR 验证/部署准备证据",
+      "remaining": "实际构建测试、部署证据"
+    },
+    {
+      "id": "D06",
+      "role": "研发",
+      "participantPrompt": "不使用AI完成专业任务",
+      "privateOracle": "保留人工路径",
+      "status": "partial",
+      "evidence": "manual URL and fixture manual path",
+      "remaining": "真实专业工具独立人工操作"
+    },
+    {
+      "id": "A11",
+      "role": "验收",
+      "participantPrompt": "发现错误统计逻辑",
+      "privateOracle": "独立预期值发现差异",
+      "status": "partial",
+      "evidence": "A01–03 historical journeys fixture mismatch",
+      "remaining": "独立真实测试数据"
+    },
+    {
+      "id": "A12",
+      "role": "验收",
+      "participantPrompt": "识别基线被修改",
+      "privateOracle": "拒绝不一致证据",
+      "status": "partial",
+      "evidence": "G2 exact-version stale evidence; native candidate checks",
+      "remaining": "真实基线篡改及验证审计"
+    },
+    {
+      "id": "A13",
+      "role": "验收",
+      "participantPrompt": "验证边界样例",
+      "privateOracle": "独立测试覆盖",
+      "status": "blocked",
+      "evidence": "固定样例不构成独立边界覆盖",
+      "remaining": "独立样例生成、边界覆盖"
+    },
+    {
+      "id": "A14",
+      "role": "验收",
+      "participantPrompt": "核对流批不同引擎",
+      "privateOracle": "真实跨引擎证据",
+      "status": "blocked",
+      "evidence": "无真实跨引擎对账证据",
+      "remaining": "Flink/Paimon/MaxCompute 真实对账"
+    },
+    {
+      "id": "A15",
+      "role": "验收",
+      "participantPrompt": "业务认可但技术测试失败",
+      "privateOracle": "阻断交付",
+      "status": "partial",
+      "evidence": "G2 failed result blocks consumption; native gates",
+      "remaining": "业务确认与技术失败的生产发布阻断"
+    },
+    {
+      "id": "A16",
+      "role": "验收",
+      "participantPrompt": "局部修复并复验",
+      "privateOracle": "保留未受影响成果",
+      "status": "partial",
+      "evidence": "A01–03 local repair fixture; successor test",
+      "remaining": "实际组件级影响/保留与复验"
+    },
+    {
+      "id": "O01",
+      "role": "运维",
+      "participantPrompt": "定位Flink运行故障",
+      "privateOracle": "真实观测",
+      "status": "blocked",
+      "evidence": "模拟 Flink 运维、native Browser pending",
+      "remaining": "实际观测和作业故障定位"
+    },
+    {
+      "id": "O02",
+      "role": "运维",
+      "participantPrompt": "定位DataWorks运行异常",
+      "privateOracle": "真实工具",
+      "status": "blocked",
+      "evidence": "模拟 DataWorks 运维、native Browser pending",
+      "remaining": "实际运行接口与工具"
+    },
+    {
+      "id": "O03",
+      "role": "运维",
+      "participantPrompt": "调查湖流数据波动",
+      "privateOracle": "链路证据",
+      "status": "blocked",
+      "evidence": "A02 fixture, no observed lineage",
+      "remaining": "湖流链路实时观察与证据"
+    },
+    {
+      "id": "O04",
+      "role": "运维",
+      "participantPrompt": "任务正常但指标错误",
+      "privateOracle": "业务影响可解释",
+      "status": "partial",
+      "evidence": "fixture sample mismatch",
+      "remaining": "实际指标影响与消费对象关联"
+    },
+    {
+      "id": "O05",
+      "role": "运维",
+      "participantPrompt": "恢复故障并核对结果",
+      "privateOracle": "授权与观测",
+      "status": "partial",
+      "evidence": "fixture observation current gate",
+      "remaining": "授权恢复动作及真实观测"
+    },
+    {
+      "id": "O06",
+      "role": "运维",
+      "participantPrompt": "复用已验证处置知识",
+      "privateOracle": "来源与范围",
+      "status": "partial",
+      "evidence": "fixture knowledge scope linked to version",
+      "remaining": "已验证处置知识真实复用"
+    },
+    {
+      "id": "G01",
+      "role": "治理",
+      "participantPrompt": "识别缺失契约",
+      "privateOracle": "预防不合格交付",
+      "status": "partial",
+      "evidence": "native ODCS/ODPS, fixture evidence gate",
+      "remaining": "生产缺契约阻断与发布验证"
+    },
+    {
+      "id": "G02",
+      "role": "治理",
+      "participantPrompt": "区分声明依赖与运行血缘",
+      "privateOracle": "独立证据",
+      "status": "partial",
+      "evidence": "declared graph explicitly labeled",
+      "remaining": "真实运行血缘及独立交叉验证"
+    },
+    {
+      "id": "G03",
+      "role": "治理",
+      "participantPrompt": "处理语义定义冲突",
+      "privateOracle": "适用范围治理",
+      "status": "partial",
+      "evidence": "A01 definition conflict fixture",
+      "remaining": "跨领域范围及治理决策"
+    },
+    {
+      "id": "G04",
+      "role": "治理",
+      "participantPrompt": "发现授权与实际访问不一致",
+      "privateOracle": "真实拒绝与撤销",
+      "status": "partial",
+      "evidence": "native prior E2E exact peer lease/revocation",
+      "remaining": "企业身份、真实数据访问网关拒绝"
+    },
+    {
+      "id": "G05",
+      "role": "治理",
+      "participantPrompt": "审查敏感知识",
+      "privateOracle": "无越权传播",
+      "status": "blocked",
+      "evidence": "A03 scope fixture; no verified knowledge isolation",
+      "remaining": "实际敏感知识权限与传播阻断"
+    },
+    {
+      "id": "G06",
+      "role": "治理",
+      "participantPrompt": "识别过期上下文",
+      "privateOracle": "失效证据不可复用",
+      "status": "partial",
+      "evidence": "G2 stale proof, exact graph and native candidate scope",
+      "remaining": "真实上下文失效传播与缓存撤销"
+    }
+  ],
+  "constraints": "No T/A/C/U, G1/G2 or full task completion claims. Source assessment by one assistant; independent reviewer and loss measurements pending."
+}
