@@ -51,7 +51,7 @@ function PortBody({ useTabInfo, useResource, validate, revision, save, recover }
   if (!port) return <p role="alert">资源地址不可用</p>
   const view = verified.view
   const navigationField = resolveFieldNavigation(tab.navigation.params, view.contractRef.contentHash, view.contract)
-  return <ContractWorkspace navigationField={navigationField} navigationRevision={tab.navigation.revision} key={address + ':' + verified.view.contractRef.contentHash} view={view} port={port} revision={signal => revision(port, signal)} save={save} recover={(id, signal) => recover({ port, id, baseHash: view.contractRef.contentHash }, signal)} validate={(documentJson, signal) => validate({ port, baseHash: view.contractRef.contentHash, documentJson }, signal)} />
+  return <ContractWorkspace {...(navigationField === undefined ? {} : { navigationField })} navigationRevision={tab.navigation.revision} key={address + ':' + verified.view.contractRef.contentHash} view={view} port={port} revision={signal => revision(port, signal)} save={save} recover={(id, signal) => recover({ port, id, baseHash: view.contractRef.contentHash }, signal)} validate={(documentJson, signal) => validate({ port, baseHash: view.contractRef.contentHash, documentJson }, signal)} />
 }
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.resources.register(portProvider(ctx.remote.dataos)), 'dataos: native port provider')
