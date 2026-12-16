@@ -1,0 +1,120 @@
+/** Actual Web scaffold + loaded DataOS package; synthetic data and explicitly bound test peer only. */
+import {mkdir,readFile} from 'node:fs/promises'
+import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {chromium} from 'playwright'
+import {expect,it,onTestFinished} from 'vitest'
+import {launchWebScaffold,seedSession,watchConsole} from './scaffold.ts'
+import {newEnglishPage,saveFailureShot} from './support.ts'
+import {createSqliteReviewGateway} from '../../../workbench/requirements/src/sqlite-gateway.mjs'
+import {seedFixtureNativeProducts,authorizeFixtureProductMetadata} from '../../../workbench/requirements/src/fixture-native-products.mjs'
+import {nativeDocumentHash} from '../../../workbench/requirements/src/native-contracts.mjs'
+import {installDataOSAuthority} from '../../../workbench/requirements/src/dataos-host-plugin.ts'
+import type {} from '@deepseek-ai/dsh-host-webserver'
+const manifest=fileURLToPath(new URL('../../../packages/extensions/dataos/package.json',import.meta.url))
+const sessionSeed=fileURLToPath(new URL('../../../snapshots/web/seeded-history/session.v3.jsonl',import.meta.url))
+const demandId='v5-browser-demand'
+const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project']}
+const business={tenantId:'local-fixture',actorId:'local-business',roles:['BUSINESS'],projectIds:['local-project']}
+const isRecord=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)
+
+/** Adapt one recorded closed turn, not a fabricated browser data provider. The exact tool
+ * receipt is obtained from the real Gateway below. The independent Headless N01 test owns
+ * Agent execution evidence; this test owns display, navigation and authorization lifecycle. */
+function portHistory(text:string,args:string,result:string):string{
+ const rows=text.trim().split('\n').map(line=>JSON.parse(line))
+ const first=rows.find(row=>row.type==='tool/call')
+ if(!first)throw Error('Missing fixture tool call')
+ const callId=first.data.callId
+ let calls=0,results=0
+ for(const row of rows){
+  if(row.type==='tool/call'&&row.data.callId===callId){row.data.name='product_port_resolve';row.data.arguments=args;calls++}
+  if(row.type==='assistant/message'){
+   for(const block of row.data.message.content)if(block.type==='tool-call'&&block.id===callId){block.name='product_port_resolve';block.arguments=args}
+   for(const part of row.data.stream??[]){
+    if(part.type==='tool-call-chunks'&&part.id===callId){part.name='product_port_resolve';part.args=[args];part.dt=[0]}
+    if(part.type==='chunk'&&part.chunk?.type==='block-end'&&part.chunk.block?.id===callId){part.chunk.block.name='product_port_resolve';part.chunk.block.arguments=args}
+   }
+  }
+  if(row.type==='tool/result')for(const block of row.data.message.content)if(block.type==='tool-result'&&block.toolCallId===callId){block.content=[{type:'text',text:result}];block.isError=false;results++}
+ }
+ if(calls!==1||results!==1)throw Error('Invalid seed rewrite')
+ return rows.map(row=>JSON.stringify(row)).join('\n')+'\n'
+}
+
+it('loads real DataOS Web package, resumes assigned work, opens contract, restores candidate and withdraws revoked scope',async()=>{
+ const scaffold=await launchWebScaffold({extraInstallAnchors:[manifest]})
+ onTestFinished(()=>scaffold.close())
+ const path=join(scaffold.harnessHome,'dataos-browser.sqlite')
+ seedFixtureNativeProducts(path)
+ const gateway=createSqliteReviewGateway({path,authenticate:actor=>actor===bp?bp:actor===business?business:null,authorizeProductMetadata:authorizeFixtureProductMetadata})
+ onTestFinished(()=>gateway.close())
+ await gateway.submitDemand(business,{demandId,projectId:'local-project',title:'V5 月度续约率需求',commandId:'web-submit',idempotencyKey:'web-submit',intake:{message:'按月分析续约率',sourceRefs:[],attachments:[]}})
+ await gateway.advanceDemand(bp,{demandId,next:'ANALYZING',expectedRevision:1,commandId:'web-claim',idempotencyKey:'web-claim'})
+ const products=await gateway.discoverDemandProducts(bp,{demandId,query:'renewal'})
+ if(!Array.isArray(products)||products.length!==1||!isRecord(products[0]))throw Error('Fixture product missing')
+ const p=products[0]
+ const request={demandId,productRef:p.productRef,releaseHash:p.releaseHash,portId:'monthly'}
+ const resolved=await gateway.resolveDemandProductPort(bp,request)
+ if(!isRecord(resolved)||!isRecord(resolved.contract)||!isRecord(resolved.contractRef)||typeof resolved.contractRef.contentHash!=='string')throw Error('Fixture contract missing')
+ const baseHash=resolved.contractRef.contentHash
+ const edited={...resolved.contract,description:{purpose:'V5 已保存候选 · 续约客户定义'}}
+ const candidateHash=nativeDocumentHash(edited)
+ const saved=await gateway.saveContractChangeCandidate(bp,{port:request,baseHash,documentJson:JSON.stringify(edited),candidateHash,expectedRevision:2,commandId:'web-candidate',idempotencyKey:'web-candidate'})
+ if(!isRecord(saved)||saved.status!=='CANDIDATE')throw Error('Fixture candidate missing')
+ const args=JSON.stringify({demandId,requestJson:JSON.stringify({productRef:request.productRef,releaseHash:request.releaseHash,portId:request.portId})})
+ const receipt=JSON.stringify({demandId,result:resolved,authorized:false,dataAccessGranted:false})
+ const workspace=await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)
+ const sessionId=await seedSession(scaffold,portHistory(await readFile(sessionSeed,'utf8'),args,receipt),'session-c4421b66-252e-44c0-80ed-6e320abeba25')
+ await workspace.attachSession(sessionId)
+ await scaffold.ctx.sessionController.rename({sessionId,title:'V5 BP investigation'})
+ await gateway.bindDemandSession(bp,{demandId,sessionId})
+ const authority=installDataOSAuthority(scaffold.ctx,{path,authorizeProductMetadata:authorizeFixtureProductMetadata})
+ let revoke:(()=>void)|undefined
+ // This listener receives the real authenticated page Peer from WebServer.
+ // Only the first test-owned browser page gets a fixture grant; no owner bypass,
+ // no identity supplied by the browser, no listener in production profile.
+ const off=scaffold.ctx.on('webserver/index-inject',(_table,peer)=>{
+  if(!revoke)revoke=authority.bind(peer,bp,Date.now()+300_000)
+ })
+ onTestFinished(()=>{off();revoke?.()})
+ await scaffold.ctx.loader.create({name:'@deepseek-ai/dsh-dataos'})
+ const browser=await chromium.launch()
+ try{
+  const page=await newEnglishPage(browser)
+  await page.setViewportSize({width:1440,height:900})
+  const console=watchConsole(page)
+  try{
+   await page.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
+   await page.getByRole('button',{name:'我的工作',exact:true}).click({timeout:30_000})
+   const work=page.getByRole('region',{name:'项目工作空间'})
+   await work.getByText('V5 月度续约率需求',{exact:true}).waitFor({timeout:30_000})
+   const capture=async(stage:string)=>{
+    const dir=process.env.DATAOS_WEB_EVIDENCE_DIR
+    if(!dir)return
+    await mkdir(dir,{recursive:true})
+    await page.screenshot({path:join(dir,stage+'.png')})
+   }
+   await capture('01-my-work-1440')
+   await work.getByRole('button',{name:'继续工作',exact:true}).click()
+   await page.getByRole('region',{name:'数据产品调查结果'}).getByRole('button',{name:'打开契约工作区'}).click({timeout:30_000})
+   const contract=page.getByRole('region',{name:'授权端口契约'})
+   await contract.getByText('V5 月度续约率需求',{exact:true}).waitFor({timeout:30_000})
+   await contract.getByRole('button',{name:'版本演进',exact:true}).click()
+   await contract.getByRole('button',{name:'恢复并审阅',exact:true}).click({timeout:30_000})
+   await expect.poll(async()=>{const raw=await contract.getByLabel('候选 JSON').inputValue();return nativeDocumentHash(JSON.parse(raw))},{timeout:20_000}).toBe(candidateHash)
+   await capture('02-recovered-contract-1440')
+   await contract.getByRole('button',{name:'关系与影响',exact:true}).click()
+   await contract.getByRole('region',{name:'声明关系画布'}).waitFor({timeout:20_000})
+   await capture('03-relations-1440')
+   for(const [width,height] of [[1366,768],[1920,1080]] as const){
+    await page.setViewportSize({width,height})
+    await capture('04-relations-'+width)
+   }
+   if(!revoke)throw Error('No authenticated test peer')
+   revoke()
+   await expect.poll(()=>page.getByRole('region',{name:'授权端口契约'}).count(),{timeout:20_000}).toBe(0)
+   expect(console.pageErrors).toEqual([])
+  }catch(error){await saveFailureShot(page,'dataos-project-work');throw error}
+ }finally{await browser.close()}
+},180_000)

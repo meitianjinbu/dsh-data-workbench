@@ -16,6 +16,7 @@ on:
       - 'tsconfig.base.json'
       - 'packages/extensions/dataos/**'
       - 'packages/client/ui-approval/**'
+      - 'apps/web/tests/dataos-project-work.e2e.ts'
       - 'pnpm-lock.yaml'
 permissions:
   contents: read
@@ -26,7 +27,7 @@ concurrency:
 jobs:
   native-baseline:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       DSH_GATE_CONCURRENCY: '1'
     steps:
@@ -59,3 +60,16 @@ jobs:
         run: pnpm exec vitest run packages/extensions/dataos/tests packages/client/ui-approval/tests
       - name: Native Agent investigation and persistent candidate journey
         run: pnpm exec vitest run --config vitest.e2e.config.ts apps/cli/tests/profiles/workbench-requirements.e2e.ts -t 'N01 native Mock LLM discovers' --retry=0
+      - name: Install native browser test engine
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Native Web project and contract journey
+        env:
+          DSH_SNAPSHOT: replay
+          DATAOS_WEB_EVIDENCE_DIR: ${{ runner.temp }}/dataos-web-evidence
+        run: pnpm exec vitest run --config vitest.web.config.ts apps/web/tests/dataos-project-work.e2e.ts --retry=0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dataos-native-web-evidence
+          path: ${{ runner.temp }}/dataos-web-evidence
+          if-no-files-found: ignore

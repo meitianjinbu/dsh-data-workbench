@@ -21,7 +21,7 @@ export type HostOptions = Omit<GatewayOptions, 'authenticate'> & {
   /** Explicit deployment opt-in to a dedicated, organization-controlled editor asset origin. */
   readonly editorUrl?: string
 }
-export function apply(ctx: Context, options: HostOptions): void {
+export function installDataOSAuthority(ctx:Context,options:HostOptions):DataOSAuthority {
   if (!options || typeof options.authorizeProductMetadata !== 'function' || !options.path) {
     throw Error('DATAOS_HOST_POLICY_REQUIRED')
   }
@@ -110,5 +110,10 @@ export function apply(ctx: Context, options: HostOptions): void {
     validateCandidate: (context, request, signal) => validatePortCandidate(authority.gateway, context, request, signal),
     readPort: (context, request, signal) => readPortFrame(authority.gateway, context, request, signal,editorUrl),
   })
+  return authority
+}
+
+export function apply(ctx:Context,options:HostOptions):void{
+  installDataOSAuthority(ctx,options)
   ctx.plugin(DataOSRemote)
 }

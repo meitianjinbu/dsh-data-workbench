@@ -7,12 +7,9 @@ import {createSqliteReviewGateway} from '../../../../../workbench/requirements/s
 import {authorizeFixtureProductMetadata} from '../../../../../workbench/requirements/src/fixture-native-products.mjs'
 import {readPortFrame} from '../../../../../workbench/requirements/src/dataos-port-reader.ts'
 import {validatePortCandidate} from '../../../../../workbench/requirements/src/dataos-candidate.ts'
-import {decodePortView,record} from '../../../../../packages/extensions/dataos/src/client/contract-view.ts'
-import {parsePortAddress} from '../../../../../packages/extensions/dataos/src/client/address.ts'
-import {portResultReference} from '../../../../../packages/extensions/dataos/src/client/port-result-reference.ts'
-import {verifyCandidateList} from '../../../../../packages/extensions/dataos/src/client/candidate-list.ts'
-import {verifyRecoveredCandidate} from '../../../../../packages/extensions/dataos/src/client/candidate-recovery.ts'
-import {prepareCandidateSave,matchesReceipt} from '../../../../../packages/extensions/dataos/src/client/candidate-save.ts'
+import {nativeDocumentHash} from '../../../../../workbench/requirements/src/native-contracts.mjs'
+import type {PortRequest,SaveCandidateRequest} from '../../../../../packages/extensions/dataos/src/types.ts'
+const record=(value:unknown):value is Record<string,unknown>=>typeof value==='object'&&value!==null&&!Array.isArray(value)
 import {createCollaborationResumeHost} from '../../../../../workbench/requirements/src/resume-dispatch.mjs'
 import {createNativeResumeReceiver} from '../../../../../workbench/requirements/src/native-resume-receiver.mjs'
 import {createHash} from 'node:crypto'
@@ -30,7 +27,7 @@ const ctx = await bootProductionProfile({
 })
 /** Test-only host-side handoff after the real Agent investigation.
  * No publication or production identity implied; exercise the same gateway, validator
- * and client projection used by the product, not a synthetic contract implementation. */
+ * used by the product, not a synthetic contract implementation. */
 async function candidateProbe(draft:unknown,mode:'save'|'reopen',sessionId?:string){
   if(!record(draft)||!record(draft.productChangeSet)||!Array.isArray(draft.productChangeSet.changes))throw Error('Missing native product plan')
   const change=draft.productChangeSet.changes[0]
@@ -40,9 +37,14 @@ async function candidateProbe(draft:unknown,mode:'save'|'reopen',sessionId?:stri
   const signal=new AbortController().signal
   const resolved=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('candidate-'+mode+'-resolve'),name:'product_port_resolve',arguments:JSON.stringify(args)}],signal})).results[0]?.result
   if(resolved?.isError||typeof resolved?.value!=='string')throw Error('Candidate tool result unavailable')
-  const reference=portResultReference(JSON.stringify(args),resolved.value)
-  const port=reference&&parsePortAddress(reference.address)
-  if(!reference||!port)throw Error('Exact tool reference rejected')
+  const envelope:unknown=JSON.parse(resolved.value)
+  const requested:unknown=JSON.parse(args.requestJson)
+  if(!record(envelope)||envelope.demandId!==demandId||envelope.authorized!==false||envelope.dataAccessGranted!==false||!record(envelope.result)||!record(requested))throw Error('Invalid tool receipt')
+  const result=envelope.result
+  const ref=result.productRef,contractRef=result.contractRef
+  if(!record(ref)||ref.kind!=='DataProduct'||typeof ref.domainId!=='string'||typeof ref.id!=='string'||typeof ref.version!=='string'||typeof ref.contentHash!=='string'||!record(contractRef)||typeof contractRef.id!=='string'||typeof contractRef.version!=='string'||typeof contractRef.contentHash!=='string'||typeof result.portId!=='string'||typeof result.releaseHash!=='string'||result.authorized!==false||result.dataAccessGranted!==false||result.portId!==requested.portId||result.releaseHash!==requested.releaseHash||nativeDocumentHash(ref)!==nativeDocumentHash(requested.productRef)||nativeDocumentHash(result.contract)!==contractRef.contentHash)throw Error('Exact tool reference rejected')
+  const port:PortRequest={demandId,portId:result.portId,releaseHash:result.releaseHash,productRef:{kind:'DataProduct',domainId:ref.domainId,id:ref.id,version:ref.version,contentHash:ref.contentHash}}
+  const reference={portId:port.portId,productId:ref.id,productVersion:ref.version,contractId:contractRef.id,contractVersion:contractRef.version,baseHash:contractRef.contentHash}
   const config=JSON.parse(await readFile(subjectPatch!,'utf8'))
   const path=config.flatMap((x:any)=>x.insert??[]).find((x:any)=>x.id==='workbench-local-fixture')?.config?.databasePath
   if(typeof path!=='string')throw Error('Missing fixture database path')
@@ -55,25 +57,26 @@ async function candidateProbe(draft:unknown,mode:'save'|'reopen',sessionId?:stri
     if(!work?.sessionId||work.projectId!=='local-project'||(sessionId!==undefined&&sessionId!==work.sessionId))throw Error('Exact persisted session binding unavailable')
     const frame=await readPortFrame(gateway,bp,port,signal)
     if(frame.status!=='available')throw Error('Authorized port unavailable')
-    const view=await decodePortView(frame.viewJson,port)
-    if(!view||view.contractRef.contentHash!==reference.baseHash)throw Error('Port projection mismatch')
+    const view:unknown=JSON.parse(frame.viewJson)
+    if(!record(view)||!record(view.contract)||!record(view.contractRef)||view.contractRef.contentHash!==reference.baseHash||nativeDocumentHash(view.contract)!==reference.baseHash)throw Error('Port projection mismatch')
     const request={port,baseHash:reference.baseHash}
     const edited={...view.contract,description:{...(record(view.contract.description)?view.contract.description:{}),purpose:'Verified fixture candidate for monthly CRM renewal review'}}
     const documentJson=JSON.stringify(edited)
     if(mode==='save'){
       const validation=await validatePortCandidate(gateway,bp,{...request,documentJson},signal)
       const demand=await gateway.getDemand(bp,{demandId})
-      const command=prepareCandidateSave(port,reference.baseHash,documentJson,validation,demand.revision,'v5-fixture-contract-candidate')
+      if(validation.status!=='valid'||validation.baseHash!==reference.baseHash)throw Error('Candidate validation failed')
+      const command:SaveCandidateRequest={port,baseHash:reference.baseHash,documentJson,candidateHash:validation.candidateHash,expectedRevision:demand.revision,commandId:'v5-fixture-contract-candidate',idempotencyKey:'v5-fixture-contract-candidate'}
       const receipt=await gateway.saveContractChangeCandidate(bp,command)
-      if(!record(receipt)||receipt.status!=='CANDIDATE'||receipt.authorized!==false||typeof receipt.id!=='string'||typeof receipt.contentHash!=='string'||typeof receipt.candidateHash!=='string'||typeof receipt.aggregateRevision!=='number'||!matchesReceipt(command,{status:'CANDIDATE',authorized:false,id:receipt.id,contentHash:receipt.contentHash,candidateHash:receipt.candidateHash,aggregateRevision:receipt.aggregateRevision}))throw Error('Candidate receipt mismatch')
+      if(!record(receipt)||receipt.status!=='CANDIDATE'||receipt.authorized!==false||typeof receipt.id!=='string'||typeof receipt.contentHash!=='string'||typeof receipt.candidateHash!=='string'||typeof receipt.aggregateRevision!=='number'||receipt.candidateHash!==command.candidateHash||receipt.aggregateRevision!==command.expectedRevision+1||!/^[a-f0-9]{64}$/.test(receipt.contentHash))throw Error('Candidate receipt mismatch')
     }
-    const list=verifyCandidateList(await gateway.listContractChangeCandidates(bp,request),port,reference.baseHash)
+    const list=await gateway.listContractChangeCandidates(bp,request)
     const item=list?.candidates[0]
-    if(!list||list.candidates.length!==1||!item)throw Error('Authorized candidate discovery mismatch')
+    if(list.status!=='available'||list.demandId!==demandId||list.baseHash!==reference.baseHash||list.projectId!==work.projectId||list.candidates.length!==1||!item)throw Error('Authorized candidate discovery mismatch')
     const saved=await gateway.getContractChangeCandidate(bp,{demandId,id:item.id})
     if(!record(saved)||saved.contentHash!==item.contentHash)throw Error('Candidate receipt not recovered')
-    const restored=await verifyRecoveredCandidate({status:'available',contentHash:item.contentHash,documentJson:JSON.stringify(saved.document)},port,item.id,reference.baseHash,view.contract)
-    if(!restored||JSON.stringify(JSON.parse(restored))!==documentJson)throw Error('Candidate content not recovered')
+    const restored=saved.document
+    if(!record(restored)||restored.id!==item.id||restored.demandId!==demandId||restored.projectId!==work.projectId||restored.authorized!==false||!record(restored.base)||!record(restored.base.contractRef)||restored.base.contractRef.contentHash!==reference.baseHash||nativeDocumentHash(restored)!==item.contentHash||nativeDocumentHash(restored.document)!==item.candidateHash||nativeDocumentHash(restored.document)!==nativeDocumentHash(edited))throw Error('Candidate content not recovered')
     let rejected=false
     try{await gateway.listContractChangeCandidates(denied,request)}catch{rejected=true}
     if(!rejected||(await gateway.listAssignedWork(denied)).items.length)throw Error('Cross-project disclosure')
