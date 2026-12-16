@@ -41,7 +41,7 @@ export interface SqliteReviewGateway {
  resolveDemandProductPort:Read
  saveContractChangeCandidate:Read
  listContractChangeCandidates:Read<Extract<CandidateListResult,{status:'available'}>>
- listAssignedWork:(context:unknown)=>Promise<Extract<WorkListFrame,{status:'available'}>>
+ listAssignedWork:(context:unknown,sessionId?:string)=>Promise<Extract<WorkListFrame,{status:'available'}>>
  getContractChangeCandidate:Read
  discoverNativeProducts:Read
  resolvePublishedPort:Read

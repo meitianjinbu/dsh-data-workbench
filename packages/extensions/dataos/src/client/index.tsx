@@ -9,6 +9,8 @@ import { DeclaredRelations } from './DeclaredRelations.tsx'
 import { NativeWorkspaceTools } from './NativeWorkspaceTools.tsx'
 import { ProductPortToolView } from './ProductPortToolView.tsx'
 import { MyWork, MyWorkIcon } from './MyWork.tsx'
+import { WorkHeader,WorkScopeLine,useSessionWork,type FollowSessionWork } from './WorkScope.tsx'
+import { matchesWorkDemand } from './assigned-work.ts'
 import type { PortResultReference } from './port-result-reference.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -38,8 +40,9 @@ type Recover = (request: CandidateRecoveryRequest, signal: AbortSignal) => Promi
 type Revision = (port: PortRequest, signal: AbortSignal) => Promise<CandidateRevisionResult>
 type Save = (request: SaveCandidateRequest, signal: AbortSignal) => Promise<SaveCandidateResult>
 type Validate = (request: CandidateRequest, signal: AbortSignal) => Promise<CandidateResult>
-function PortBody({ useTabInfo, useResource, sessionId, inputActions, validate, revision, save, recover, listCandidates, sidebar, relationsOnly }: PropsRuntime<'sidebar.right.pane.tab'> & { validate: Validate; revision: Revision; save: Save; recover: Recover; listCandidates:ListCandidates; sidebar: Context['sidebarRight']; relationsOnly: boolean }) {
+function PortBody({ useTabInfo, useResource, sessionId, inputActions, validate, revision, save, recover, listCandidates, followSessionWork, sidebar, relationsOnly }: PropsRuntime<'sidebar.right.pane.tab'> & { validate: Validate; revision: Revision; save: Save; recover: Recover; listCandidates:ListCandidates; followSessionWork:FollowSessionWork; sidebar: Context['sidebarRight']; relationsOnly: boolean }) {
   const { tab, panel } = useTabInfo()
+  const work=useSessionWork(tab.visible?sessionId:undefined,followSessionWork)
   const state = useResource<'dataos-port'>(tab.contentId)
   const frame = state.status === 'live' && state.value?.status === 'available' ? state.value : undefined
   const address = tab.contentId
@@ -67,19 +70,22 @@ function PortBody({ useTabInfo, useResource, sessionId, inputActions, validate, 
     try { run(); return true } catch { return false }
   }
   if (relationsOnly) return <section style={{padding:12,height:'100%',overflow:'auto'}}>
+    <WorkScopeLine work={work} sessionId={sessionId} demandId={port.demandId}/>
     <DeclaredRelations port={port} view={view} canLocate={()=>tab.visible && !tab.signal.aborted} onLocate={pointer=>{liveAction(()=>sidebar.openResourceIn(sessionId,address,{kind:contractKind,paneId:panel.id,preferNewPane:true,params:{dataosField:pointer,baseHash:view.contractRef.contentHash}}))}}/>
   </section>
   const navigationField = resolveFieldNavigation(tab.navigation.params, view.contractRef.contentHash, view.contract)
   const focusSuggestion=verifiedSuggestion(tab.navigation.params,{sessionId,address,baseHash:view.contractRef.contentHash},view.contract)
   function quoteForAI(pointer?:string):boolean {
-    if(!tab.visible||tab.signal.aborted)return false
+    if(!tab.visible||tab.signal.aborted||!matchesWorkDemand(work,sessionId,port.demandId))return false
     const quote=investigationQuote(address,view,pointer)
     if(!quote)return false
     try{return inputActions.insertQuote(quote)}catch{return false}
   }
-  return <ContractWorkspace {...(focusSuggestion===undefined?{}:{focusSuggestion})} quoteForAI={quoteForAI} listCandidates={signal=>listCandidates({port,baseHash:view.contractRef.contentHash},signal)} workspaceTools={<NativeWorkspaceTools openRelations={()=>liveAction(()=>sidebar.openResourceIn(sessionId,address,{kind:relationsKind,paneId:panel.id,preferNewPane:true}))} openBrowser={url=>liveAction(()=>tab.actions.openTab('browser',{preferNewPane:true,params:{url}}))}/>} {...(navigationField === undefined ? {} : { navigationField })} navigationRevision={tab.navigation.revision} key={address + ':' + verified.view.contractRef.contentHash} view={view} port={port} revision={signal => revision(port, signal)} save={save} recover={(id, signal) => recover({ port, id, baseHash: view.contractRef.contentHash }, signal)} validate={(documentJson, signal) => validate({ port, baseHash: view.contractRef.contentHash, documentJson }, signal)} />
+  return <ContractWorkspace {...(focusSuggestion===undefined?{}:{focusSuggestion})} {...(matchesWorkDemand(work,sessionId,port.demandId)?{quoteForAI}:{})} workScope={<WorkScopeLine work={work} sessionId={sessionId} demandId={port.demandId}/>} listCandidates={signal=>listCandidates({port,baseHash:view.contractRef.contentHash},signal)} workspaceTools={<NativeWorkspaceTools openRelations={()=>liveAction(()=>sidebar.openResourceIn(sessionId,address,{kind:relationsKind,paneId:panel.id,preferNewPane:true}))} openBrowser={url=>liveAction(()=>tab.actions.openTab('browser',{preferNewPane:true,params:{url}}))}/>} {...(navigationField === undefined ? {} : { navigationField })} navigationRevision={tab.navigation.revision} key={address + ':' + verified.view.contractRef.contentHash} view={view} port={port} revision={signal => revision(port, signal)} save={save} recover={(id, signal) => recover({ port, id, baseHash: view.contractRef.contentHash }, signal)} validate={(documentJson, signal) => validate({ port, baseHash: view.contractRef.contentHash, documentJson }, signal)} />
 }
 export function apply(ctx: Context): void {
+  const followSessionWork:FollowSessionWork=(sessionId,signal)=>ctx.remote.dataos.followAssignedWork({scope:'session',sessionId},signal)
+  ctx.slots.inject('conversation.session.header.actions',()=>ctx.slots.register({name:'conversation.session.header.actions',id:'dataos-work-scope',order:10,inject:()=>({followSessionWork})},WorkHeader))
   ctx.effect(() => ctx.resources.register(portProvider(ctx.remote.dataos)), 'dataos: native port provider')
   ctx.plugin({name:'dataos-my-work',inject:['layout','uiWorkspace','uiSession.sessionStatus','slots'],apply(scope:Context){
     scope.slots.inject('main',()=>scope.slots.register({name:'main',key:'dataos-my-work',inject:()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),returnToConversation:()=>scope.layout.selectPanel(null),followAssignedWork:(signal:AbortSignal)=>ctx.remote.dataos.followAssignedWork({scope:'assigned'},signal)})},MyWork))
@@ -126,10 +132,10 @@ export function apply(ctx: Context): void {
     const result = await ctx.remote.dataos.recoverCandidate(request, signal)
     return result.ok ? result.value : { status: 'unavailable' }
   }
-  function Body(props: PropsRuntime<'sidebar.right.pane.tab'>) { return <PortBody {...props} validate={validate} revision={revision} save={save} recover={recover} listCandidates={listCandidates} sidebar={ctx.sidebarRight} relationsOnly={false}/> }
+  function Body(props: PropsRuntime<'sidebar.right.pane.tab'>) { return <PortBody {...props} validate={validate} revision={revision} save={save} recover={recover} listCandidates={listCandidates} followSessionWork={followSessionWork} sidebar={ctx.sidebarRight} relationsOnly={false}/> }
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab', key: id,
   }, Body)), 'dataos: native port body')
-  function RelationsBody(props:PropsRuntime<'sidebar.right.pane.tab'>){return <PortBody {...props} validate={validate} revision={revision} save={save} recover={recover} listCandidates={listCandidates} sidebar={ctx.sidebarRight} relationsOnly={true}/>}
+  function RelationsBody(props:PropsRuntime<'sidebar.right.pane.tab'>){return <PortBody {...props} validate={validate} revision={revision} save={save} recover={recover} listCandidates={listCandidates} followSessionWork={followSessionWork} sidebar={ctx.sidebarRight} relationsOnly={true}/>}
   ctx.effect(()=>ctx.slots.inject('sidebar.right.pane.tab',()=>ctx.slots.register({name:'sidebar.right.pane.tab',key:relationId},RelationsBody)),'dataos: native relations body')
 }

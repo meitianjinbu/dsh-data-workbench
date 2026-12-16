@@ -28,10 +28,11 @@ const diffLabels = {codeLabel:'差异',wrapLabel:'自动换行',unwrapLabel:'取
 function Rules({ items }: { items: RuleView[] }) {
   return items.length ? <ul>{items.map(item => <li key={item.pointer}><code>{item.pointer}</code><JsonTree data={{rule:item.rule}} label="规则内容" labels={treeLabels}/></li>)}</ul> : <p>未声明相关规则</p>
 }
-export function ContractWorkspace({ view, port, validate, revision, save, recover, navigationField, navigationRevision, workspaceTools, focusSuggestion, quoteForAI, listCandidates }: {
+export function ContractWorkspace({ view, port, validate, revision, save, recover, navigationField, navigationRevision, workspaceTools, focusSuggestion, quoteForAI, listCandidates, workScope }: {
   view: PortView; port: PortRequest
   navigationField?: string; navigationRevision: number
   workspaceTools?: ReactNode
+  workScope?: ReactNode
   focusSuggestion?: WorkSuggestion
   quoteForAI?: (pointer?:string)=>boolean
   listCandidates?: (signal:AbortSignal)=>Promise<CandidateListResult>
@@ -214,9 +215,10 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
       setFieldEdit(undefined)
     } catch (cause) { setError(cause instanceof Error?cause.message:'字段操作失败') }
   }
-  if(editorSession)return <section aria-label="契约设计工作区" style={{padding:12,overflow:'auto',height:'100%'}}><h2 style={{margin:'0 0 10px'}}>{view.productName} / {view.contractRef.id}</h2><EmbeddedContractEditor url={editorSession.url} base={view.contract} observed={editorSession.observed} current={draft} onClose={()=>setEditorSession(undefined)} onApply={next=>{if(draft!==editorSession.observed||editLocked)return;changeDraft(next);setEditorSession(undefined);select('review');setChanges(candidateDiff(view.contract,JSON.parse(next)))}}/></section>
+  if(editorSession)return <section aria-label="契约设计工作区" style={{padding:12,overflow:'auto',height:'100%'}}>{workScope}<h2 style={{margin:'0 0 10px'}}>{view.productName} / {view.contractRef.id}</h2><EmbeddedContractEditor url={editorSession.url} base={view.contract} observed={editorSession.observed} current={draft} onClose={()=>setEditorSession(undefined)} onApply={next=>{if(draft!==editorSession.observed||editLocked)return;changeDraft(next);setEditorSession(undefined);select('review');setChanges(candidateDiff(view.contract,JSON.parse(next)))}}/></section>
   const visible = fields.filter(x => [x.name, x.object, String(x.field.description ?? '')].some(s => s.toLowerCase().includes(filter.toLowerCase())))
   return <section aria-label="授权端口契约" style={{ overflow: 'auto', padding: 12, height: '100%' }}>
+    {workScope}
     <header style={{display:'grid',gap:8,marginBottom:12}}><div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}><Tag tone="neutral">Contract Studio</Tag><Tag tone={dirty?'warning':'success'}>{dirty?'候选草稿':'发布基线'}</Tag></div><h2 style={{margin:0}}>{view.productName} / {view.port.id}</h2><div>{view.contractRef.id} · {view.contractRef.version}</div><small>已发布元数据 · 不授予数据访问权限</small></header>
     <nav aria-label="契约生命周期视图" style={{display:'flex',gap:4,flexWrap:'wrap',marginBottom:12}}>{lifecycleViews.map(item=><Button key={item.id} size="sm" variant={activeLifecycle===item.id?'outline':'ghost'} aria-pressed={activeLifecycle===item.id} disabled={!!fieldEdit&&activeLifecycle!==item.id} onClick={()=>{if(item.id!==activeLifecycle||section==='review')select(item.id==='design'?'structure':item.id)}}>{item.label}</Button>)}</nav>
     {activeLifecycle==='design'&&<nav aria-label="契约设计视图" style={{display:'flex',gap:4,flexWrap:'wrap',marginBottom:10}}>{(Object.keys(labels) as DesignSection[]).map(key=><Button size="sm" variant={section===key?'outline':'ghost'} key={key} aria-pressed={section===key} disabled={!!fieldEdit&&section!==key} onClick={()=>select(key)}>{labels[key]}</Button>)}</nav>}

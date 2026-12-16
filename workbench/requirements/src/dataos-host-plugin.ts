@@ -39,11 +39,11 @@ export function apply(ctx: Context, options: HostOptions): void {
   ctx.provide('dataosHostAuthority', authority)
   ctx.provide('dataosAuthority', {
     lease: peer => authority.lease(peer),
-    listAssignedWork:async(context,signal):Promise<WorkListFrame>=>{
+    listAssignedWork:async(context,signal,sessionId):Promise<WorkListFrame>=>{
       try{
         signal.throwIfAborted()
         if(!sqlite)return {status:'unavailable'}
-        const value=await sqlite.listAssignedWork(context)
+        const value=await sqlite.listAssignedWork(context,sessionId)
         signal.throwIfAborted()
         return value
       }catch{return {status:'unavailable'}}

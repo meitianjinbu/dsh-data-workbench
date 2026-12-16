@@ -989,14 +989,16 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         }
         return {demandId:id,sessionId,projectId:d.projectId}
       })},
-      listAssignedWork(p){return transaction(()=>{
+      listAssignedWork(p,sessionId){return transaction(()=>{
+        if(sessionId!==undefined&&(!text(sessionId)||sessionId.length>256))fail('INVALID_INPUT')
         if(!p.roles.includes('DATA_BP')||!Array.isArray(p.projectIds)||!p.projectIds.every(text))fail('FORBIDDEN')
         if(!p.projectIds.length)return {status:'available',items:[],hasMore:false}
         const rows=db.prepare(`SELECT d.demand_id,b.session_id,b.actor_id,b.project_id
           FROM demand d LEFT JOIN demand_session b ON b.tenant_id=d.tenant_id AND b.demand_id=d.demand_id
           WHERE d.tenant_id=? AND json_extract(d.document,'$.bpId')=?
           AND json_extract(d.document,'$.projectId') IN (SELECT value FROM json_each(?))
-          ORDER BY CASE WHEN json_extract(d.document,'$.status')='FULFILLED' THEN 1 ELSE 0 END,d.demand_id LIMIT 51`).all(p.tenantId,p.actorId,JSON.stringify(p.projectIds))
+          AND (? IS NULL OR b.session_id=?)
+          ORDER BY CASE WHEN json_extract(d.document,'$.status')='FULFILLED' THEN 1 ELSE 0 END,d.demand_id LIMIT 51`).all(p.tenantId,p.actorId,JSON.stringify(p.projectIds),sessionId??null,sessionId??null)
         const items=rows.slice(0,50).map(row=>{
           const d=domain.get(p,row.demand_id)
           if(d.bpId!==p.actorId||!text(d.projectId)||!text(d.title))fail('FORBIDDEN')

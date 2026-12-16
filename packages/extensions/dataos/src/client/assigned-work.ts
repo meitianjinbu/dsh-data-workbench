@@ -14,3 +14,14 @@ export function verifyAssignedWork(value:unknown):Extract<WorkListFrame,{status:
 export function sameWorkBinding(a:AssignedWork,b:AssignedWork):boolean{
  return a.projectId===b.projectId&&a.demandId===b.demandId&&a.sessionId!==null&&a.sessionId===b.sessionId
 }
+
+/** Exact session lookup is deliberately independent of the bounded My Work roster. */
+export function verifySessionWork(value:unknown,sessionId:string):AssignedWork|undefined{
+ const frame=verifyAssignedWork(value)
+ if(!frame||frame.hasMore||frame.items.length!==1)return undefined
+ const row=frame.items[0]
+ return row?.sessionId===sessionId?row:undefined
+}
+export function matchesWorkDemand(work:AssignedWork|undefined,sessionId:string,demandId:string):boolean{
+ return work!==undefined&&work.sessionId===sessionId&&work.demandId===demandId
+}

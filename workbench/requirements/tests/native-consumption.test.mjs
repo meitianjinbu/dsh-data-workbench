@@ -226,6 +226,11 @@ test('assigned work projection preserves project isolation and actual session bi
   assert.equal(roster.hasMore,false);
   assert.deepEqual(roster.items.map(x=>[x.demandId,x.projectId,x.sessionId]),[['d1','p1','session-1'],['d2','p2',null]]);
   assert.equal(roster.items[0].title,'Renewal d1');
+  assert.deepEqual((await gateway.listAssignedWork(bp,'session-1')).items, [roster.items[0]]);
+  assert.deepEqual((await gateway.listAssignedWork(bp,'missing')).items,[]);
+  assert.deepEqual((await gateway.listAssignedWork({...bp,projectIds:['p2']},'session-1')).items,[]);
+  assert.deepEqual((await gateway.listAssignedWork({...bp,actorId:'another'},'session-1')).items,[]);
+  await assert.rejects(()=>gateway.listAssignedWork(bp,''),e=>e.code==='INVALID_INPUT');
   assert.deepEqual((await gateway.listAssignedWork({...bp,projectIds:['p2']})).items.map(x=>x.demandId),['d2']);
   assert.deepEqual((await gateway.listAssignedWork({...bp,actorId:'another'})).items,[]);
   assert.deepEqual((await gateway.listAssignedWork({...bp,tenantId:'b'})).items,[]);

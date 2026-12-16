@@ -132,7 +132,7 @@ export default class DataOSRemote extends TypertRemoteService {
   async *followAssignedWork(request:WorkListRequest,signal:AbortSignal):AsyncIterable<WorkListFrame>{
     const unavailable:WorkListFrame={status:'unavailable'}
     const peer=this.ctx.invocation?.peer
-    if(!peer||request?.scope!=='assigned'){yield unavailable;return}
+    if(!peer||!request||!(request.scope==='assigned'||(request.scope==='session'&&typeof request.sessionId==='string'&&request.sessionId.trim()&&request.sessionId.length<=256))){yield unavailable;return}
     const authority=this.ctx.dataosAuthority
     const lease=authority.lease(peer)
     if(!lease||!authority.listAssignedWork){yield unavailable;return}
@@ -145,7 +145,7 @@ export default class DataOSRemote extends TypertRemoteService {
       else generation.addEventListener('abort',wake,{once:true})
     })
     try{
-      const result=await Promise.race([invalidated,authority.listAssignedWork(lease.context,generation)])
+      const result=await Promise.race([invalidated,authority.listAssignedWork(lease.context,generation,request.scope==='session'?request.sessionId:undefined)])
       if(lifetime.aborted)return
       if(generation.aborted||result.status!=='available'){yield unavailable;return}
       yield result
