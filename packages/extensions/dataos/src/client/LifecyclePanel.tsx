@@ -6,6 +6,7 @@ export const lifecycleViews:ReadonlyArray<{id:LifecycleView;label:string}>=[
  {id:'overview',label:'概览'},{id:'design',label:'契约设计'},{id:'relations',label:'关系与影响'},
  {id:'verification',label:'履约验证'},{id:'evolution',label:'版本演进'},{id:'consumption',label:'消费与服务'},
 ]
+const componentLabels={NOT_HANDED_OFF:'尚未交接',HANDED_OFF:'已交接',INVALIDATED:'已失效 · 需修复',REHANDED_OFF:'已重新交接 · 需核对'} as const
 export function LifecyclePanel({section,state,onDesign,onReview,onVerification}:{
  section:Exclude<LifecycleView,'design'|'relations'>;state:Projection;onDesign:()=>void;onReview:()=>void;onVerification:()=>void
 }){
@@ -27,6 +28,16 @@ export function LifecyclePanel({section,state,onDesign,onReview,onVerification}:
    <section aria-label="需求级历史验收证据" style={{display:'grid',gap:8,borderTop:'1px solid var(--dsw-alias-border-l2)',paddingTop:12}}>
     <strong>需求级历史验收证据</strong><small>读取自现有 SQLite 验收记录的授权快照；不是当前端口、候选契约或运行状态的验证结论。</small>
     {state.verificationHistory===undefined?<p role="status">历史验收证据不可用。</p>:state.verificationHistory.records.length===0?<p role="status">当前需求尚无历史验收记录。</p>:<>{state.verificationHistory.records.map(item=><article key={item.revision} style={{display:'grid',gap:5,padding:'8px 0',borderBottom:'1px solid var(--dsw-alias-border-l2)'}}><strong>验证轮次 {item.revision}</strong><div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Tag>组件 {item.componentStatus}</Tag><Tag>消费 {item.consumptionStatus}</Tag></div><details><summary>历史承诺引用</summary><small style={{overflowWrap:'anywhere'}}>{item.agreementHash}</small></details></article>)}{state.verificationHistory.hasMore&&<small>仅显示最近20条。</small>}</>}
+   </section>
+   <section aria-label="交付承诺与组件状态" style={{display:'grid',gap:8,borderTop:'1px solid var(--dsw-alias-border-l2)',paddingTop:12}}>
+    <strong>交付承诺与组件状态</strong><small>需求级读取快照；交接不等于实现完成。当前端口实际履约及复验仍需独立证据。</small>
+    {state.deliverySnapshot===undefined?<p role="status">正式承诺或组件状态不可用。</p>:<>
+     <div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Tag>承诺 r{state.deliverySnapshot.agreementRevision}</Tag><Tag>需求 r{state.deliverySnapshot.aggregateRevision}</Tag></div>
+     {state.deliverySnapshot.components.map(component=><div key={component.id} style={{display:'flex',flexWrap:'wrap',justifyContent:'space-between',gap:8,overflowWrap:'anywhere'}}><span>{component.id}</span><Tag tone={component.state==='INVALIDATED'?'warning':'neutral'}>{componentLabels[component.state]}</Tag></div>)}
+     {state.deliverySnapshot.hasMore&&<small>仅显示前50项，失效组件优先。</small>}
+     <details><summary>正式承诺引用</summary><small style={{overflowWrap:'anywhere'}}>{state.deliverySnapshot.agreementHash}</small></details>
+     <small>如需确认最新状态，请重新读取授权对象；此处不提交交接、修复或审批。</small>
+    </>}
    </section>
    <div><Button variant="outline" onClick={onReview}>进入候选审阅与 Host 校验</Button></div>
  </section>

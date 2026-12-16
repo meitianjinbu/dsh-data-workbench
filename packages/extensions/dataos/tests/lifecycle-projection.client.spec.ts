@@ -1,10 +1,21 @@
 import {describe,expect,it} from 'vitest'
 import {lifecycleProjection} from '../src/client/lifecycle-projection.ts'
-import {decodeVerificationHistory,type PortView} from '../src/client/contract-view.ts'
+import {decodeVerificationHistory,decodeDeliverySnapshot,type PortView} from '../src/client/contract-view.ts'
 const editing={kind:'editing'} as const
 const baseHash='a'.repeat(64)
 const view:PortView={productName:'Orders',port:{id:'out',description:'Declared output'},contractRef:{id:'orders',version:'1.2.0',contentHash:baseHash},contract:{id:'orders',version:'1.2.0',kind:'DataContract',status:'active',schema:[{name:'orders',properties:[{name:'amount'}]}]}}
 describe('lifecycle projection from authorized facts',()=>{
+  it('keeps component handoff and repair separate from current verified delivery',()=>{
+    const payload={demandId:'d1',aggregateRevision:9,agreementRevision:2,agreementHash:'c'.repeat(64),scope:'DEMAND_DELIVERY_SNAPSHOT',components:[{id:'a',state:'INVALIDATED',secret:'omit'},{id:'b',state:'REHANDED_OFF'}],hasMore:false,authorized:false}
+    const snapshot=decodeDeliverySnapshot(payload,'d1')
+    expect(snapshot?.components).toEqual([{id:'a',state:'INVALIDATED'},{id:'b',state:'REHANDED_OFF'}])
+    expect(decodeDeliverySnapshot(payload,'d2')).toBeUndefined()
+    expect(decodeDeliverySnapshot({...payload,components:[{id:'a',state:'PASS'}]},'d1')).toBeUndefined()
+    expect(decodeDeliverySnapshot({...payload,components:[payload.components[0],payload.components[0]]},'d1')).toBeUndefined()
+    const p=lifecycleProjection({...view,...(snapshot?{deliverySnapshot:snapshot}:{})},editing,undefined)
+    expect(p.deliverySnapshot?.components[0]?.state).toBe('INVALIDATED')
+    expect(p.consumption).toBe('unknown');expect(p.runtime).toBe('unknown')
+  })
   it('shows historical demand evidence without promoting it to current consumption',()=>{
     const payload={demandId:'d1',scope:'DEMAND_HISTORY',records:[{revision:2,agreementHash:'b'.repeat(64),componentStatus:'PASS',consumptionStatus:'PASS',private:'omit'}],hasMore:false,authorized:false}
     const history=decodeVerificationHistory(payload,'d1')

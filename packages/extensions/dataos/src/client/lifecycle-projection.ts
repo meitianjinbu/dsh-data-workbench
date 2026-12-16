@@ -18,6 +18,7 @@ export function lifecycleProjection(view:PortView,work:CandidateWorkspaceState,v
     standard,
     compatibility:'unknown',semantic:'unknown',consumption:'unknown',runtime:'unknown',
     verificationHistory:view.verificationHistory,
+    deliverySnapshot:view.deliverySnapshot,
     history:'unavailable',consumers:'unavailable',migration:'unavailable',
   } as const
 }

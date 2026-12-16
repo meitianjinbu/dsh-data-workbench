@@ -70,3 +70,19 @@ export interface DemandVerificationHistory {
  hasMore:boolean
  authorized:false
 }
+
+/** Read-only demand snapshot, distinct from port-specific fulfillment and authorization. */
+export interface DeliveryComponentSummary {
+ id:string
+ state:'NOT_HANDED_OFF'|'HANDED_OFF'|'INVALIDATED'|'REHANDED_OFF'
+}
+export interface DemandDeliverySnapshot {
+ demandId:string
+ aggregateRevision:number
+ agreementHash:string
+ agreementRevision:number
+ scope:'DEMAND_DELIVERY_SNAPSHOT'
+ components:DeliveryComponentSummary[]
+ hasMore:boolean
+ authorized:false
+}

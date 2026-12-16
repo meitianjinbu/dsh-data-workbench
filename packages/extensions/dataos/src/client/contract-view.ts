@@ -1,5 +1,5 @@
 /** Native ODCS inspection and local candidate semantics. No publication authority. */
-import type { PortRequest, DemandVerificationHistory, DemandVerificationSummary } from '../types.ts'
+import type { PortRequest, DemandVerificationHistory, DemandVerificationSummary, DemandDeliverySnapshot, DeliveryComponentSummary } from '../types.ts'
 type RecordValue = Record<string, unknown>
 export const record = (value: unknown): value is RecordValue => value !== null && typeof value === 'object' && !Array.isArray(value)
 const list = (value: unknown): unknown[] => Array.isArray(value) ? value : []
@@ -11,6 +11,7 @@ export interface PortView {
   /** Trusted deployment metadata, not part of the native contract. */
   editorUrl?: string
   verificationHistory?:DemandVerificationHistory
+  deliverySnapshot?:DemandDeliverySnapshot
 }
 export function canonical(value: unknown): string {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
@@ -36,6 +37,19 @@ export function decodeVerificationHistory(value:unknown,demandId:string):DemandV
  }
  return {demandId,scope:'DEMAND_HISTORY',records,hasMore:value.hasMore,authorized:false}
 }
+export function decodeDeliverySnapshot(value:unknown,demandId:string):DemandDeliverySnapshot|undefined{
+ if(!record(value)||value.demandId!==demandId||value.scope!=='DEMAND_DELIVERY_SNAPSHOT'||value.authorized!==false||
+ typeof value.aggregateRevision!=='number'||!Number.isSafeInteger(value.aggregateRevision)||value.aggregateRevision<1||
+ typeof value.agreementRevision!=='number'||!Number.isSafeInteger(value.agreementRevision)||value.agreementRevision<1||
+ typeof value.agreementHash!=='string'||!/^[a-f0-9]{64}$/.test(value.agreementHash)||typeof value.hasMore!=='boolean'||!Array.isArray(value.components)||value.components.length>50)return undefined
+ const components:DeliveryComponentSummary[]=[],ids=new Set<string>()
+ for(const row of value.components){
+  if(!record(row)||typeof row.id!=='string'||!row.id.trim()||row.id.length>256||ids.has(row.id)||
+     !(row.state==='NOT_HANDED_OFF'||row.state==='HANDED_OFF'||row.state==='INVALIDATED'||row.state==='REHANDED_OFF'))return undefined
+  ids.add(row.id);components.push({id:row.id,state:row.state})
+ }
+ return {demandId,aggregateRevision:value.aggregateRevision,agreementHash:value.agreementHash,agreementRevision:value.agreementRevision,scope:'DEMAND_DELIVERY_SNAPSHOT',components,hasMore:value.hasMore,authorized:false}
+}
 export async function decodePortView(json: string, query: PortRequest): Promise<PortView | undefined> {
   try {
     const value: unknown = JSON.parse(json)
@@ -48,7 +62,8 @@ export async function decodePortView(json: string, query: PortRequest): Promise<
         typeof ref.version !== 'string' || typeof ref.contentHash !== 'string' ||
         value.contract.id !== ref.id || value.contract.version !== ref.version || await hash(value.contract) !== ref.contentHash) return undefined
     const history=decodeVerificationHistory(value.verificationHistory,query.demandId)
-    return { ...(history===undefined?{}:{verificationHistory:history}),productName: value.productName, port: { id: query.portId, description: value.port.description },
+    const delivery=decodeDeliverySnapshot(value.deliverySnapshot,query.demandId)
+    return { ...(delivery===undefined?{}:{deliverySnapshot:delivery}),...(history===undefined?{}:{verificationHistory:history}),productName: value.productName, port: { id: query.portId, description: value.port.description },
       contractRef: { id: ref.id, version: ref.version, contentHash: ref.contentHash }, contract: value.contract,
       ...(typeof value.editorUrl==='string'?{editorUrl:value.editorUrl}:{}) }
   } catch { return undefined }

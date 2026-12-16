@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { readPortFrame, type PortRequest } from './dataos-port-reader.ts'
 import { nativeDocumentHash } from './native-contracts.mjs'
@@ -41,6 +42,34 @@ describe('DataOS Host port read', () => {
     let called=false
     const frame=await readPortFrame({resolveDemandProductPort:async()=>({...result,portId:'other'}),listConsumptionVerifications:async()=>{called=true;return []}},'opaque',request,new AbortController().signal)
     expect(frame.status).toBe('unavailable');expect(called).toBe(false)
+  })
+  it('shows authorized baseline and component repair snapshots without exposing implementation details',async()=>{
+    const demand={tenantId:'t',demandId:'d1',projectId:'p1',bpId:'bp',revision:9,status:'HANDED_OFF'}
+    const document={demandId:'d1',revision:2,status:'BASELINED',authorized:true,components:[{id:'a',specification:'private-spec'},{id:'b'},{id:'c'},{id:'d'}]}
+    const contentHash=createHash('sha256').update(JSON.stringify(document)).digest('hex')
+    const handoff=(id:string)=>({demandId:'d1',agreementHash:contentHash,authorized:true,component:{id},authorizationId:'private-auth'})
+    const states=[
+      {componentId:'a',status:'INVALIDATED',handoff:handoff('a'),invalidation:{verificationRevision:1},repair:null},
+      {componentId:'b',status:'HANDED_OFF',handoff:handoff('b'),invalidation:{verificationRevision:1},repair:{componentId:'b',agreementHash:contentHash,verificationRevision:1,implementationRef:'private-implementation'}},
+      {componentId:'c',status:'HANDED_OFF',handoff:handoff('c'),invalidation:null,repair:null}
+    ]
+    const gateway={
+      resolveDemandProductPort:async()=>result,
+      getDemand:async()=>demand,
+      getAgreementBaseline:async()=>({...document,contentHash}) as unknown as Awaited<ReturnType<import('./sqlite-gateway.mjs').SqliteReviewGateway['getAgreementBaseline']>>,
+      getComponentState:async()=>states
+    }
+    const frame=await readPortFrame(gateway,'opaque',request,new AbortController().signal)
+    if(frame.status!=='available')throw Error('missing frame')
+    expect(JSON.parse(frame.viewJson).deliverySnapshot).toMatchObject({demandId:'d1',aggregateRevision:9,agreementHash:contentHash,scope:'DEMAND_DELIVERY_SNAPSHOT',authorized:false,components:[{id:'a',state:'INVALIDATED'},{id:'b',state:'REHANDED_OFF'},{id:'c',state:'HANDED_OFF'},{id:'d',state:'NOT_HANDED_OFF'}]})
+    expect(frame.viewJson).not.toContain('private-')
+    let reads=0
+    const changed=await readPortFrame({...gateway,getDemand:async()=>({...demand,revision:9+reads++})},'opaque',request,new AbortController().signal)
+    if(changed.status!=='available')throw Error('missing frame')
+    expect(JSON.parse(changed.viewJson).deliverySnapshot).toBeUndefined()
+    const foreign=await readPortFrame({...gateway,getComponentState:async()=>[{...states[0],handoff:handoff('foreign')}]},'opaque',request,new AbortController().signal)
+    if(foreign.status!=='available')throw Error('missing frame')
+    expect(JSON.parse(foreign.viewJson).deliverySnapshot).toBeUndefined()
   })
   it('refuses absent identity and mismatched contract hashes', async () => {
     const gateway = { resolveDemandProductPort: async () => ({ ...result, contract: { ...contract, name: 'tampered' } }) }
