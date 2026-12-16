@@ -8,8 +8,8 @@ import type { PortView } from './contract-view.ts'
 
 const pageSize=12
 const names: Record<RelationNode['kind'],string> = {product:'数据产品',port:'消费端口',contract:'数据契约',field:'字段'}
-export function DeclaredRelations({port,view,canLocate,onLocate}: {
-  port:PortRequest; view:PortView; canLocate:(pointer:string)=>boolean; onLocate:(pointer:string)=>void
+export function DeclaredRelations({port,view,canLocate,onLocate,workspace=false}: {
+  port:PortRequest; view:PortView; canLocate:(pointer:string)=>boolean; onLocate:(pointer:string)=>void; workspace?:boolean
 }) {
   const graph=useMemo(()=>projectDeclaredPort(port,view),[port,view])
   const [query,setQuery]=useState('')
@@ -21,7 +21,7 @@ export function DeclaredRelations({port,view,canLocate,onLocate}: {
   const [mode,setMode]=useState<'canvas'|'list'>('canvas')
   const visibleFields=useMemo(()=>matches.slice(current*pageSize,(current+1)*pageSize),[matches,current])
   const visibleGraph=useMemo(()=>declaredGraphSlice(graph,visibleFields.map(node=>node.id)),[graph,visibleFields])
-  return <section aria-label="已发布声明关系" style={{display:'grid',gap:12,minWidth:0}}>
+  return <section aria-label="已发布声明关系" style={{display:'flex',flexDirection:'column',gap:10,minWidth:0,...(workspace?{flex:1,minHeight:0}:{})}}>
     <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}><Tag tone="info">DECLARED</Tag><span>已发布声明关系</span><Tag>{graph.nodes.length} 对象 · {graph.edges.length} 关系</Tag></div>
     <small>来自已验证的发布版本，不代表运行血缘、实际影响范围或数据访问授权。</small>
     <div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Button size="sm" variant={mode==='canvas'?'outline':'ghost'} aria-pressed={mode==='canvas'} onClick={()=>setMode('canvas')}>画布</Button><Button size="sm" variant={mode==='list'?'outline':'ghost'} aria-pressed={mode==='list'} onClick={()=>setMode('list')}>清单</Button></div>
@@ -38,7 +38,7 @@ export function DeclaredRelations({port,view,canLocate,onLocate}: {
       <Input aria-label="关系字段搜索" placeholder="搜索关系中的字段" value={query} onChange={event=>{setQuery(event.currentTarget.value);setPage(0)}}/>
       <Tag tone="neutral">{matches.length} 个字段</Tag>
     </div>
-    {mode==='canvas'?<RelationCanvas graph={visibleGraph} canLocate={canLocate} onLocate={onLocate}/>:<div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(180px,100%),1fr))',gap:8}}>
+    {mode==='canvas'?<RelationCanvas graph={visibleGraph} canLocate={canLocate} onLocate={onLocate} workspace={workspace}/>:<div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(180px,100%),1fr))',gap:8}}>
       {visibleFields.map(node=>{
         const pointer=node.pointer
         const enabled=pointer!==undefined && canLocate(pointer)

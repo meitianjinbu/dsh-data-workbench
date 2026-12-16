@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import dataosRemote from '@deepseek-ai/dsh-dataos/remote'
@@ -47,6 +47,7 @@ function PortBody({ useTabInfo, useResource, sessionId, inputActions, validate, 
   const state = useResource<'dataos-port'>(tab.contentId)
   const frame = state.status === 'live' && state.value?.status === 'available' ? state.value : undefined
   const address = tab.contentId
+  const port = useMemo(()=>parsePortAddress(address),[address])
   const [verified, setVerified] = useState<{ address: string; frame: Extract<import('../types.ts').PortFrame, {status: 'available'}>; view: PortView | undefined }>()
   useEffect(() => {
     let active = true
@@ -63,7 +64,6 @@ function PortBody({ useTabInfo, useResource, sessionId, inputActions, validate, 
   if (!frame) return <p role="status">{state.status === 'loading' ? '正在读取授权资源…' : '资源不可用'}</p>
   if (!verified || verified.address !== address || verified.frame !== frame) return <p role="status">正在验证契约版本…</p>
   if (!verified.view) return <p role="alert">资源完整性验证失败</p>
-  const port = parsePortAddress(address)
   if (!port) return <p role="alert">资源地址不可用</p>
   const view = verified.view
   const demandId = port.demandId
@@ -71,9 +71,9 @@ function PortBody({ useTabInfo, useResource, sessionId, inputActions, validate, 
     if (!tab.visible || tab.signal.aborted) return false
     try { run(); return true } catch { return false }
   }
-  if (relationsOnly) return <section style={{padding:12,height:'100%',overflow:'auto'}}>
+  if (relationsOnly) return <section style={{padding:12,height:'100%',minHeight:0,boxSizing:'border-box',display:'flex',flexDirection:'column',gap:8,overflow:'auto'}}>
     <WorkScopeLine work={work} sessionId={sessionId} demandId={port.demandId}/>
-    <DeclaredRelations port={port} view={view} canLocate={()=>tab.visible && !tab.signal.aborted} onLocate={pointer=>{liveAction(()=>sidebar.openResourceIn(sessionId,address,{kind:contractKind,paneId:panel.id,preferNewPane:true,params:{dataosField:pointer,baseHash:view.contractRef.contentHash}}))}}/>
+    <DeclaredRelations key={JSON.stringify([sessionId,address,view.contractRef.contentHash])} workspace port={port} view={view} canLocate={()=>tab.visible && !tab.signal.aborted} onLocate={pointer=>{liveAction(()=>sidebar.openResourceIn(sessionId,address,{kind:contractKind,paneId:panel.id,preferNewPane:true,params:{dataosField:pointer,baseHash:view.contractRef.contentHash}}))}}/>
   </section>
   const navigationField = resolveFieldNavigation(tab.navigation.params, view.contractRef.contentHash, view.contract)
   const focusContext={sessionId,address,baseHash:view.contractRef.contentHash}
@@ -123,7 +123,7 @@ function registerWorkspace(ctx: Context): void {
     },
   }), 'dataos: native port tab')
   ctx.effect(() => ctx.sidebarRightTabs.register({
-    id:relationId,kind:relationsKind,priority:'fallback',patterns:['dsh-resource://dataos-port/**'],
+    id:relationId,kind:relationsKind,keepMounted:true,priority:'fallback',patterns:['dsh-resource://dataos-port/**'],
     canOpen:address=>parsePortAddress(address)!==undefined,
     title:address=>{const request=parsePortAddress(address);return request?'关系 / '+request.productRef.id+' / '+request.portId:'DataOS 关系'}
   }), 'dataos: native published relations tab')
