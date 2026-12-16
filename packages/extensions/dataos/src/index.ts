@@ -1,7 +1,7 @@
 /** DataOS Host Remote. Explicit deployment authority is required; no local-owner fallback. */
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService, type TypertResource } from '@deepseek-ai/dsh-typert-protocol'
-import type { PortFrame, PortRequest, DataOSRemoteAuthority, CandidateRequest, CandidateResult } from './types.ts'
+import type { PortFrame, PortRequest, DataOSRemoteAuthority, CandidateRequest, CandidateResult, SaveCandidateRequest, SaveCandidateResult, CandidateRevisionResult } from './types.ts'
 export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -49,6 +49,44 @@ export default class DataOSRemote extends TypertRemoteService {
     } catch {
       return unavailable
     }
+  }
+
+  @Remote({ resources: {
+    dataosDemand: (request: PortRequest) => request.demandId,
+    dataosProduct: (request: PortRequest) => JSON.stringify([request.productRef.domainId, request.productRef.id]),
+  } })
+  async candidateRevision(request: PortRequest, signal: AbortSignal): Promise<CandidateRevisionResult> {
+    const peer = this.ctx.invocation?.peer
+    if (!peer) return { status: 'unavailable' }
+    const authority = this.ctx.dataosAuthority
+    const lease = authority.lease(peer)
+    if (!lease) return { status: 'unavailable' }
+    const generation = AbortSignal.any([signal, peer.signal, lease.signal, this.lifetime.signal])
+    try {
+      generation.throwIfAborted()
+      const result = await authority.candidateRevision(lease.context, request, generation)
+      return generation.aborted ? { status: 'unavailable' } : result
+    } catch { return { status: 'unavailable' } }
+  }
+
+  /** Saves a project candidate only; this endpoint cannot publish an asset. */
+  @Remote({ resources: {
+    dataosDemand: (request: SaveCandidateRequest) => request.port.demandId,
+    dataosProduct: (request: SaveCandidateRequest) => JSON.stringify([request.port.productRef.domainId, request.port.productRef.id]),
+  } })
+  async saveCandidate(request: SaveCandidateRequest, signal: AbortSignal): Promise<SaveCandidateResult> {
+    const unavailable: SaveCandidateResult = { status: 'unavailable', authorized: false }
+    const peer = this.ctx.invocation?.peer
+    if (!peer) return unavailable
+    const authority = this.ctx.dataosAuthority
+    const lease = authority.lease(peer)
+    if (!lease) return unavailable
+    const generation = AbortSignal.any([signal, peer.signal, lease.signal, this.lifetime.signal])
+    try {
+      generation.throwIfAborted()
+      const result = await authority.saveCandidate(lease.context, request, generation)
+      return generation.aborted ? unavailable : result
+    } catch { return unavailable }
   }
 
   /** Read published metadata and clear it on any trusted authorization invalidation. */
