@@ -10,6 +10,7 @@ import { DeclaredRelations } from './DeclaredRelations.tsx'
 import { canLocatePublishedField } from './relation-projection.ts'
 import { candidateDiff, inspectContract, type Change, type PortView, type RuleView } from './contract-view.ts'
 import { createEditHistory, editDocument, undoDocument, redoDocument, resetDocument } from './edit-history.ts'
+import type { WorkSuggestion } from './work-navigation.ts'
 import { verifyRecoveredCandidate } from './candidate-recovery.ts'
 import { prepareCandidateSave, matchesReceipt } from './candidate-save.ts'
 import type { CandidateResult, PortRequest, CandidateRevisionResult, SaveCandidateRequest, SaveCandidateResult, CandidateRecoveryResult } from '../types.ts'
@@ -26,10 +27,12 @@ const diffLabels = {codeLabel:'差异',wrapLabel:'自动换行',unwrapLabel:'取
 function Rules({ items }: { items: RuleView[] }) {
   return items.length ? <ul>{items.map(item => <li key={item.pointer}><code>{item.pointer}</code><JsonTree data={{rule:item.rule}} label="规则内容" labels={treeLabels}/></li>)}</ul> : <p>未声明相关规则</p>
 }
-export function ContractWorkspace({ view, port, validate, revision, save, recover, navigationField, navigationRevision, workspaceTools }: {
+export function ContractWorkspace({ view, port, validate, revision, save, recover, navigationField, navigationRevision, workspaceTools, focusSuggestion, quoteForAI }: {
   view: PortView; port: PortRequest
   navigationField?: string; navigationRevision: number
   workspaceTools?: ReactNode
+  focusSuggestion?: WorkSuggestion
+  quoteForAI?: (pointer?:string)=>boolean
   validate: (json: string, signal: AbortSignal) => Promise<CandidateResult>
   revision: (signal: AbortSignal) => Promise<CandidateRevisionResult>
   save: (request: SaveCandidateRequest, signal: AbortSignal) => Promise<SaveCandidateResult>
@@ -43,10 +46,14 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   const [editorSession,setEditorSession]=useState<{url:string;observed:string}>()
   const [newParent,setNewParent]=useState('')
   const [navigationSuggestion, setNavigationSuggestion] = useState<string>()
+  const [workSuggestion,setWorkSuggestion]=useState<WorkSuggestion>()
+  const consumedFocus=useRef(new Set<string>())
+  const [quoteStatus,setQuoteStatus]=useState('')
   const [focusedField, setFocusedField] = useState<string>()
   const [focusRevision,setFocusRevision]=useState(0)
   const focusedRow = useRef<HTMLTableRowElement | null>(null)
   useEffect(() => { setNavigationSuggestion(navigationField) }, [navigationRevision, navigationField])
+  useEffect(()=>{setWorkSuggestion(focusSuggestion&&!consumedFocus.current.has(focusSuggestion.id)?focusSuggestion:undefined)},[navigationRevision,focusSuggestion?.id,focusSuggestion?.section,focusSuggestion?.pointer])
   useEffect(() => {
     if (section === 'structure' && focusedField) {
       focusedRow.current?.scrollIntoView({ block: 'nearest' })
@@ -178,6 +185,23 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   const projected = useMemo(() => projectDraft(view.contract,draft),[view.contract,draft])
   const { fields, quality, sla } = useMemo(() => inspectContract(projected ?? view.contract), [projected,view.contract])
   function canNavigate(pointer:string) { return !editorSession && !fieldEdit && !checking && !editLocked && canLocatePublishedField(view.contract,projected,pointer) }
+  function dismissWorkSuggestion(){
+    if(workSuggestion){
+      if(consumedFocus.current.size>=128)consumedFocus.current.clear()
+      consumedFocus.current.add(workSuggestion.id)
+    }
+    setWorkSuggestion(undefined)
+  }
+  function acceptWorkSuggestion(){
+    if(!workSuggestion||editorSession||fieldEdit||checking||editLocked)return
+    if(workSuggestion.pointer!==undefined){if(!canNavigate(workSuggestion.pointer))return;revealField(workSuggestion.pointer)}
+    else select(workSuggestion.section)
+    dismissWorkSuggestion()
+  }
+  function quoteObject(pointer?:string){
+    if(!quoteForAI)return
+    setQuoteStatus(quoteForAI(pointer)?'已将发布引用加入当前 AI 会话草稿；尚未发送。':'当前会话无法接收引用，请先完成正在进行的人工操作或恢复会话。')
+  }
   function saveField() {
     if (!fieldEdit || editLocked) return
     try {
@@ -197,6 +221,8 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
       <Button size="sm" variant="primary" disabled={fieldEdit!==undefined} onClick={()=>select('review')}>审阅候选</Button>
     </div>
     {workspaceTools}
+    {quoteForAI&&<div style={{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap',marginBottom:8}}><Button size="sm" variant="outline" onClick={()=>quoteObject()}>引用契约到 AI 会话</Button>{focusedField&&canNavigate(focusedField)&&<Button size="sm" variant="outline" onClick={()=>quoteObject(focusedField)}>引用当前字段到 AI 会话</Button>}{quoteStatus&&<small role="status">{quoteStatus}</small>}</div>}
+    {workSuggestion&&<div role="status" style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBottom:12}}><span>{dirty?'保留当前草稿，收到工作区定位建议：':'AI 调查定位建议：'}{workSuggestion.pointer??(workSuggestion.section==='review'?'候选审阅':workSuggestion.section==='relations'?'声明关系':labels[workSuggestion.section])}</span><Button size="sm" disabled={!!fieldEdit||checking||editLocked||(workSuggestion.pointer!==undefined&&!canNavigate(workSuggestion.pointer))} onClick={acceptWorkSuggestion}>查看建议位置</Button><Button size="sm" variant="ghost" onClick={dismissWorkSuggestion}>忽略</Button></div>}
     {(section==='overview'||section==='verification'||section==='evolution'||section==='consumption')&&<LifecyclePanel section={section} state={lifecycle} onDesign={()=>select('structure')} onReview={()=>select('review')} onVerification={()=>select('verification')}/>}
     {section==='review'&&<div style={{marginBottom:8}}><Button size="sm" variant="ghost" onClick={()=>select('evolution')}>返回版本演进</Button></div>}
     {!projected && <p role="alert">当前 JSON 无效或身份发生变化。仅显示发布基线；请在候选审阅中修复。</p>}

@@ -13,5 +13,7 @@ describe('resolved port action card',()=>{
   expect(open).toHaveBeenLastCalledWith(reference,'contract')
   fireEvent.click(ui.getByRole('button',{name:'查看声明关系'}))
   expect(open).toHaveBeenLastCalledWith(reference,'relations')
+  fireEvent.click(ui.getByRole('button',{name:'核查质量规则'}))
+  expect(open).toHaveBeenLastCalledWith(reference,'quality')
  })
 })

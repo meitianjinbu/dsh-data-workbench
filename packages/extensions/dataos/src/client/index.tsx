@@ -11,6 +11,8 @@ import { ProductPortToolView } from './ProductPortToolView.tsx'
 import { MyWork, MyWorkIcon } from './MyWork.tsx'
 import type { PortResultReference } from './port-result-reference.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { investigationQuote,makeToolFocus,verifiedSuggestion,type FocusNavigationParams } from './work-navigation.ts'
 import type { CandidateRequest, CandidateResult, PortRequest, CandidateRevisionResult, SaveCandidateRequest, SaveCandidateResult, CandidateRecoveryRequest, CandidateRecoveryResult } from '../types.ts'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { parsePortAddress } from './address.ts'
@@ -21,7 +23,7 @@ import { ContractWorkspace } from './ContractWorkspace.tsx'
 
 declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
   interface SidebarRightResourceParamsMap {
-    'dataos-port': FieldNavigationParams
+    'dataos-port': FieldNavigationParams | FocusNavigationParams
   }
 }
 
@@ -35,7 +37,7 @@ type Recover = (request: CandidateRecoveryRequest, signal: AbortSignal) => Promi
 type Revision = (port: PortRequest, signal: AbortSignal) => Promise<CandidateRevisionResult>
 type Save = (request: SaveCandidateRequest, signal: AbortSignal) => Promise<SaveCandidateResult>
 type Validate = (request: CandidateRequest, signal: AbortSignal) => Promise<CandidateResult>
-function PortBody({ useTabInfo, useResource, sessionId, validate, revision, save, recover, sidebar, relationsOnly }: PropsRuntime<'sidebar.right.pane.tab'> & { validate: Validate; revision: Revision; save: Save; recover: Recover; sidebar: Context['sidebarRight']; relationsOnly: boolean }) {
+function PortBody({ useTabInfo, useResource, sessionId, inputActions, validate, revision, save, recover, sidebar, relationsOnly }: PropsRuntime<'sidebar.right.pane.tab'> & { validate: Validate; revision: Revision; save: Save; recover: Recover; sidebar: Context['sidebarRight']; relationsOnly: boolean }) {
   const { tab, panel } = useTabInfo()
   const state = useResource<'dataos-port'>(tab.contentId)
   const frame = state.status === 'live' && state.value?.status === 'available' ? state.value : undefined
@@ -67,7 +69,14 @@ function PortBody({ useTabInfo, useResource, sessionId, validate, revision, save
     <DeclaredRelations port={port} view={view} canLocate={()=>tab.visible && !tab.signal.aborted} onLocate={pointer=>{liveAction(()=>sidebar.openResourceIn(sessionId,address,{kind:contractKind,paneId:panel.id,preferNewPane:true,params:{dataosField:pointer,baseHash:view.contractRef.contentHash}}))}}/>
   </section>
   const navigationField = resolveFieldNavigation(tab.navigation.params, view.contractRef.contentHash, view.contract)
-  return <ContractWorkspace workspaceTools={<NativeWorkspaceTools openRelations={()=>liveAction(()=>sidebar.openResourceIn(sessionId,address,{kind:relationsKind,paneId:panel.id,preferNewPane:true}))} openBrowser={url=>liveAction(()=>tab.actions.openTab('browser',{preferNewPane:true,params:{url}}))}/>} {...(navigationField === undefined ? {} : { navigationField })} navigationRevision={tab.navigation.revision} key={address + ':' + verified.view.contractRef.contentHash} view={view} port={port} revision={signal => revision(port, signal)} save={save} recover={(id, signal) => recover({ port, id, baseHash: view.contractRef.contentHash }, signal)} validate={(documentJson, signal) => validate({ port, baseHash: view.contractRef.contentHash, documentJson }, signal)} />
+  const focusSuggestion=verifiedSuggestion(tab.navigation.params,{sessionId,address,baseHash:view.contractRef.contentHash},view.contract)
+  function quoteForAI(pointer?:string):boolean {
+    if(!tab.visible||tab.signal.aborted)return false
+    const quote=investigationQuote(address,view,pointer)
+    if(!quote)return false
+    try{return inputActions.insertQuote(quote)}catch{return false}
+  }
+  return <ContractWorkspace {...(focusSuggestion===undefined?{}:{focusSuggestion})} quoteForAI={quoteForAI} workspaceTools={<NativeWorkspaceTools openRelations={()=>liveAction(()=>sidebar.openResourceIn(sessionId,address,{kind:relationsKind,paneId:panel.id,preferNewPane:true}))} openBrowser={url=>liveAction(()=>tab.actions.openTab('browser',{preferNewPane:true,params:{url}}))}/>} {...(navigationField === undefined ? {} : { navigationField })} navigationRevision={tab.navigation.revision} key={address + ':' + verified.view.contractRef.contentHash} view={view} port={port} revision={signal => revision(port, signal)} save={save} recover={(id, signal) => recover({ port, id, baseHash: view.contractRef.contentHash }, signal)} validate={(documentJson, signal) => validate({ port, baseHash: view.contractRef.contentHash, documentJson }, signal)} />
 }
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.resources.register(portProvider(ctx.remote.dataos)), 'dataos: native port provider')
@@ -77,8 +86,10 @@ export function apply(ctx: Context): void {
   }})
   ctx.slots.inject('tool.call.toolview',()=>ctx.slots.register({
     name:'tool.call.toolview',key:'product_port_resolve',
-    inject:sessionId=>({openPort:(reference:PortResultReference,view:'contract'|'relations')=>{
-      ctx.sidebarRight.openResourceIn(sessionId,reference.address,{kind:view==='contract'?contractKind:relationsKind})
+    inject:sessionId=>({openPort:(reference:PortResultReference,view:'contract'|'relations'|'quality')=>{
+      const params=view==='relations'?undefined:makeToolFocus(sessionId,reference.address,reference.baseHash,view==='quality'?'quality':'structure',crypto.randomUUID())
+      if(view!=='relations'&&!params)return
+      ctx.sidebarRight.openResourceIn(sessionId,reference.address,{kind:view==='relations'?relationsKind:contractKind,...(params===undefined?{}:{params})})
     }}),
   },ProductPortToolView))
   ctx.effect(() => ctx.sidebarRightTabs.register({
