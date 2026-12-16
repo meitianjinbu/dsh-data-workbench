@@ -53,9 +53,18 @@ export function apply(ctx: Context): void {
       return request ? request.productRef.id + ' / ' + request.portId : 'DataOS'
     },
   }), 'dataos: native port tab')
-  const validate: Validate = (request, signal) => ctx.remote.dataos.validateCandidate(request, signal)
-  const revision: Revision = (request, signal) => ctx.remote.dataos.candidateRevision(request, signal)
-  const save: Save = (request, signal) => ctx.remote.dataos.saveCandidate(request, signal)
+  const validate: Validate = async (request, signal) => {
+    const result = await ctx.remote.dataos.validateCandidate(request, signal)
+    return result.ok ? result.value : { status: 'unavailable', authorized: false }
+  }
+  const revision: Revision = async (request, signal) => {
+    const result = await ctx.remote.dataos.candidateRevision(request, signal)
+    return result.ok ? result.value : { status: 'unavailable' }
+  }
+  const save: Save = async (request, signal) => {
+    const result = await ctx.remote.dataos.saveCandidate(request, signal)
+    return result.ok ? result.value : { status: 'unavailable', authorized: false }
+  }
   function Body(props: PropsRuntime<'sidebar.right.pane.tab'>) { return <PortBody {...props} validate={validate} revision={revision} save={save} /> }
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab', key: id,
