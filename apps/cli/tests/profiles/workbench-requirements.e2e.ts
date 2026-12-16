@@ -513,3 +513,18 @@ it('N01 native Mock LLM discovers a released product and persists a reuse propos
   }
  }finally{await rm(dir,{recursive:true,force:true})}
 },300000)
+
+it('N02 native scoped Agent uses exact bound work and saves only a candidate',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-scoped-agent-'))
+ try{
+  const patch=join(dir,'scoped.patch.yml')
+  await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-requirement-diagnostics',name:subjectPlugin},{id:'workbench-mock-llm',name:agentMock}]},{id:'fixture-root-agent',config:{provider:'workbench-mock',model:'workbench-mock',cwd:dir}}]))
+  const {stdout,stderr}=await runLoaderSmoke({label:'workbench-scoped-agent',tempDirPrefix:'workbench-scoped-run-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,'scoped-agent-product-reuse'],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_PRODUCT_REUSE:'1',WORKBENCH_EXPLICIT_SCOPE:'1',WORKBENCH_SCOPED_DB:join(dir,'requirements.db')}})
+  expect(stdout+'\n'+stderr).not.toMatch(/typert-loader[^\n]*(?:failed to register|AggregateError|failed:|ERR_MODULE_NOT_FOUND)/i)
+  const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_SCOPED_AGENT '))
+  expect(line).toBeDefined()
+  const proof=JSON.parse(line!.slice('WORKBENCH_SCOPED_AGENT '.length))
+  expect(proof).toMatchObject({calls:['demand_load_state','intent_save_draft','product_discover','product_port_resolve','agreement_save_draft'],draft:{authorized:false,status:'DRAFT',packages:[],productChangeSet:{version:1,changes:[{action:'REUSE'}]}},deniedUnbound:true,deniedRevoked:true,authorized:false,sessionId:expect.any(String)})
+  expect(proof.persisted).toEqual(proof.draft)
+ }finally{await rm(dir,{recursive:true,force:true})}
+},110000)

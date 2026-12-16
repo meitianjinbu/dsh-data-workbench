@@ -4,7 +4,9 @@ import {writeFile,readFile} from 'node:fs/promises'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import {createSqliteReviewGateway} from '../../../../../workbench/requirements/src/sqlite-gateway.mjs'
-import {authorizeFixtureProductMetadata} from '../../../../../workbench/requirements/src/fixture-native-products.mjs'
+import {createDataOSAuthority} from '../../../../../workbench/requirements/src/dataos-authority.ts'
+import {createScopedAgentAnalysis} from '../../../../../workbench/requirements/src/dataos-scoped-agent-analysis.ts'
+import {seedFixtureNativeProducts,authorizeFixtureProductMetadata} from '../../../../../workbench/requirements/src/fixture-native-products.mjs'
 import {readPortFrame} from '../../../../../workbench/requirements/src/dataos-port-reader.ts'
 import {validatePortCandidate} from '../../../../../workbench/requirements/src/dataos-candidate.ts'
 import {nativeDocumentHash} from '../../../../../workbench/requirements/src/native-contracts.mjs'
@@ -85,7 +87,57 @@ async function candidateProbe(draft:unknown,mode:'save'|'reopen',sessionId?:stri
 }
 
 try {
-  if(phase){
+  if(phase==='scoped-agent-product-reuse'){
+    // Explicit trusted test composition; no legacy LOCAL_FIXTURE principal or
+    // browser-provided actor/session fields. Use the actual root Agent object.
+    const path=process.env.WORKBENCH_SCOPED_DB
+    if(typeof path!=='string')throw Error('Missing scoped fixture path')
+    seedFixtureNativeProducts(path)
+    const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project']}
+    const business={tenantId:'local-fixture',actorId:'local-business',roles:['BUSINESS'],projectIds:['local-project']}
+    const bpContext={},businessContext={}
+    const authority=createDataOSAuthority(auth=>createSqliteReviewGateway({path,authenticate:context=>context===bpContext?bp:context===businessContext?business:auth(context),authorizeProductMetadata:authorizeFixtureProductMetadata}))
+    const gateway=authority.gateway
+    const demandId='local-demand'
+    const peer={signal:new AbortController().signal}
+    const scoped=createScopedAgentAnalysis(authority,{async search(){return []}},candidate=>ctx.agents.list().some(a=>a===candidate))
+    try{
+      if(ctx.tools.getAll().some(t=>t.name==='demand_load_state'))throw Error('Legacy analysis unexpectedly mounted')
+      await ctx.plugin(scoped.plugin)
+      await gateway.submitDemand(businessContext,{demandId,projectId:'local-project',title:'Monthly CRM renewal',commandId:'submit',idempotencyKey:'submit',intake:{message:'销售团队按CRM客户统计每月续约客户数，不需要财务金额。',sourceRefs:[],attachments:[]}})
+      await gateway.advanceDemand(bpContext,{demandId,next:'ANALYZING',expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
+      const deadline=Date.now()+15000
+      let agent=ctx.agents.list().find(a=>a.session.header.origin!=='subagent')
+      while(!agent&&Date.now()<deadline){await new Promise(r=>setTimeout(r,50));agent=ctx.agents.list().find(a=>a.session.header.origin!=='subagent')}
+      if(!agent)throw Error('Missing live scoped fixture Agent')
+      await agent.whenIdle()
+      await gateway.bindDemandSession(bpContext,{demandId,sessionId:agent.session.id})
+      authority.bind(peer,bp,Date.now()+120000)
+      const release=scoped.bindAgent(agent,peer)
+      const invokeUnbound=async()=>{
+        const r=(await ctx.tools.execute({calls:[{type:'tool-call',id:brandString<ToolCallId>('unbound-scope-probe'),name:'demand_load_state',arguments:JSON.stringify({demandId})}],signal:new AbortController().signal})).results[0]?.result
+        return r?.isError===true
+      }
+      const deniedUnbound=await invokeUnbound()
+      if(!deniedUnbound)throw Error('Direct tool call without actual Agent accepted')
+      const calls:string[]=[]
+      const turn=await runFixtureTurn(ctx,{task:'Investigate local-demand, assess published CRM renewal data product, and save a provisional reuse proposal only.',onEvent(_id,event){
+        if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
+      }})
+      const draft=JSON.parse(turn.output)
+      const persisted=await gateway.getAgreementDraft(bpContext,{demandId,revision:draft.revision})
+      if(nativeDocumentHash(draft)!==nativeDocumentHash(persisted)||turn.sessionId!==agent.session.id||draft.authorized!==false)throw Error('Scoped Agent candidate mismatch')
+      const live=await scoped.dependencies.resolveExecution!({agent,signal:new AbortController().signal,demandId})
+      if(!live)throw Error('Missing current scope')
+      authority.invalidate()
+      if(!live.signal.aborted)throw Error('Agent lease survived policy invalidation')
+      let deniedRevoked=false
+      try{await scoped.dependencies.resolveExecution!({agent,signal:new AbortController().signal,demandId})}catch{deniedRevoked=true}
+      if(!deniedRevoked)throw Error('Revoked Agent grant accepted')
+      release()
+      process.stdout.write('WORKBENCH_SCOPED_AGENT '+JSON.stringify({calls,draft,persisted,sessionId:turn.sessionId,deniedUnbound,deniedRevoked,authorized:false})+'\n')
+    }finally{authority.close();gateway.close()}
+  }else if(phase){
     // Fail on the missing registered capability, rather than a missing module.
     const tools=ctx.tools.getAll().map(t=>t.name)
     if(!tools.includes('requirement_context_analyze'))throw new Error('Local persisted analysis tool not mounted')

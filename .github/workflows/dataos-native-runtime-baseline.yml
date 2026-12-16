@@ -51,18 +51,18 @@ jobs:
           df -h .
       - name: Locked workspace installation
         run: pnpm install --frozen-lockfile
+      - name: SQLite native consumption and candidate scope regression
+        run: node --test workbench/requirements/tests/native-consumption.test.mjs workbench/requirements/tests/sqlite-commands.test.mjs workbench/requirements/tests/sqlite-gateway.test.mjs
       - name: Build DSH artifacts
         run: pnpm run build:artifacts
       - name: Check DSH build
         run: pnpm run build:check
       - name: Verify DSH CLI entry
         run: pnpm dsh --help
-      - name: SQLite native consumption and candidate scope regression
-        run: node --test workbench/requirements/tests/native-consumption.test.mjs workbench/requirements/tests/sqlite-commands.test.mjs workbench/requirements/tests/sqlite-gateway.test.mjs
       - name: DataOS component and domain unit tests
         run: pnpm exec vitest run packages/extensions/dataos/tests packages/client/ui-approval/tests packages/client/ui-conversation/tests workbench/requirements/src/dataos-port-reader.test.ts workbench/requirements/src/dataos-authority.test.ts workbench/requirements/src/dataos-candidate.test.ts workbench/requirements/src/dataos-host-plugin.test.ts workbench/requirements/src/dataos-analysis-reader.test.ts workbench/requirements/src/dataos-scoped-agent-analysis.test.ts
       - name: Native Agent investigation and persistent candidate journey
-        run: pnpm exec vitest run --config vitest.e2e.config.ts apps/cli/tests/profiles/workbench-requirements.e2e.ts -t 'N01 native Mock LLM discovers' --retry=0
+        run: pnpm exec vitest run --config vitest.e2e.config.ts apps/cli/tests/profiles/workbench-requirements.e2e.ts -t 'N01 native Mock LLM discovers|N02 native scoped Agent' --retry=0
       - name: Install native browser test engine
         run: pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium
       - name: Native Web project and contract journey
