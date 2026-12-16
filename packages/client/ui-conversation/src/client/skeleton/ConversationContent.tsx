@@ -208,6 +208,7 @@ export function ConversationContent(props: ConversationContentProps) {
   // end off-screen when the user is not pinned to the floor.
   const composerSeat = (
     <div ref={seatResizeRef} className={css.composerSeat} data-composer-seat="" data-conversation-region="composer">
+      {sessionId !== undefined && pendingInteraction !== undefined && renderSlot('conversation.decision.context', {})}
       {composer}
     </div>
   )

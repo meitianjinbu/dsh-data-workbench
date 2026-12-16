@@ -313,6 +313,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      * because the docked composer contains them.
      */
     'conversation.input.dock': { kind: 'list'; scope: 'session'; owner: InputZone }
+    /** Read-only context above the elected pending-interaction composer; never a settlement seat. */
+    'conversation.decision.context': { kind: 'list'; scope: 'session' }
     /**
      * Floating entries rendered inside the resident composer card; fixed overlays must portal to
      * the document body because the docked composer contains them.
@@ -390,6 +392,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       children: {
         'conversation.session': { kind: 'single'; scope: 'session' }
         'conversation.composer': { kind: 'chain'; scope: 'session' }
+        'conversation.decision.context': { kind: 'list'; scope: 'session' }
         'conversation.composer.bar': { kind: 'single'; scope: 'session-maybe' }
         'conversation.input.dock': { kind: 'list'; scope: 'session' }
         'conversation.hero.frame': { kind: 'hoc'; scope: 'root' }

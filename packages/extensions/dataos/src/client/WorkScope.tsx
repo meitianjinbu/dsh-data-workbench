@@ -4,6 +4,8 @@ import type {PropsRuntime} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {AssignedWork,WorkListFrame} from '../types.ts'
 import {matchesWorkDemand,verifySessionWork} from './assigned-work.ts'
+import {attentionPresentation} from './execution-attention.ts'
+import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 export type FollowSessionWork=(sessionId:string,signal:AbortSignal)=>AsyncIterable<WorkListFrame>
 type ScopeState={sessionId:string;work:AssignedWork|undefined}
 export function useSessionWork(sessionId:string|undefined,follow:FollowSessionWork):AssignedWork|undefined{
@@ -37,4 +39,23 @@ export function WorkScopeLine({work,sessionId,demandId}:{work:AssignedWork|undef
  return <div aria-label="工作情境" style={{display:'grid',gap:4,marginBottom:10,overflowWrap:'anywhere'}}>
   {exact&&work?<><div><Tag tone="info">项目 {work.projectId}</Tag></div><strong>{work.title}</strong><small>需求 {work.demandId} · r{work.revision}</small></>:<><div><Tag tone="warning">{work?'工作情境不一致':'未确认工作归属'}</Tag></div><small>当前对象需求 {demandId}。仅展示已授权对象，向 AI 会话引用需先确认同一工作归属。</small></>}
  </div>
+}
+
+/** Ambient decision context is read-only; never renders a second answer channel. */
+export function DecisionScopeLine({work,sessionId,pending}:{work:AssignedWork|undefined;sessionId:string;pending:unknown}){
+ if(!work||work.sessionId!==sessionId||!pending||typeof pending!=='object'||
+  !('sessionId' in pending)||pending.sessionId!==sessionId||
+  !('key' in pending)||typeof pending.key!=='string'||!pending.key||
+  ('answerable' in pending&&pending.answerable===false))return null
+ const presentation=attentionPresentation(sessionId,'decision',{running:undefined,pendingInteraction:pending,completionUnread:false,completionFailed:false})
+ return <section aria-label="决策工作情境" style={{display:'grid',gap:4,marginBlockEnd:6,padding:'8px 12px',border:'1px solid var(--dsw-alias-border-l2,currentColor)',borderRadius:8,overflowWrap:'anywhere'}}>
+  <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}><Tag tone="warning">{presentation.label}</Tag><strong>{work.title}</strong></div>
+  <small>项目 {work.projectId} / 需求 {work.demandId} · r{work.revision}</small>
+  <small>仅处理当前原生请求，不代表业务验收或发布。</small>
+ </section>
+}
+export function DecisionWorkContext({sessionId,useSessionStatus,followSessionWork}:PropsRuntime<'conversation.decision.context'>&{followSessionWork:FollowSessionWork}){
+ const pending=useSessionStatus(snapshot=>snapshot.get(sessionId)?.pendingInteraction)
+ const work=useSessionWork(pending?sessionId:undefined,followSessionWork)
+ return <DecisionScopeLine work={work} sessionId={sessionId} pending={pending}/>
 }
