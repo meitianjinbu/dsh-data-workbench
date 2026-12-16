@@ -33,9 +33,16 @@ export type CandidateRevisionResult = { status: 'available'; revision: number } 
 export interface CandidateRecoveryRequest { port: PortRequest; id: string; baseHash: string }
 export type CandidateRecoveryResult = { status: 'available'; documentJson: string; contentHash: string } | { status: 'unavailable' }
 
+export interface CandidateListRequest { port:PortRequest; baseHash:string }
+export interface CandidateSummary { id:string; contentHash:string; candidateHash:string }
+export type CandidateListResult =
+  | { status:'available';projectId:string;demandId:string;baseHash:string;candidates:CandidateSummary[];hasMore:boolean;authorized:false }
+  | { status:'unavailable';authorized:false }
+
 /** Host composition only; credentials never cross the wire. */
 export interface DataOSRemoteAuthority {
   lease(peer: PeerScope): { context: object; signal: AbortSignal } | undefined
+  listCandidates?(context:object,request:CandidateListRequest,signal:AbortSignal):Promise<CandidateListResult>
   recoverCandidate(context: object, request: CandidateRecoveryRequest, signal: AbortSignal): Promise<CandidateRecoveryResult>
   candidateRevision(context: object, request: PortRequest, signal: AbortSignal): Promise<CandidateRevisionResult>
   saveCandidate(context: object, request: SaveCandidateRequest, signal: AbortSignal): Promise<SaveCandidateResult>

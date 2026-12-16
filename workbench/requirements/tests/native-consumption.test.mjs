@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createSqliteReviewGateway} from '../src/sqlite-gateway.mjs';
 import {createSqliteDemandStore} from '../src/sqlite-commands.mjs';
+import {nativeDocumentHash} from '../src/native-contracts.mjs';
 const owner={tenantId:'a',actorId:'owner',roles:['DATA_OWNER'],domainIds:['sales']};
 const bp={tenantId:'a',actorId:'bp',roles:['DATA_BP'],projectIds:['p1','p2']};
 const contract={apiVersion:'v3.2.0',kind:'DataContract',id:'renewal',version:'1.0.0',domain:'sales',description:{purpose:'Monthly account review'},schema:[{name:'renewal',dataGranularityDescription:'One account per month',properties:[{name:'account_id',logicalType:'string'}],quality:[{type:'sql',query:'SELECT COUNT(*) FROM duplicates',mustBe:0}]}],slaProperties:[{property:'freshness',value:15,unit:'min'}],servers:[{server:'fixture',type:'custom'}]};
@@ -174,5 +175,36 @@ test('agent product gateway derives project from assigned demand, not model inpu
   assert.deepEqual(result.contract,contract);
   await assert.rejects(()=>gateway.discoverDemandProducts({...bp,actorId:'other'},{demandId:'d1'}),e=>e.code==='FORBIDDEN');
   await assert.rejects(()=>gateway.discoverDemandProducts({...bp,projectIds:['p2']},{demandId:'d1'}),e=>e.code==='FORBIDDEN');
+ }finally{gateway.close();rmSync(dir,{recursive:true,force:true})}
+});
+
+test('candidate roster is scoped to assigned demand, exact published baseline and current metadata policy',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'candidate-roster-')),path=join(dir,'db.sqlite');
+ const s=createSqliteDemandStore(path);
+ const release=setup(s);
+ const business={tenantId:'a',actorId:'requester',roles:['BUSINESS'],projectIds:['p1','p2']};
+ for(const [demandId,projectId] of [['d1','p1'],['d2','p2']]){
+  s.submit(business,{demandId,commandId:demandId+'s',idempotencyKey:demandId+'s',payload:{title:'Renewal',projectId,intake:{message:'Renewal',sourceRefs:[],attachments:[]}}});
+  s.advance(bp,{demandId,commandId:demandId+'a',idempotencyKey:demandId+'a',expectedRevision:1,payload:{next:'ANALYZING'}});
+ }
+ const port={demandId:'d1',productRef:release.productRef,portId:'monthly',releaseHash:release.subjectHash};
+ const baseHash=nativeDocumentHash(contract),request={port,baseHash};
+ const doc={...contract,description:{purpose:'Updated purpose'}};
+ const candidateHash=nativeDocumentHash(doc);
+ const saved=s.saveContractChangeCandidate(bp,{...request,documentJson:JSON.stringify(doc),candidateHash,expectedRevision:2,commandId:'candidate1',idempotencyKey:'candidate1'},allow);
+ const other=s.saveContractChangeCandidate(bp,{port:{...port,demandId:'d2'},baseHash,documentJson:JSON.stringify(doc),candidateHash,expectedRevision:2,commandId:'candidate2',idempotencyKey:'candidate2'},allow);
+ s.close();
+ let permitted=true;
+ const gateway=createSqliteReviewGateway({path,authenticate:ctx=>ctx,authorizeProductMetadata:x=>permitted?allow(x):{decision:'DENY'}});
+ try{
+  assert.deepEqual(await gateway.listContractChangeCandidates(bp,request),{status:'available',projectId:'p1',demandId:'d1',baseHash,candidates:[{id:saved.id,contentHash:saved.contentHash,candidateHash}],hasMore:false,authorized:false});
+  assert.equal((await gateway.listContractChangeCandidates(bp,{...request,port:{...port,demandId:'d2'}})).candidates[0].id,other.id);
+  assert.equal((await gateway.getContractChangeCandidate(bp,{demandId:'d1',id:saved.id})).contentHash,saved.contentHash);
+  await assert.rejects(()=>gateway.listContractChangeCandidates({...bp,projectIds:['p2']},request),e=>e.code==='FORBIDDEN');
+  await assert.rejects(()=>gateway.listContractChangeCandidates({...bp,actorId:'other'},request),e=>e.code==='FORBIDDEN');
+  await assert.rejects(()=>gateway.listContractChangeCandidates(bp,{...request,baseHash:'0'.repeat(64)}),e=>e.code==='STALE_CONFIRMATION');
+  permitted=false;
+  await assert.rejects(()=>gateway.listContractChangeCandidates(bp,request));
+  await assert.rejects(()=>gateway.getContractChangeCandidate(bp,{demandId:'d1',id:saved.id}));
  }finally{gateway.close();rmSync(dir,{recursive:true,force:true})}
 });

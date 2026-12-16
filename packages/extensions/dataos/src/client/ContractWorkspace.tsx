@@ -11,9 +11,10 @@ import { canLocatePublishedField } from './relation-projection.ts'
 import { candidateDiff, inspectContract, type Change, type PortView, type RuleView } from './contract-view.ts'
 import { createEditHistory, editDocument, undoDocument, redoDocument, resetDocument } from './edit-history.ts'
 import type { WorkSuggestion } from './work-navigation.ts'
+import { CandidateHistory } from './CandidateHistory.tsx'
 import { verifyRecoveredCandidate } from './candidate-recovery.ts'
 import { prepareCandidateSave, matchesReceipt } from './candidate-save.ts'
-import type { CandidateResult, PortRequest, CandidateRevisionResult, SaveCandidateRequest, SaveCandidateResult, CandidateRecoveryResult } from '../types.ts'
+import type { CandidateResult, PortRequest, CandidateRevisionResult, SaveCandidateRequest, SaveCandidateResult, CandidateRecoveryResult, CandidateListResult, CandidateSummary } from '../types.ts'
 type DesignSection = 'structure' | 'quality' | 'sla' | 'context' | 'native'
 type Section = DesignSection | 'review' | Exclude<LifecycleView,'design'>
 const labels: Record<DesignSection,string> = {structure:'结构与语义',quality:'质量规则',sla:'服务等级',context:'Context',native:'原生文档'}
@@ -27,12 +28,13 @@ const diffLabels = {codeLabel:'差异',wrapLabel:'自动换行',unwrapLabel:'取
 function Rules({ items }: { items: RuleView[] }) {
   return items.length ? <ul>{items.map(item => <li key={item.pointer}><code>{item.pointer}</code><JsonTree data={{rule:item.rule}} label="规则内容" labels={treeLabels}/></li>)}</ul> : <p>未声明相关规则</p>
 }
-export function ContractWorkspace({ view, port, validate, revision, save, recover, navigationField, navigationRevision, workspaceTools, focusSuggestion, quoteForAI }: {
+export function ContractWorkspace({ view, port, validate, revision, save, recover, navigationField, navigationRevision, workspaceTools, focusSuggestion, quoteForAI, listCandidates }: {
   view: PortView; port: PortRequest
   navigationField?: string; navigationRevision: number
   workspaceTools?: ReactNode
   focusSuggestion?: WorkSuggestion
   quoteForAI?: (pointer?:string)=>boolean
+  listCandidates?: (signal:AbortSignal)=>Promise<CandidateListResult>
   validate: (json: string, signal: AbortSignal) => Promise<CandidateResult>
   revision: (signal: AbortSignal) => Promise<CandidateRevisionResult>
   save: (request: SaveCandidateRequest, signal: AbortSignal) => Promise<SaveCandidateResult>
@@ -124,16 +126,17 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
       if (savePending.current === controller) { savePending.current = undefined; setSaving(false) }
     }
   }
-  async function restoreCandidate() {
-    if (command.current || saving || recoveryPending.current || !recoveryId.trim()) return
+  async function restoreCandidate(selected?:CandidateSummary) {
+    const id=selected?.id??recoveryId.trim()
+    if (command.current || saving || checking || fieldEdit || editorSession || recoveryPending.current || !id) return
     if (draft !== JSON.stringify(view.contract, null, 2)) { setSaveError('请先保留或恢复当前草稿，避免覆盖未保存编辑。'); return }
     const controller = new AbortController()
     recoveryPending.current = controller
     setRecovering(true)
     setSaveError('')
     try {
-      const id = recoveryId.trim()
       const result = await recover(id, controller.signal)
+      if(selected&&(result.status!=='available'||result.contentHash!==selected.contentHash)){if(!controller.signal.aborted)setSaveError('候选清单已失效，请刷新后重试。');return}
       const restored = await verifyRecoveredCandidate(result, port, id, view.contractRef.contentHash, view.contract)
       if (controller.signal.aborted || recoveryPending.current !== controller) return
       if (!restored) { setSaveError('候选不可用或基线不匹配'); return }
@@ -143,6 +146,8 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
       setChanges(candidateDiff(view.contract, JSON.parse(restored)))
       setAccepted(false)
       setReceipt(undefined)
+      setRecoveryId(id)
+      select('review')
     } catch { if (!controller.signal.aborted) setSaveError('候选恢复失败') }
     finally {
       if (recoveryPending.current === controller) { recoveryPending.current = undefined; setRecovering(false) }
@@ -224,6 +229,8 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
     {quoteForAI&&<div style={{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap',marginBottom:8}}><Button size="sm" variant="outline" onClick={()=>quoteObject()}>引用契约到 AI 会话</Button>{focusedField&&canNavigate(focusedField)&&<Button size="sm" variant="outline" onClick={()=>quoteObject(focusedField)}>引用当前字段到 AI 会话</Button>}{quoteStatus&&<small role="status">{quoteStatus}</small>}</div>}
     {workSuggestion&&<div role="status" style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBottom:12}}><span>{dirty?'保留当前草稿，收到工作区定位建议：':'AI 调查定位建议：'}{workSuggestion.pointer??(workSuggestion.section==='review'?'候选审阅':workSuggestion.section==='relations'?'声明关系':labels[workSuggestion.section])}</span><Button size="sm" disabled={!!fieldEdit||checking||editLocked||(workSuggestion.pointer!==undefined&&!canNavigate(workSuggestion.pointer))} onClick={acceptWorkSuggestion}>查看建议位置</Button><Button size="sm" variant="ghost" onClick={dismissWorkSuggestion}>忽略</Button></div>}
     {(section==='overview'||section==='verification'||section==='evolution'||section==='consumption')&&<LifecyclePanel section={section} state={lifecycle} onDesign={()=>select('structure')} onReview={()=>select('review')} onVerification={()=>select('verification')}/>}
+    {listCandidates&&(section==='evolution'||section==='review')&&<CandidateHistory port={port} baseHash={view.contractRef.contentHash} load={listCandidates} blocked={dirty||editLocked||checking||!!fieldEdit} refreshKey={receipt?.status==='CANDIDATE'?receipt.id:''} onRestore={candidate=>{void restoreCandidate(candidate)}}/>}
+    {section==='evolution'&&saveError&&<p role="alert">{saveError}</p>}
     {section==='review'&&<div style={{marginBottom:8}}><Button size="sm" variant="ghost" onClick={()=>select('evolution')}>返回版本演进</Button></div>}
     {!projected && <p role="alert">当前 JSON 无效或身份发生变化。仅显示发布基线；请在候选审阅中修复。</p>}
     {section==='structure' && error && <p role="alert">{error}</p>}
@@ -250,7 +257,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
     {section === 'sla' && <Rules items={sla} />}
     {section === 'context' && <JsonTree data={{context:(projected??view.contract).context??null}} label="Context" labels={treeLabels}/>}
     {section === 'native' && <JsonTree data={projected??view.contract} label="完整契约文档" labels={treeLabels}/>}
-    {section === 'review' && <><label>已保存候选 ID<Input disabled={recovering || saving} value={recoveryId} onChange={e => setRecoveryId(e.target.value)} /></label><Button disabled={recovering || saving || checking || command.current !== undefined || !recoveryId.trim()} onClick={() => void restoreCandidate()}>{recovering ? '恢复中…' : '恢复已保存候选'}</Button><p>候选仅保存到当前项目，不发布。结构校验不代表业务审核或变更授权。</p><label>候选 JSON<textarea disabled={recovering || saving || command.current !== undefined} rows={18} style={{ width: '100%' }} value={draft} onChange={e => changeDraft(e.target.value)} /></label>
+    {section === 'review' && <><label>已保存候选 ID<Input disabled={recovering || saving} value={recoveryId} onChange={e => setRecoveryId(e.target.value)} /></label><Button disabled={dirty || recovering || saving || checking || command.current !== undefined || !recoveryId.trim()} onClick={() => void restoreCandidate()}>{recovering ? '恢复中…' : '恢复已保存候选'}</Button><p>候选仅保存到当前项目，不发布。结构校验不代表业务审核或变更授权。</p><label>候选 JSON<textarea disabled={recovering || saving || command.current !== undefined} rows={18} style={{ width: '100%' }} value={draft} onChange={e => changeDraft(e.target.value)} /></label>
       <div aria-label="编辑历史" style={{display:'flex',gap:8,alignItems:'center'}}>
         <Button type="button" disabled={editLocked || !history.past.length} onClick={() => stepEdit('undo')}>撤销</Button>
         <Button type="button" disabled={editLocked || !history.future.length} onClick={() => stepEdit('redo')}>重做</Button>

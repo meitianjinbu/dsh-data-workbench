@@ -46,6 +46,12 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       const r=structuredClone(request)
       return store.saveContractChangeCandidate(await identity(context,'DATA_BP'),r,authorizeProductMetadata)
     },
+    async listContractChangeCandidates(context,request){
+      requestFields(request,['baseHash'])
+      requestFields(request.port,['demandId','portId','releaseHash'])
+      if(!/^[a-f0-9]{64}$/.test(request.baseHash))fail('INVALID_INPUT')
+      return store.listContractChangeCandidates(await identity(context,'DATA_BP'),structuredClone(request),authorizeProductMetadata)
+    },
     async getContractChangeCandidate(context,request){
       requestFields(request,['demandId','id'])
       return store.getContractChangeCandidate(await identity(context,'DATA_BP'),structuredClone(request),authorizeProductMetadata)

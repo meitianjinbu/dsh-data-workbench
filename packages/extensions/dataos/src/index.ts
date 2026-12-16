@@ -1,7 +1,7 @@
 /** DataOS Host Remote. Explicit deployment authority is required; no local-owner fallback. */
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService, type TypertResource } from '@deepseek-ai/dsh-typert-protocol'
-import type { PortFrame, PortRequest, DataOSRemoteAuthority, CandidateRequest, CandidateResult, SaveCandidateRequest, SaveCandidateResult, CandidateRevisionResult, CandidateRecoveryRequest, CandidateRecoveryResult } from './types.ts'
+import type { PortFrame, PortRequest, DataOSRemoteAuthority, CandidateRequest, CandidateResult, SaveCandidateRequest, SaveCandidateResult, CandidateRevisionResult, CandidateRecoveryRequest, CandidateRecoveryResult, CandidateListRequest, CandidateListResult } from './types.ts'
 export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -105,6 +105,25 @@ export default class DataOSRemote extends TypertRemoteService {
       const result = await authority.recoverCandidate(lease.context, request, generation)
       return generation.aborted ? { status: 'unavailable' } : result
     } catch { return { status: 'unavailable' } }
+  }
+
+  @Remote({ resources: {
+    dataosDemand: (request: CandidateListRequest) => request.port.demandId,
+    dataosProduct: (request: CandidateListRequest) => JSON.stringify([request.port.productRef.domainId, request.port.productRef.id]),
+  } })
+  async listCandidates(request:CandidateListRequest,signal:AbortSignal):Promise<CandidateListResult>{
+    const unavailable:CandidateListResult={status:'unavailable',authorized:false}
+    const peer=this.ctx.invocation?.peer
+    if(!peer)return unavailable
+    const authority=this.ctx.dataosAuthority
+    const lease=authority.lease(peer)
+    if(!lease||!authority.listCandidates)return unavailable
+    const generation=AbortSignal.any([signal,peer.signal,lease.signal,this.lifetime.signal])
+    try{
+      generation.throwIfAborted()
+      const result=await authority.listCandidates(lease.context,request,generation)
+      return generation.aborted?unavailable:result
+    }catch{return unavailable}
   }
 
   /** Read published metadata and clear it on any trusted authorization invalidation. */

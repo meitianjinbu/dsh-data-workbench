@@ -838,6 +838,29 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           return {id,contentHash,candidateHash:artifact.candidateHash,aggregateRevision:d.revision+1,status:'CANDIDATE',authorized:false}
         })
       })},
+      listContractChangeCandidates(p,r,authorize){return transaction(()=>{
+        const d=domain.get(p,r.port?.demandId)
+        if(d.bpId!==p.actorId||!p.roles.includes('DATA_BP'))fail('FORBIDDEN')
+        consumptionScope(p,d.projectId,authorize)
+        const published=resolvePort(p,{...r.port,projectId:d.projectId},authorize)
+        if(published.contractRef.contentHash!==r.baseHash)fail('STALE_CONFIRMATION')
+        const rows=db.prepare(`SELECT candidate_id,document,content_hash FROM contract_change_candidate
+          WHERE tenant_id=? AND demand_id=?
+          AND json_extract(document,'$.projectId')=? AND json_extract(document,'$.actorId')=?
+          AND json_extract(document,'$.base.portId')=? AND json_extract(document,'$.base.releaseHash')=?
+          AND json_extract(document,'$.base.contractRef.contentHash')=?
+          AND json_extract(document,'$.base.productRef.contentHash')=?
+          ORDER BY rowid DESC LIMIT 21`).all(d.tenantId,d.demandId,d.projectId,p.actorId,r.port.portId,r.port.releaseHash,r.baseHash,r.port.productRef.contentHash)
+        const candidates=rows.map(row=>{
+          const doc=JSON.parse(row.document)
+          if(doc.id!==row.candidate_id||doc.kind!=='ContractChangeCandidate'||doc.status!=='CANDIDATE'||doc.authorized!==false||
+             nativeDocumentHash(doc)!==row.content_hash||nativeDocumentHash(doc.document)!==doc.candidateHash||
+             nativeDocumentHash(doc.base.productRef)!==nativeDocumentHash(r.port.productRef)||
+             nativeDocumentHash(doc.base.contractRef)!==nativeDocumentHash(published.contractRef))fail('STALE_CONFIRMATION')
+          return {id:doc.id,contentHash:row.content_hash,candidateHash:doc.candidateHash}
+        })
+        return {status:'available',projectId:d.projectId,demandId:d.demandId,baseHash:r.baseHash,candidates:candidates.slice(0,20),hasMore:candidates.length>20,authorized:false}
+      })},
       getContractChangeCandidate(p,r,authorize){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(d.bpId!==p.actorId||!p.roles.includes('DATA_BP'))fail('FORBIDDEN')

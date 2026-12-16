@@ -6,6 +6,7 @@ import { validatePortCandidate } from './dataos-candidate.ts'
 import { nativeDocumentHash } from './native-contracts.mjs'
 import { readPortFrame } from './dataos-port-reader.ts'
 import DataOSRemote from './dataos-remote.ts'
+import type {CandidateListResult} from '../../../packages/extensions/dataos/src/types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { dataosHostAuthority: DataOSAuthority }
@@ -38,6 +39,17 @@ export function apply(ctx: Context, options: HostOptions): void {
   ctx.provide('dataosHostAuthority', authority)
   ctx.provide('dataosAuthority', {
     lease: peer => authority.lease(peer),
+    listCandidates: async (context,request,signal):Promise<CandidateListResult>=>{
+      const unavailable:CandidateListResult={status:'unavailable',authorized:false}
+      try{
+        if(!sqlite)return unavailable
+        signal.throwIfAborted()
+        const result=await sqlite.listContractChangeCandidates(context,request)
+        signal.throwIfAborted()
+        if(result.status!=='available'||result.authorized!==false||result.demandId!==request.port.demandId||result.baseHash!==request.baseHash)return unavailable
+        return {status:'available',projectId:result.projectId,demandId:result.demandId,baseHash:result.baseHash,candidates:result.candidates,hasMore:result.hasMore,authorized:false}
+      }catch{return unavailable}
+    },
     recoverCandidate: async (context, request, signal) => {
       try {
         if (!sqlite) return { status: 'unavailable' }

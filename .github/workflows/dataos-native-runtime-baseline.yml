@@ -7,6 +7,7 @@ on:
       - '.github/workflows/dataos-native-runtime-baseline.yml'
       - 'workbench/requirements/src/**'
       - 'workbench/requirements/tests/fixtures/**'
+      - 'workbench/requirements/tests/native-consumption.test.mjs'
       - 'apps/cli/tests/workbench-*.spec.ts'
       - 'apps/cli/tests/profiles/workbench-*.e2e.ts'
       - 'apps/cli/tests/profiles/fixtures/workbench-*'
@@ -52,5 +53,7 @@ jobs:
         run: pnpm run build:check
       - name: Verify DSH CLI entry
         run: pnpm dsh --help
+      - name: SQLite native consumption and candidate scope regression
+        run: node --test workbench/requirements/tests/native-consumption.test.mjs
       - name: DataOS component and domain unit tests
         run: pnpm exec vitest run packages/extensions/dataos/tests packages/client/ui-approval/tests
