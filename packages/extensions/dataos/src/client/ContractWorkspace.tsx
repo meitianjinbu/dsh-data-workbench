@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, Input, InlineEditor, JsonTree, DiffBlock, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { editFieldDescription, projectDraft } from './field-editor.ts'
 import { DeclaredRelations } from './DeclaredRelations.tsx'
@@ -15,9 +15,10 @@ const diffLabels = {codeLabel:'差异',wrapLabel:'自动换行',unwrapLabel:'取
 function Rules({ items }: { items: RuleView[] }) {
   return items.length ? <ul>{items.map(item => <li key={item.pointer}><code>{item.pointer}</code><JsonTree data={{rule:item.rule}} label="规则内容" labels={treeLabels}/></li>)}</ul> : <p>未声明相关规则</p>
 }
-export function ContractWorkspace({ view, port, validate, revision, save, recover, navigationField, navigationRevision }: {
+export function ContractWorkspace({ view, port, validate, revision, save, recover, navigationField, navigationRevision, workspaceTools }: {
   view: PortView; port: PortRequest
   navigationField?: string; navigationRevision: number
+  workspaceTools?: ReactNode
   validate: (json: string, signal: AbortSignal) => Promise<CandidateResult>
   revision: (signal: AbortSignal) => Promise<CandidateRevisionResult>
   save: (request: SaveCandidateRequest, signal: AbortSignal) => Promise<SaveCandidateResult>
@@ -177,6 +178,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
       <Button size="sm" disabled={editLocked || !history.past.length} onClick={()=>stepEdit('undo')}>撤销</Button><Button size="sm" disabled={editLocked || !history.future.length} onClick={()=>stepEdit('redo')}>重做</Button>
       <Button size="sm" variant="primary" disabled={fieldEdit!==undefined} onClick={()=>select('review')}>审阅候选</Button>
     </div>
+    {workspaceTools}
     {!projected && <p role="alert">当前 JSON 无效或身份发生变化。仅显示发布基线；请在候选审阅中修复。</p>}
     {section==='structure' && error && <p role="alert">{error}</p>}
     {navigationSuggestion && <div role="status" style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>

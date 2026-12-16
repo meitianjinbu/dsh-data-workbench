@@ -4,6 +4,9 @@ import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar-browser/client'
+import { DeclaredRelations } from './DeclaredRelations.tsx'
+import { NativeWorkspaceTools } from './NativeWorkspaceTools.tsx'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { CandidateRequest, CandidateResult, PortRequest, CandidateRevisionResult, SaveCandidateRequest, SaveCandidateResult, CandidateRecoveryRequest, CandidateRecoveryResult } from '../types.ts'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -20,14 +23,17 @@ declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
 }
 
 const id = '@deepseek-ai/dsh-dataos/published-port'
-export const inject = ['resources', 'remote', 'remote.dataos', 'slots', 'sidebarRightTabs']
+const relationId = '@deepseek-ai/dsh-dataos/published-relations'
+const contractKind = 'dataos-published-port'
+const relationsKind = 'dataos-published-relations'
+export const inject = ['resources', 'remote', 'remote.dataos', 'slots', 'sidebarRightTabs', 'sidebarRight']
 
 type Recover = (request: CandidateRecoveryRequest, signal: AbortSignal) => Promise<CandidateRecoveryResult>
 type Revision = (port: PortRequest, signal: AbortSignal) => Promise<CandidateRevisionResult>
 type Save = (request: SaveCandidateRequest, signal: AbortSignal) => Promise<SaveCandidateResult>
 type Validate = (request: CandidateRequest, signal: AbortSignal) => Promise<CandidateResult>
-function PortBody({ useTabInfo, useResource, validate, revision, save, recover }: PropsRuntime<'sidebar.right.pane.tab'> & { validate: Validate; revision: Revision; save: Save; recover: Recover }) {
-  const { tab } = useTabInfo()
+function PortBody({ useTabInfo, useResource, sessionId, validate, revision, save, recover, sidebar, relationsOnly }: PropsRuntime<'sidebar.right.pane.tab'> & { validate: Validate; revision: Revision; save: Save; recover: Recover; sidebar: Context['sidebarRight']; relationsOnly: boolean }) {
+  const { tab, panel } = useTabInfo()
   const state = useResource<'dataos-port'>(tab.contentId)
   const frame = state.status === 'live' && state.value?.status === 'available' ? state.value : undefined
   const address = tab.contentId
@@ -50,19 +56,31 @@ function PortBody({ useTabInfo, useResource, validate, revision, save, recover }
   const port = parsePortAddress(address)
   if (!port) return <p role="alert">资源地址不可用</p>
   const view = verified.view
+  function liveAction(run:()=>void):boolean {
+    if (!tab.visible || tab.signal.aborted) return false
+    try { run(); return true } catch { return false }
+  }
+  if (relationsOnly) return <section style={{padding:12,height:'100%',overflow:'auto'}}>
+    <DeclaredRelations port={port} view={view} canLocate={()=>tab.visible && !tab.signal.aborted} onLocate={pointer=>{liveAction(()=>sidebar.openResourceIn(sessionId,address,{kind:contractKind,paneId:panel.id,preferNewPane:true,params:{dataosField:pointer,baseHash:view.contractRef.contentHash}}))}}/>
+  </section>
   const navigationField = resolveFieldNavigation(tab.navigation.params, view.contractRef.contentHash, view.contract)
-  return <ContractWorkspace {...(navigationField === undefined ? {} : { navigationField })} navigationRevision={tab.navigation.revision} key={address + ':' + verified.view.contractRef.contentHash} view={view} port={port} revision={signal => revision(port, signal)} save={save} recover={(id, signal) => recover({ port, id, baseHash: view.contractRef.contentHash }, signal)} validate={(documentJson, signal) => validate({ port, baseHash: view.contractRef.contentHash, documentJson }, signal)} />
+  return <ContractWorkspace workspaceTools={<NativeWorkspaceTools openRelations={()=>liveAction(()=>sidebar.openResourceIn(sessionId,address,{kind:relationsKind,paneId:panel.id,preferNewPane:true}))} openBrowser={url=>liveAction(()=>tab.actions.openTab('browser',{preferNewPane:true,params:{url}}))}/>} {...(navigationField === undefined ? {} : { navigationField })} navigationRevision={tab.navigation.revision} key={address + ':' + verified.view.contractRef.contentHash} view={view} port={port} revision={signal => revision(port, signal)} save={save} recover={(id, signal) => recover({ port, id, baseHash: view.contractRef.contentHash }, signal)} validate={(documentJson, signal) => validate({ port, baseHash: view.contractRef.contentHash, documentJson }, signal)} />
 }
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.resources.register(portProvider(ctx.remote.dataos)), 'dataos: native port provider')
   ctx.effect(() => ctx.sidebarRightTabs.register({
-    id, kind: 'dataos-published-port', patterns: ['dsh-resource://dataos-port/**'],
+    id, kind: contractKind, keepMounted: true, patterns: ['dsh-resource://dataos-port/**'],
     canOpen: address => parsePortAddress(address) !== undefined,
     title: address => {
       const request = parsePortAddress(address)
       return request ? request.productRef.id + ' / ' + request.portId : 'DataOS'
     },
   }), 'dataos: native port tab')
+  ctx.effect(() => ctx.sidebarRightTabs.register({
+    id:relationId,kind:relationsKind,priority:'fallback',patterns:['dsh-resource://dataos-port/**'],
+    canOpen:address=>parsePortAddress(address)!==undefined,
+    title:address=>{const request=parsePortAddress(address);return request?'关系 / '+request.productRef.id+' / '+request.portId:'DataOS 关系'}
+  }), 'dataos: native published relations tab')
   const validate: Validate = async (request, signal) => {
     const result = await ctx.remote.dataos.validateCandidate(request, signal)
     return result.ok ? result.value : { status: 'unavailable', authorized: false }
@@ -79,8 +97,10 @@ export function apply(ctx: Context): void {
     const result = await ctx.remote.dataos.recoverCandidate(request, signal)
     return result.ok ? result.value : { status: 'unavailable' }
   }
-  function Body(props: PropsRuntime<'sidebar.right.pane.tab'>) { return <PortBody {...props} validate={validate} revision={revision} save={save} recover={recover} /> }
+  function Body(props: PropsRuntime<'sidebar.right.pane.tab'>) { return <PortBody {...props} validate={validate} revision={revision} save={save} recover={recover} sidebar={ctx.sidebarRight} relationsOnly={false}/> }
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab', key: id,
   }, Body)), 'dataos: native port body')
+  function RelationsBody(props:PropsRuntime<'sidebar.right.pane.tab'>){return <PortBody {...props} validate={validate} revision={revision} save={save} recover={recover} sidebar={ctx.sidebarRight} relationsOnly={true}/>}
+  ctx.effect(()=>ctx.slots.inject('sidebar.right.pane.tab',()=>ctx.slots.register({name:'sidebar.right.pane.tab',key:relationId},RelationsBody)),'dataos: native relations body')
 }
