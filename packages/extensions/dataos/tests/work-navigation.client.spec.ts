@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest'
-import {investigationQuote,makeToolFocus,verifiedSuggestion} from '../src/client/work-navigation.ts'
+import {initialToolOpen,investigationQuote,makeToolFocus,verifiedSuggestion} from '../src/client/work-navigation.ts'
 import type {PortView} from '../src/client/contract-view.ts'
 const address='dsh-resource://dataos-port/d1/sales/orders/v1/'+'a'.repeat(64)+'/out/'+'b'.repeat(64)
 const baseHash='c'.repeat(64),scope={sessionId:'s1',address,baseHash}
@@ -12,6 +12,16 @@ describe('authorized work presentation navigation',()=>{
   expect(verifiedSuggestion(request,{...scope,sessionId:'s2'},document)).toBeUndefined()
   expect(verifiedSuggestion(request,{...scope,baseHash:'d'.repeat(64)},document)).toBeUndefined()
   expect(verifiedSuggestion(request,{...scope,address:address.replace('/sales/','/finance/')},document)).toBeUndefined()
+ })
+ it('opens the explicitly requested section on a new visible tab only',()=>{
+  const request=makeToolFocus('s1',address,baseHash,'quality','r1')!
+  expect(initialToolOpen(request,scope,document,1,true)).toEqual({id:'r1',section:'quality'})
+  expect(initialToolOpen(request,scope,document,0,true)).toBeUndefined()
+  expect(initialToolOpen(request,scope,document,2,true)).toBeUndefined()
+  expect(initialToolOpen(request,scope,document,1,false)).toBeUndefined()
+  expect(initialToolOpen({dataosFocus:request.dataosFocus},scope,document,1,true)).toBeUndefined()
+  expect(initialToolOpen({...request,dataosFocus:{...request.dataosFocus,mode:'active'}},scope,document,1,true)).toBeUndefined()
+  expect(initialToolOpen(request,{...scope,sessionId:'s2'},document,1,true)).toBeUndefined()
  })
  it('never applies active navigation and validates exact published field',()=>{
   const request=makeToolFocus('s1',address,baseHash,'structure','r2')!

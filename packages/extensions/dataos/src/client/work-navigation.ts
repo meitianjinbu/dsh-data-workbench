@@ -3,7 +3,7 @@ import { inspectContract,record,type PortView } from './contract-view.ts'
 import { parsePortAddress } from './address.ts'
 
 /** This navigation envelope is presentation-only and may be restored from untrusted UI state. */
-export interface FocusNavigationParams { dataosFocus:WorkFocus }
+export interface FocusNavigationParams { dataosFocus:WorkFocus;dataosOpen?:'explicit' }
 export interface WorkSuggestion { id:string;section:WorkSection;pointer?:string }
 export function verifiedSuggestion(params:unknown,context:Pick<FocusContext,'sessionId'|'address'|'baseHash'>,document:Record<string,unknown>):WorkSuggestion|undefined {
  if(!record(params))return undefined
@@ -17,10 +17,19 @@ export function verifiedSuggestion(params:unknown,context:Pick<FocusContext,'ses
  }
  return {id:value.requestId,section:value.section}
 }
+/** A first, visible native tab open may honor the user's explicit card action.
+ * Subsequent navigation, restored tabs and unsolicited AI hints stay suggestions.
+ * The marker only selects a presentation, after scope and resource checks.
+ */
+export function initialToolOpen(params:unknown,context:Pick<FocusContext,'sessionId'|'address'|'baseHash'>,document:Record<string,unknown>,revision:number,visible:boolean):WorkSuggestion|undefined {
+ if(!visible||revision!==1||!record(params)||params.dataosOpen!=='explicit'||!record(params.dataosFocus)||params.dataosFocus.mode!=='suggest')return undefined
+ const suggestion=verifiedSuggestion(params,context,document)
+ return suggestion?.pointer===undefined?suggestion:undefined
+}
 /** Agent tool card creates an explicit user-open navigation hint, not a permission or command. */
 export function makeToolFocus(sessionId:string,address:string,baseHash:string,section:WorkSection,requestId:string):FocusNavigationParams|undefined {
  const focus:WorkFocus={kind:'dataos-object',sessionId,address,baseHash,section,requestId,mode:'suggest'}
- return resolveFocus(focus,{sessionId,address,baseHash,dirty:false},new Set())==='suggest'?{dataosFocus:focus}:undefined
+ return resolveFocus(focus,{sessionId,address,baseHash,dirty:false},new Set())==='suggest'?{dataosFocus:focus,dataosOpen:'explicit'}:undefined
 }
 /** Minimal published reference for the user's next prompt. Never includes local draft or contract payload. */
 export function investigationQuote(address:string,view:PortView,pointer?:string):string|undefined {

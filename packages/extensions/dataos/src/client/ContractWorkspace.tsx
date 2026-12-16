@@ -29,12 +29,14 @@ const diffLabels = {codeLabel:'差异',wrapLabel:'自动换行',unwrapLabel:'取
 function Rules({ items }: { items: RuleView[] }) {
   return items.length ? <ul>{items.map(item => <li key={item.pointer}><code>{item.pointer}</code><JsonTree data={{rule:item.rule}} label="规则内容" labels={treeLabels}/></li>)}</ul> : <p>未声明相关规则</p>
 }
-export function ContractWorkspace({ view, port, validate, revision, save, recover, navigationField, navigationRevision, workspaceTools, focusSuggestion, quoteForAI, listCandidates, workScope }: {
+export function ContractWorkspace({ view, port, validate, revision, save, recover, navigationField, navigationRevision, workspaceTools, focusSuggestion, quoteForAI, listCandidates, workScope, initialSuggestion, tabVisible }: {
   view: PortView; port: PortRequest
   navigationField?: string; navigationRevision: number
   workspaceTools?: ReactNode
   workScope?: ReactNode
   focusSuggestion?: WorkSuggestion
+  initialSuggestion?: WorkSuggestion
+  tabVisible: boolean
   quoteForAI?: (pointer?:string)=>boolean
   listCandidates?: (signal:AbortSignal)=>Promise<CandidateListResult>
   validate: (json: string, signal: AbortSignal) => Promise<CandidateResult>
@@ -42,7 +44,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   save: (request: SaveCandidateRequest, signal: AbortSignal) => Promise<SaveCandidateResult>
   recover: (id: string, signal: AbortSignal) => Promise<CandidateRecoveryResult>
 }) {
-  const [section, select] = useState<Section>('overview')
+  const [section, select] = useState<Section>(()=>initialSuggestion?.section??'overview')
   const [filter, setFilter] = useState('')
   const [fieldEdit, setFieldEdit] = useState<{observed:string; operation:FieldOperation}>()
   const [history, setHistory] = useState(() => createEditHistory(JSON.stringify(view.contract, null, 2)))
@@ -51,19 +53,14 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   const [newParent,setNewParent]=useState('')
   const [navigationSuggestion, setNavigationSuggestion] = useState<string>()
   const [workSuggestion,setWorkSuggestion]=useState<WorkSuggestion>()
-  const consumedFocus=useRef(new Set<string>())
+  const consumedFocus=useRef(new Set<string>(initialSuggestion?[initialSuggestion.id]:[]))
   const [quoteStatus,setQuoteStatus]=useState('')
   const [focusedField, setFocusedField] = useState<string>()
   const [focusRevision,setFocusRevision]=useState(0)
   const focusedRow = useRef<HTMLTableRowElement | null>(null)
   useEffect(() => { setNavigationSuggestion(navigationField) }, [navigationRevision, navigationField])
   useEffect(()=>{setWorkSuggestion(focusSuggestion&&!consumedFocus.current.has(focusSuggestion.id)?focusSuggestion:undefined)},[navigationRevision,focusSuggestion?.id,focusSuggestion?.section,focusSuggestion?.pointer])
-  useEffect(() => {
-    if (section === 'structure' && focusedField) {
-      focusedRow.current?.scrollIntoView({ block: 'nearest' })
-      focusedRow.current?.focus()
-    }
-  }, [section, focusedField, focusRevision])
+  const handledFocusRevision=useRef(0)
   const [changes, setChanges] = useState<Change[] | undefined>()
   const [validation, setValidation] = useState<CandidateResult>()
   const [observedRevision, setObservedRevision] = useState<number>()
@@ -197,7 +194,19 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   }
   const projected = useMemo(() => projectDraft(view.contract,draft),[view.contract,draft])
   const { fields, quality, sla } = useMemo(() => inspectContract(projected ?? view.contract), [projected,view.contract])
-  function canNavigate(pointer:string) { return !editorSession && !fieldEdit && !checking && !editLocked && canLocatePublishedField(view.contract,projected,pointer) }
+  const safeFocusedField=focusedField&&canLocatePublishedField(view.contract,projected,focusedField)?focusedField:undefined
+  useEffect(()=>{
+    if(focusedField&&!safeFocusedField)setFocusedField(undefined)
+  },[focusedField,safeFocusedField])
+  useEffect(()=>{
+    if(handledFocusRevision.current===focusRevision)return
+    handledFocusRevision.current=focusRevision
+    if(tabVisible&&section==='structure'&&safeFocusedField){
+      focusedRow.current?.scrollIntoView({block:'nearest'})
+      focusedRow.current?.focus()
+    }
+  },[focusRevision,section,safeFocusedField,tabVisible])
+  function canNavigate(pointer:string) { return tabVisible && !editorSession && !fieldEdit && !checking && !editLocked && canLocatePublishedField(view.contract,projected,pointer) }
   function dismissWorkSuggestion(){
     if(workSuggestion){
       if(consumedFocus.current.size>=128)consumedFocus.current.clear()
@@ -206,13 +215,14 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
     setWorkSuggestion(undefined)
   }
   function acceptWorkSuggestion(){
-    if(!workSuggestion||editorSession||fieldEdit||checking||editLocked)return
+    if(!tabVisible||!workSuggestion||editorSession||fieldEdit||checking||editLocked)return
     if(workSuggestion.pointer!==undefined){if(!canNavigate(workSuggestion.pointer))return;revealField(workSuggestion.pointer)}
     else select(workSuggestion.section)
     dismissWorkSuggestion()
   }
   function quoteObject(pointer?:string){
-    if(!quoteForAI)return
+    if(!tabVisible||!quoteForAI)return
+    if(pointer!==undefined&&!canNavigate(pointer)){setQuoteStatus('当前字段与发布基线的定位不一致，未引用到 AI 会话。');return}
     setQuoteStatus(quoteForAI(pointer)?'已将发布引用加入当前 AI 会话草稿；尚未发送。':'当前会话无法接收引用，请先完成正在进行的人工操作或恢复会话。')
   }
   function saveField() {
@@ -235,7 +245,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
       <Button size="sm" variant="primary" disabled={fieldEdit!==undefined} onClick={()=>select('review')}>审阅候选</Button>
     </div>
     {workspaceTools}
-    {quoteForAI&&<div style={{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap',marginBottom:8}}><Button size="sm" variant="outline" onClick={()=>quoteObject()}>引用契约到 AI 会话</Button>{focusedField&&canNavigate(focusedField)&&<Button size="sm" variant="outline" onClick={()=>quoteObject(focusedField)}>引用当前字段到 AI 会话</Button>}{quoteStatus&&<small role="status">{quoteStatus}</small>}</div>}
+    {quoteForAI&&<div style={{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap',marginBottom:8}}><Button size="sm" variant="outline" onClick={()=>quoteObject()}>引用契约到 AI 会话</Button>{safeFocusedField&&canNavigate(safeFocusedField)&&<Button size="sm" variant="outline" onClick={()=>quoteObject(safeFocusedField)}>引用当前字段到 AI 会话</Button>}{quoteStatus&&<small role="status">{quoteStatus}</small>}</div>}
     {workSuggestion&&<div role="status" style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBottom:12}}><span>{unsaved?'保留当前草稿，收到工作区定位建议：':'AI 调查定位建议：'}{workSuggestion.pointer??(workSuggestion.section==='review'?'候选审阅':workSuggestion.section==='relations'?'声明关系':labels[workSuggestion.section])}</span><Button size="sm" disabled={!!fieldEdit||checking||editLocked||(workSuggestion.pointer!==undefined&&!canNavigate(workSuggestion.pointer))} onClick={acceptWorkSuggestion}>查看建议位置</Button><Button size="sm" variant="ghost" onClick={dismissWorkSuggestion}>忽略</Button></div>}
     {(section==='overview'||section==='verification'||section==='evolution'||section==='consumption')&&<LifecyclePanel section={section} state={lifecycle} onDesign={()=>select('structure')} onReview={()=>select('review')} onVerification={()=>select('verification')}/>}
     {listCandidates&&(section==='evolution'||section==='review')&&<CandidateHistory port={port} baseHash={view.contractRef.contentHash} load={listCandidates} blocked={unsaved||editLocked||checking||!!fieldEdit} refreshKey={checkpoint?.id??''} onRestore={candidate=>{void restoreCandidate(candidate)}}/>}
@@ -256,15 +266,15 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
         <Button size="sm" variant="outline" disabled={editLocked||!projected||!!fieldEdit||!newParent||!fieldParents(projected??view.contract).some(p=>p.pointer===newParent)} onClick={()=>{setError('');setFieldEdit({observed:draft,operation:{kind:'add',pointer:newParent,values:fieldValues({})}})}}>新增字段</Button>
       </div>
       {fieldEdit&&<SchemaFieldForm operation={fieldEdit.operation} onChange={operation=>setFieldEdit(old=>old?{...old,operation}:old)} onApply={saveField} onCancel={()=>{setFieldEdit(undefined);setError('')}}/>}
-      <div style={{overflowX:'auto'}}><table style={{width:'100%',borderCollapse:'collapse'}}><thead><tr><th>对象 / 字段</th><th>逻辑类型</th><th>业务语义</th><th>操作</th></tr></thead><tbody>{visible.map(x=><tr key={x.pointer} ref={x.pointer===focusedField?focusedRow:undefined} tabIndex={-1} data-focused={x.pointer===focusedField} style={x.pointer===focusedField?{outline:'2px solid currentColor',outlineOffset:-2}:undefined}>
-        <td style={{paddingInlineStart:8+x.depth*16}}>{x.object} / <strong>{x.name}</strong></td><td>{String(x.field.logicalType??'—')}</td><td><div>{String(x.field.businessName??x.field.description??'—')}</div>{x.field.required===true&&<Tag>必填</Tag>}{x.field.unique===true&&<Tag>唯一</Tag>}</td>
+      <div style={{overflowX:'auto'}}><table style={{width:'100%',borderCollapse:'collapse'}}><thead><tr><th>对象 / 字段</th><th>逻辑类型</th><th>业务语义</th><th>操作</th></tr></thead><tbody>{visible.map(x=><tr key={x.pointer} ref={x.pointer===safeFocusedField?focusedRow:undefined} tabIndex={-1} data-focused={x.pointer===safeFocusedField} style={x.pointer===safeFocusedField?{outline:'2px solid currentColor',outlineOffset:-2}:undefined}>
+        <td style={{paddingInlineStart:8+x.depth*16}}>{x.object} / {canNavigate(x.pointer)?<Button size="sm" variant="ghost" aria-label={'定位字段 '+x.name} aria-pressed={x.pointer===safeFocusedField} onClick={()=>revealField(x.pointer)}>{x.name}</Button>:<strong>{x.name}</strong>}</td><td>{String(x.field.logicalType??'—')}</td><td><div>{String(x.field.businessName??x.field.description??'—')}</div>{x.field.required===true&&<Tag>必填</Tag>}{x.field.unique===true&&<Tag>唯一</Tag>}</td>
         <td><div style={{display:'flex',gap:4,flexWrap:'wrap'}}><Button size="sm" disabled={editLocked||!projected||!!fieldEdit} aria-label={'编辑 '+x.name} onClick={()=>{setError('');setFieldEdit({observed:draft,operation:{kind:'edit',pointer:x.pointer,values:fieldValues(x.field)}})}}>编辑</Button><Button size="sm" disabled={editLocked||!projected||!!fieldEdit} aria-label={'删除 '+x.name} onClick={()=>{setError('');setFieldEdit({observed:draft,operation:{kind:'remove',pointer:x.pointer}})}}>删除</Button></div></td>
       </tr>)}</tbody></table></div>{!visible.length&&<p>无匹配字段</p>}
     </>}
     {section === 'relations' && <DeclaredRelations port={port} view={view} canLocate={canNavigate} onLocate={revealField}/>}
     {section === 'quality' && <Rules items={quality} />}
     {section === 'sla' && <Rules items={sla} />}
-    {section === 'context' && <JsonTree data={{context:(projected??view.contract).context??null}} label="Context" labels={treeLabels}/>}
+    {section === 'context' && <section aria-label="契约上下文" style={{display:'grid',gap:8}}><strong>契约声明上下文</strong><small>发布引用：{view.contractRef.id} · {view.contractRef.version} · {view.contractRef.contentHash}</small><small>{projected?'显示当前工作副本中的声明。':'工作副本无法解析，仅显示发布声明。'} 声明不代表 AI 已检索或使用这些内容。</small><JsonTree data={{context:(projected??view.contract).context??null}} label="Context" labels={treeLabels}/><strong>AI 实际使用的上下文</strong><small>当前接口未提供检索来源或使用证据，不推断 AI 已使用的知识。</small></section>}
     {section === 'native' && <JsonTree data={projected??view.contract} label="完整契约文档" labels={treeLabels}/>}
     {section === 'review' && <><label>已保存候选 ID<Input disabled={recovering || saving} value={recoveryId} onChange={e => setRecoveryId(e.target.value)} /></label><Button disabled={unsaved || recovering || saving || checking || command.current !== undefined || !recoveryId.trim()} onClick={() => void restoreCandidate()}>{recovering ? '恢复中…' : '恢复已保存候选'}</Button><p>候选仅保存到当前项目，不发布。结构校验不代表业务审核或变更授权。</p><label>候选 JSON<textarea disabled={recovering || saving || command.current !== undefined} rows={18} style={{ width: '100%' }} value={draft} onChange={e => changeDraft(e.target.value)} /></label>
       <div aria-label="编辑历史" style={{display:'flex',gap:8,alignItems:'center'}}>
