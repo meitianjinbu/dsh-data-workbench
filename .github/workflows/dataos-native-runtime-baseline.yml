@@ -50,3 +50,5 @@ jobs:
         run: pnpm run build:check
       - name: Verify DSH CLI entry
         run: pnpm dsh --help
+      - name: DataOS component and domain unit tests
+        run: pnpm exec vitest run packages/extensions/dataos/tests

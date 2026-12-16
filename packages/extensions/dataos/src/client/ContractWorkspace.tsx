@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Input, InlineEditor, JsonTree, DiffBlock, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { editFieldDescription, projectDraft } from './field-editor.ts'
+import { DeclaredRelations } from './DeclaredRelations.tsx'
+import { canLocatePublishedField } from './relation-projection.ts'
 import { candidateDiff, inspectContract, type Change, type PortView, type RuleView } from './contract-view.ts'
 import { createEditHistory, editDocument, undoDocument, redoDocument, resetDocument } from './edit-history.ts'
 import { verifyRecoveredCandidate } from './candidate-recovery.ts'
 import { prepareCandidateSave, matchesReceipt } from './candidate-save.ts'
 import type { CandidateResult, PortRequest, CandidateRevisionResult, SaveCandidateRequest, SaveCandidateResult, CandidateRecoveryResult } from '../types.ts'
-type Section = 'structure' | 'quality' | 'sla' | 'context' | 'native' | 'review'
-const labels: Record<Section, string> = { structure: '结构与语义', quality: '质量规则', sla: '服务等级', context: 'Context', native: '原生文档', review: '本地候选审阅' }
+type Section = 'structure' | 'quality' | 'sla' | 'context' | 'native' | 'review' | 'relations'
+const labels: Record<Section, string> = { structure: '结构与语义', quality: '质量规则', sla: '服务等级', context: 'Context', native: '原生文档', relations: '声明关系', review: '本地候选审阅' }
 const treeLabels = {copyValue:'复制值',copyJson:'复制 JSON',copyPath:'复制路径',copyPrettyJson:'复制格式化 JSON',copyCompactJson:'复制紧凑 JSON',copied:'已复制',copyFailed:'复制失败',collapseNode:'折叠',expandNode:'展开',copyButtonTitle:(action:string)=>action}
 const diffLabels = {codeLabel:'差异',wrapLabel:'自动换行',unwrapLabel:'取消换行',copy:'复制',copied:'已复制',collapseAria:'折叠差异',expandAria:(hidden:number)=>'展开 '+hidden+' 行',collapse:'折叠',expand:(hidden:number)=>'展开 '+hidden+' 行'}
 function Rules({ items }: { items: RuleView[] }) {
@@ -28,6 +30,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   const draft = history.present
   const [navigationSuggestion, setNavigationSuggestion] = useState<string>()
   const [focusedField, setFocusedField] = useState<string>()
+  const [focusRevision,setFocusRevision]=useState(0)
   const focusedRow = useRef<HTMLTableRowElement | null>(null)
   useEffect(() => { setNavigationSuggestion(navigationField) }, [navigationRevision, navigationField])
   useEffect(() => {
@@ -35,7 +38,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
       focusedRow.current?.scrollIntoView({ block: 'nearest' })
       focusedRow.current?.focus()
     }
-  }, [section, focusedField])
+  }, [section, focusedField, focusRevision])
   const [changes, setChanges] = useState<Change[] | undefined>()
   const [validation, setValidation] = useState<CandidateResult>()
   const [observedRevision, setObservedRevision] = useState<number>()
@@ -149,12 +152,15 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   function revealField(pointer: string) {
     // A native navigation hint cannot interrupt editing or mutate a document.
     setFilter('')
+    if (!canNavigate(pointer)) return
     setFocusedField(pointer)
+    setFocusRevision(n=>n+1)
     select('structure')
     setNavigationSuggestion(undefined)
   }
   const projected = useMemo(() => projectDraft(view.contract,draft),[view.contract,draft])
   const { fields, quality, sla } = useMemo(() => inspectContract(projected ?? view.contract), [projected,view.contract])
+  function canNavigate(pointer:string) { return !fieldEdit && !saving && !recovering && canLocatePublishedField(view.contract,projected,pointer) }
   function saveField() {
     if (!fieldEdit || editLocked) return
     try {
@@ -165,20 +171,21 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   const visible = fields.filter(x => [x.name, x.object, String(x.field.description ?? '')].some(s => s.toLowerCase().includes(filter.toLowerCase())))
   return <section aria-label="授权端口契约" style={{ overflow: 'auto', padding: 12, height: '100%' }}>
     <header style={{display:'grid',gap:8,marginBottom:12}}><div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}><Tag tone="neutral">Contract Studio</Tag><Tag tone={dirty?'warning':'success'}>{dirty?'候选草稿':'发布基线'}</Tag></div><h2 style={{margin:0}}>{view.productName} / {view.port.id}</h2><div>{view.contractRef.id} · {view.contractRef.version}</div><small>已发布元数据 · 不授予数据访问权限</small></header>
-    <nav aria-label="契约视图" style={{display:'flex',gap:4,flexWrap:'wrap',marginBottom:12}}>{(Object.keys(labels) as Section[]).map(key => <Button size="sm" variant={section===key?'outline':'ghost'} key={key} aria-pressed={section === key} onClick={() => select(key)}>{labels[key]}</Button>)}</nav>
+    <nav aria-label="契约视图" style={{display:'flex',gap:4,flexWrap:'wrap',marginBottom:12}}>{(Object.keys(labels) as Section[]).map(key => <Button size="sm" variant={section===key?'outline':'ghost'} key={key} aria-pressed={section === key} disabled={fieldEdit!==undefined && section!==key} onClick={() => select(key)}>{labels[key]}</Button>)}</nav>
     <div aria-label="编辑工作流" style={{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap',marginBottom:12}}>
       <Tag tone="neutral">{fields.length} 字段</Tag><Tag tone="neutral">{quality.length} 质量规则</Tag><Tag tone="neutral">{sla.length} SLA</Tag>
       <Button size="sm" disabled={editLocked || !history.past.length} onClick={()=>stepEdit('undo')}>撤销</Button><Button size="sm" disabled={editLocked || !history.future.length} onClick={()=>stepEdit('redo')}>重做</Button>
-      <Button size="sm" variant="primary" onClick={()=>select('review')}>审阅候选</Button>
+      <Button size="sm" variant="primary" disabled={fieldEdit!==undefined} onClick={()=>select('review')}>审阅候选</Button>
     </div>
     {!projected && <p role="alert">当前 JSON 无效或身份发生变化。仅显示发布基线；请在候选审阅中修复。</p>}
     {section==='structure' && error && <p role="alert">{error}</p>}
     {navigationSuggestion && <div role="status" style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
       <span>{dirty ? '有未保存编辑，定位建议已保留。' : '收到字段定位建议。'}</span>
-      <Button type="button" disabled={saving || recovering} onClick={() => revealField(navigationSuggestion)}>查看目标字段</Button>
+      <Button type="button" disabled={!canNavigate(navigationSuggestion)} onClick={() => revealField(navigationSuggestion)}>查看目标字段</Button>
       <Button type="button" onClick={() => setNavigationSuggestion(undefined)}>忽略</Button>
     </div>}
     {section === 'structure' && <><Input aria-label="查找字段" placeholder="搜索对象、字段、业务描述" value={filter} onChange={e => setFilter(e.target.value)} /><table><thead><tr><th>对象 / 字段</th><th>类型</th><th>说明</th></tr></thead><tbody>{visible.map(x => <tr key={x.pointer} ref={x.pointer === focusedField ? focusedRow : undefined} tabIndex={-1} data-focused={x.pointer === focusedField} style={x.pointer === focusedField ? {outline:'2px solid currentColor',outlineOffset:-2} : undefined}><td style={{ paddingInlineStart: 8 + x.depth * 16 }}>{x.object} / {x.name}</td><td>{String(x.field.logicalType ?? '—')}</td><td>{fieldEdit?.pointer===x.pointer && !editLocked ? <div><InlineEditor label={'编辑 '+x.name+' 的描述'} value={fieldEdit.description} onChange={description=>setFieldEdit(old=>old?{...old,description}:old)} onSave={saveField} onCancel={()=>setFieldEdit(undefined)}/><div style={{display:'flex',gap:4}}><Button size="sm" variant="primary" onClick={saveField}>应用</Button><Button size="sm" onClick={()=>setFieldEdit(undefined)}>取消</Button></div></div> : <div style={{display:'flex',gap:4,alignItems:'center',flexWrap:'wrap'}}><span>{String(x.field.description ?? '—')}</span><Button size="sm" disabled={editLocked || !projected || fieldEdit!==undefined} onClick={()=>setFieldEdit({pointer:x.pointer,observed:draft,description:String(x.field.description??'')})}>编辑</Button></div>}</td></tr>)}</tbody></table>{!visible.length && <p>无匹配字段</p>}</>}
+    {section === 'relations' && <DeclaredRelations port={port} view={view} canLocate={canNavigate} onLocate={revealField}/>}
     {section === 'quality' && <Rules items={quality} />}
     {section === 'sla' && <Rules items={sla} />}
     {section === 'context' && <JsonTree data={{context:(projected??view.contract).context??null}} label="Context" labels={treeLabels}/>}

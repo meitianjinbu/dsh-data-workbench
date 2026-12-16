@@ -40,3 +40,20 @@ export function projectDeclaredPort(port: PortRequest, view: PortView): {nodes: 
   }
   return {nodes,edges}
 }
+
+/** A published pointer is safe to reuse only while the full field address
+ * topology of the draft remains unchanged. Descriptions and rules may change. */
+export function canLocatePublishedField(base: PortView['contract'], draft: PortView['contract'] | undefined, pointer: string): boolean {
+  if (!draft) return false
+  const a=inspectContract(base).fields, b=inspectContract(draft).fields
+  if (a.length!==b.length || !a.some(field=>field.pointer===pointer)) return false
+  return a.every((field,i)=>{
+    const current=b[i]
+    return current!==undefined && field.pointer===current.pointer && field.object===current.object && field.name===current.name
+  })
+}
+
+export function filterDeclaredFields(nodes: readonly RelationNode[], query: string): RelationNode[] {
+  const needle=query.trim().toLocaleLowerCase()
+  return nodes.filter(node=>node.kind==='field' && (node.label.toLocaleLowerCase().includes(needle) || node.pointer?.toLocaleLowerCase().includes(needle)))
+}
