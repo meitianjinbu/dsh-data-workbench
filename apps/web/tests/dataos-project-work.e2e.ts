@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url'
 import {chromium} from 'playwright'
 import {expect,it,onTestFinished} from 'vitest'
 import {launchWebScaffold,seedSession,watchConsole} from './scaffold.ts'
-import {newEnglishPage,saveFailureShot} from './support.ts'
+import {expandOwningTurnProcess,newEnglishPage,saveFailureShot} from './support.ts'
 import {createSqliteReviewGateway} from '../../../workbench/requirements/src/sqlite-gateway.mjs'
 import {seedFixtureNativeProducts,authorizeFixtureProductMetadata} from '../../../workbench/requirements/src/fixture-native-products.mjs'
 import {nativeDocumentHash} from '../../../workbench/requirements/src/native-contracts.mjs'
@@ -66,7 +66,10 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  const args=JSON.stringify({demandId,requestJson:JSON.stringify({productRef:request.productRef,releaseHash:request.releaseHash,portId:request.portId})})
  const receipt=JSON.stringify({demandId,result:resolved,authorized:false,dataAccessGranted:false})
  const workspace=await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)
- const sessionId=await seedSession(scaffold,portHistory(await readFile(sessionSeed,'utf8'),args,receipt),'session-c4421b66-252e-44c0-80ed-6e320abeba25')
+ const seededHistory=portHistory(await readFile(sessionSeed,'utf8'),args,receipt)
+ const recordedCallId=seededHistory.trim().split('\n').map(line=>JSON.parse(line)).find(row=>row.type==='tool/call'&&row.data.name==='product_port_resolve')?.data.callId
+ if(typeof recordedCallId!=='string'||!/^[A-Za-z0-9_-]+$/.test(recordedCallId))throw Error('Invalid seeded port call identity')
+ const sessionId=await seedSession(scaffold,seededHistory,'session-c4421b66-252e-44c0-80ed-6e320abeba25')
  await workspace.attachSession(sessionId)
  await scaffold.ctx.sessionController.rename({sessionId,title:'V5 BP investigation'})
  await gateway.bindDemandSession(bp,{demandId,sessionId})
@@ -150,8 +153,16 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    }
    await capture('01-my-work-1440')
    await work.getByRole('button',{name:'继续工作',exact:true}).click()
-   const investigation=page.getByRole('region',{name:'数据产品调查结果'})
+   // Native settled Turns fold their process by default. Exercise the same
+   // disclosure path as the shipped seeded-history/tool-details E2Es; never
+   // bypass the native history with an injected card or synthetic locator.
+   await page.locator('[data-conversation-scroll]').waitFor({state:'visible',timeout:30_000})
+   const recordedCall=page.locator('[data-chat-call-id="'+recordedCallId+'"]')
+   await recordedCall.waitFor({state:'attached',timeout:30_000})
+   await expandOwningTurnProcess(page,recordedCall)
+   const investigation=recordedCall.getByRole('region',{name:'数据产品调查结果'})
    await investigation.getByRole('button',{name:'核查质量规则'}).click({timeout:30_000})
+   await capture('01b-investigation-1440')
    const contract=page.getByRole('region',{name:'授权端口契约'})
    await contract.getByText('V5 月度续约率需求',{exact:true}).waitFor({timeout:30_000})
    await expect.poll(()=>contract.getByRole('button',{name:'质量规则',exact:true}).getAttribute('aria-pressed'),{timeout:20_000}).toBe('true')
