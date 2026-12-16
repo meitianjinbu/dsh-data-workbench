@@ -1,10 +1,9 @@
 /** Trusted Host-only credential registry. No wire caller can register a peer. */
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import { authenticatedPrincipal, type AnalysisPrincipal } from './analysis.mjs'
-import type { SqliteReviewGateway } from './sqlite-gateway.mjs'
+import type { PortGateway } from './domain-gateway.ts'
 
 type Peer = Pick<PeerScope, 'signal'>
-type Gateway = Pick<SqliteReviewGateway, 'resolveDemandProductPort'>
 interface Binding {
   readonly peer: Peer
   readonly principal: AnalysisPrincipal
@@ -17,8 +16,8 @@ export interface AuthorityLease {
   readonly context: object
   readonly signal: AbortSignal
 }
-export interface DataOSAuthority {
-  readonly gateway: Gateway
+export interface DataOSAuthority<G extends PortGateway=PortGateway> {
+  readonly gateway: G
   lease(peer: Peer): AuthorityLease | undefined
   /** Called only by authenticated deployment code, never a Remote method. */
   bind(peer: Peer, principal: AnalysisPrincipal, expiresAt: number): () => void
@@ -27,7 +26,7 @@ export interface DataOSAuthority {
   close(): void
 }
 
-export function createDataOSAuthority(createGateway: (authenticate: (context: unknown) => AnalysisPrincipal | null) => Gateway): DataOSAuthority {
+export function createDataOSAuthority<G extends PortGateway>(createGateway: (authenticate: (context: unknown) => AnalysisPrincipal | null) => G): DataOSAuthority<G> {
   const peers = new Map<Peer, Binding>()
   const credentials = new WeakMap<object, { binding: Binding; signal: AbortSignal }>()
   let generation = new AbortController()

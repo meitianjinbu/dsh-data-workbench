@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 import { nativeDocumentHash } from './native-contracts.mjs'
-import type { SqliteReviewGateway } from './sqlite-gateway.mjs'
+import type { PortGateway, PortEvidenceGateway } from './domain-gateway.ts'
 
 import type { PortFrame, PortRequest, DemandVerificationHistory, DemandVerificationSummary, DemandDeliverySnapshot, DeliveryComponentSummary } from '../../../packages/extensions/dataos/src/types.ts'
 export type { PortFrame, PortRequest } from '../../../packages/extensions/dataos/src/types.ts'
-type Gateway = Pick<SqliteReviewGateway, 'resolveDemandProductPort'> & Partial<Pick<SqliteReviewGateway,'listConsumptionVerifications'|'getDemand'|'getAgreementBaseline'|'getComponentState'>>
+type Gateway=PortEvidenceGateway
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -71,7 +71,7 @@ async function deliverySnapshot(gateway:Gateway,context:unknown,request:PortRequ
   return {demandId:q.demandId,aggregateRevision:before.revision,agreementHash:contentHash,agreementRevision:baseline.revision,scope:'DEMAND_DELIVERY_SNAPSHOT',components:all.slice(0,50),hasMore:all.length>50,authorized:false}
  }catch{signal.throwIfAborted();return undefined}
 }
-export async function readPortFrame(gateway: Gateway, context: unknown, request: PortRequest, signal: AbortSignal, editorUrl?: string): Promise<PortFrame> {
+async function projectPortFrame(gateway: Gateway, context: unknown, request: PortRequest, signal: AbortSignal, includeEvidence:boolean, editorUrl?: string): Promise<PortFrame> {
   signal.throwIfAborted()
   if (context == null) return { status: 'unavailable' }
   try {
@@ -89,8 +89,8 @@ export async function readPortFrame(gateway: Gateway, context: unknown, request:
         contract.id !== ref.id || contract.version !== ref.version ||
         nativeDocumentHash(contract) !== ref.contentHash ||
         typeof product.name !== 'string' || typeof product.portDescription !== 'string') return { status: 'unavailable' }
-    const history=await verificationHistory(gateway,context,request,signal)
-    const delivery=await deliverySnapshot(gateway,context,request,signal)
+    const history=includeEvidence?await verificationHistory(gateway,context,request,signal):undefined
+    const delivery=includeEvidence?await deliverySnapshot(gateway,context,request,signal):undefined
     signal.throwIfAborted()
     return { status: 'available', viewJson: JSON.stringify({
       kind: 'AUTHORIZED_PORT_VIEW', productRef: request.productRef, releaseHash: request.releaseHash,
@@ -105,4 +105,13 @@ export async function readPortFrame(gateway: Gateway, context: unknown, request:
     signal.throwIfAborted()
     return { status: 'unavailable' }
   }
+}
+
+/** User-facing authorized read snapshot. */
+export function readPortFrame(gateway:Gateway,context:unknown,request:PortRequest,signal:AbortSignal,editorUrl?:string):Promise<PortFrame>{
+ return projectPortFrame(gateway,context,request,signal,true,editorUrl)
+}
+/** Exact baseline reauthorization for candidate operations; no unrelated history reads. */
+export function readPortBaselineFrame(gateway:PortGateway,context:unknown,request:PortRequest,signal:AbortSignal):Promise<PortFrame>{
+ return projectPortFrame(gateway,context,request,signal,false)
 }

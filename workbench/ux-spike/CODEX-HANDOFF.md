@@ -41,3 +41,6 @@ See [AI-NATIVE-ASYMMETRIC-INTERACTION-AND-SPECIFICATION-2026-12-16.md](AI-NATIVE
 
 ## Recurring alignment owner instruction — 2026-12-16
 The owner confirmed that [AR01–AR10](evaluation/ARCHITECTURE-ALIGNMENT-REVIEW-2026-12-16.md) must guide every subsequent development batch, with repeated critical/end-state review. See AGENTS.md recurring alignment section. Proceed with proposed coherent work packages A–D and later E where supported by existing contracts; this is not approval of unresolved NF architecture choices. Prioritize restoring actual product launch, then a full A01 human-minimal/AI-led role journey over further isolated display work. Every revalidation records user task value, AI spec and freedom, visual reduction, authority/evidence, actual code/test references and remaining gaps. Do not erase earlier validated code or overwrite frozen evaluation baseline.
+
+## Storage architecture continuation (2026-12-16)
+See STORAGE-OWNERSHIP-AND-DOMAIN-GATEWAY-v1.1.md, S01–S10. Use driver-independent capability contract, trusted Host composition, native DSH execution persistence and explicit artifact refs; no duplicate domain state. SQLite default unchanged; external investigation vs short commit is prerequisite for real adapters. PG parity remains separate backend work.

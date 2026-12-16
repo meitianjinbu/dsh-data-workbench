@@ -1,0 +1,53 @@
+import {describe,expect,it,vi} from 'vitest'
+import type {Context} from '@deepseek-ai/cordis'
+import type {DataOSRemoteAuthority} from '../../../packages/extensions/dataos/src/types.ts'
+import {installDataOSAuthorityWithGateway} from './dataos-host-plugin.ts'
+import type {HostReviewGateway} from './domain-gateway.ts'
+import type {AnalysisPrincipal} from './analysis.mjs'
+
+describe('trusted native Host gateway composition',()=>{
+ it('uses only the supplied gateway, rechecks opaque identity, and revokes before close',async()=>{
+  let exposed:DataOSRemoteAuthority|undefined,dispose:(()=>void|Promise<void>)|undefined
+  // Narrow composition seam; the real Cordis/Web lifetime is covered by the existing E2E.
+  const ctx={
+   effect(activate:()=>()=>void|Promise<void>){dispose=activate()},
+   provide(name:string,value:unknown){if(name==='dataosAuthority')exposed=value as DataOSRemoteAuthority}
+  } as unknown as Context
+  let authenticate:(context:unknown)=>AnalysisPrincipal|null=()=>null
+  let leasedContext:object|undefined
+  const denied=async()=>{throw Error('FORBIDDEN')}
+  const close=vi.fn(async()=>{expect(authenticate(leasedContext)).toBeNull()})
+  const gateway:HostReviewGateway={
+   resolveDemandProductPort:denied,getDemand:denied,getAgreementBaseline:denied,getComponentState:denied,listConsumptionVerifications:denied,
+   listContractChangeCandidates:denied,getContractChangeCandidate:denied,saveContractChangeCandidate:denied,
+   listAssignedWork:async context=>{
+    if(!authenticate(context))throw Error('FORBIDDEN')
+    return {status:'available',items:[],hasMore:false}
+   },
+   close,
+  }
+  const create=vi.fn((resolver:typeof authenticate)=>{authenticate=resolver;return gateway})
+  const authority=installDataOSAuthorityWithGateway(ctx,{createGateway:create})
+  expect(create).toHaveBeenCalledTimes(1)
+  expect(authority.gateway).toBe(gateway)
+  if(!exposed||!dispose)throw Error('missing composition')
+  expect(await exposed.listAssignedWork?.({},new AbortController().signal)).toEqual({status:'unavailable'})
+  const peer={signal:new AbortController().signal}
+  authority.bind(peer,{tenantId:'t',actorId:'bp',roles:['DATA_BP'],projectIds:['p']},Date.now()+60000)
+  const lease=authority.lease(peer)
+  if(!lease)throw Error('missing lease')
+  leasedContext=lease.context
+  expect(await exposed.listAssignedWork?.(lease.context,lease.signal)).toEqual({status:'available',items:[],hasMore:false})
+  await dispose()
+  expect(lease.signal.aborted).toBe(true);expect(close).toHaveBeenCalledTimes(1)
+  expect(await exposed.listAssignedWork?.(lease.context,lease.signal)).toEqual({status:'unavailable'})
+ })
+ it('fails before allocating a gateway for invalid editor origin and propagates factory failure',()=>{
+  const create=vi.fn(()=>{throw Error('STORE_UNAVAILABLE')})
+  const ctx={} as Context
+  expect(()=>installDataOSAuthorityWithGateway(ctx,{editorUrl:'http://unsafe.test',createGateway:create})).toThrow('DATAOS_EDITOR_URL_INVALID')
+  expect(create).not.toHaveBeenCalled()
+  expect(()=>installDataOSAuthorityWithGateway(ctx,{createGateway:create})).toThrow('STORE_UNAVAILABLE')
+  expect(create).toHaveBeenCalledTimes(1)
+ })
+})

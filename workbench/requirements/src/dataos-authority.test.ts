@@ -9,6 +9,14 @@ function setup() {
   return { authority, peer, principal }
 }
 describe('DataOS Host authority', () => {
+  it('preserves the exact injected capability type and never grants identity without a lease',async()=>{
+    const supplied={resolveDemandProductPort:async()=>null,probe:async()=>42}
+    const authority=createDataOSAuthority(()=>supplied)
+    expect(authority.gateway).toBe(supplied)
+    expect(await authority.gateway.probe()).toBe(42)
+    expect(authority.lease({signal:new AbortController().signal})).toBeUndefined()
+    authority.close()
+  })
   it('does not treat owner or arbitrary client context as identity', async () => {
     const { authority, peer, principal } = setup()
     expect(authority.lease(peer)).toBeUndefined()

@@ -17,6 +17,12 @@ describe('Host candidate schema validation', () => {
     const result = await validate({ ...contract, name: 'Revised orders' })
     expect(result).toMatchObject({ status: 'valid', baseHash: contractHash, authorized: false })
   })
+  it('does not load unrelated delivery or verification history during baseline validation',async()=>{
+    const reads:string[]=[]
+    const extended={...gateway,listConsumptionVerifications:async()=>{reads.push('history');return []},getDemand:async()=>{reads.push('demand');throw Error('unexpected read')}}
+    const result=await validatePortCandidate(extended,{}, {port,baseHash:contractHash,documentJson:JSON.stringify(contract)},new AbortController().signal)
+    expect(result.status).toBe('valid');expect(reads).toEqual([])
+  })
   it('rejects stale references, changed identity, and structurally invalid documents', async () => {
     expect(await validate(contract, '0'.repeat(64))).toMatchObject({ status: 'unavailable' })
     expect(await validate({ ...contract, id: 'other' })).toMatchObject({ status: 'invalid', code: 'IDENTITY_CHANGE' })

@@ -1,10 +1,12 @@
 /** Host composition entry. The deployment owns enterprise identity and policy inputs. */
 import type { Context } from '@deepseek-ai/cordis'
-import { createSqliteReviewGateway, type GatewayOptions, type SqliteReviewGateway } from './sqlite-gateway.mjs'
+import { createSqliteReviewGateway, type GatewayOptions } from './sqlite-gateway.mjs'
+import type { HostReviewGateway } from './domain-gateway.ts'
+import type { AnalysisPrincipal } from './analysis.mjs'
 import { createDataOSAuthority, type DataOSAuthority } from './dataos-authority.ts'
 import { validatePortCandidate } from './dataos-candidate.ts'
 import { nativeDocumentHash } from './native-contracts.mjs'
-import { readPortFrame } from './dataos-port-reader.ts'
+import { readPortFrame, readPortBaselineFrame } from './dataos-port-reader.ts'
 import DataOSRemote from './dataos-remote.ts'
 import type {CandidateListResult,WorkListFrame} from '../../../packages/extensions/dataos/src/types.ts'
 
@@ -26,24 +28,36 @@ export function installDataOSAuthority(ctx:Context,options:HostOptions):DataOSAu
     throw Error('DATAOS_HOST_POLICY_REQUIRED')
   }
   const {editorUrl,...gatewayOptions}=options
+  return installDataOSAuthorityWithGateway(ctx,{
+    editorUrl,
+    createGateway(authenticate){return createSqliteReviewGateway({...gatewayOptions,authenticate})},
+  })
+}
+
+/** Trusted in-process composition only, never JSON configuration or model input.
+ * Factory must authenticate every operation through the supplied opaque-context
+ * resolver and enforce the same domain behavior; no runtime fallback on failure. */
+export interface HostGatewayComposition {
+ readonly editorUrl?: string
+ createGateway(authenticate:(context:unknown)=>AnalysisPrincipal|null):HostReviewGateway
+}
+export function installDataOSAuthorityWithGateway(ctx:Context,composition:HostGatewayComposition):DataOSAuthority<HostReviewGateway>{
+  if(!composition||typeof composition.createGateway!=='function')throw Error('DATAOS_HOST_GATEWAY_REQUIRED')
+  const {editorUrl}=composition
   if(editorUrl!==undefined){
     const url=new URL(editorUrl)
     if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash)throw Error('DATAOS_EDITOR_URL_INVALID')
   }
-  let sqlite: SqliteReviewGateway | undefined
-  const authority = createDataOSAuthority(authenticate => {
-    sqlite = createSqliteReviewGateway({ ...gatewayOptions, authenticate })
-    return sqlite
-  })
-  ctx.effect(() => () => { authority.close(); sqlite?.close() }, 'dataos: host authority lifetime')
+  const authority=createDataOSAuthority(authenticate=>composition.createGateway(authenticate))
+  const gateway=authority.gateway
+  ctx.effect(() => () => { authority.close(); return gateway.close() }, 'dataos: host authority lifetime')
   ctx.provide('dataosHostAuthority', authority)
   ctx.provide('dataosAuthority', {
     lease: peer => authority.lease(peer),
     listAssignedWork:async(context,signal,sessionId):Promise<WorkListFrame>=>{
       try{
         signal.throwIfAborted()
-        if(!sqlite)return {status:'unavailable'}
-        const value=await sqlite.listAssignedWork(context,sessionId)
+        const value=await gateway.listAssignedWork(context,sessionId)
         signal.throwIfAborted()
         return value
       }catch{return {status:'unavailable'}}
@@ -51,9 +65,8 @@ export function installDataOSAuthority(ctx:Context,options:HostOptions):DataOSAu
     listCandidates: async (context,request,signal):Promise<CandidateListResult>=>{
       const unavailable:CandidateListResult={status:'unavailable',authorized:false}
       try{
-        if(!sqlite)return unavailable
         signal.throwIfAborted()
-        const result=await sqlite.listContractChangeCandidates(context,request)
+        const result=await gateway.listContractChangeCandidates(context,request)
         signal.throwIfAborted()
         if(result.status!=='available'||result.authorized!==false||result.demandId!==request.port.demandId||result.baseHash!==request.baseHash)return unavailable
         return {status:'available',projectId:result.projectId,demandId:result.demandId,baseHash:result.baseHash,candidates:result.candidates,hasMore:result.hasMore,authorized:false}
@@ -61,10 +74,9 @@ export function installDataOSAuthority(ctx:Context,options:HostOptions):DataOSAu
     },
     recoverCandidate: async (context, request, signal) => {
       try {
-        if (!sqlite) return { status: 'unavailable' }
-        const frame = await readPortFrame(sqlite, context, request.port, signal)
+        const frame = await readPortBaselineFrame(gateway, context, request.port, signal)
         if (frame.status !== 'available') return { status: 'unavailable' }
-        const result = await sqlite.getContractChangeCandidate(context, { demandId: request.port.demandId, id: request.id })
+        const result = await gateway.getContractChangeCandidate(context, { demandId: request.port.demandId, id: request.id })
         signal.throwIfAborted()
         if (!result || typeof result !== 'object' || !('document' in result) ||
             !('contentHash' in result) || typeof result.contentHash !== 'string' ||
@@ -85,9 +97,7 @@ export function installDataOSAuthority(ctx:Context,options:HostOptions):DataOSAu
     },
     candidateRevision: async (context, request, signal) => {
       try {
-        const gateway = sqlite
-        if (!gateway) return { status: 'unavailable' }
-        const frame = await readPortFrame(gateway, context, request, signal)
+        const frame = await readPortBaselineFrame(gateway, context, request, signal)
         if (frame.status !== 'available') return { status: 'unavailable' }
         const demand = await gateway.getDemand(context, { demandId: request.demandId })
         return signal.aborted ? { status: 'unavailable' } : { status: 'available', revision: demand.revision }
@@ -96,8 +106,7 @@ export function installDataOSAuthority(ctx:Context,options:HostOptions):DataOSAu
     saveCandidate: async (context, request, signal) => {
       try {
         signal.throwIfAborted()
-        if (!sqlite) return { status: 'unavailable', authorized: false }
-        const value = await sqlite.saveContractChangeCandidate(context, request)
+        const value = await gateway.saveContractChangeCandidate(context, request)
         signal.throwIfAborted()
         if (!value || typeof value !== 'object' || !('id' in value) || !('contentHash' in value) ||
             !('candidateHash' in value) || !('aggregateRevision' in value) || !('status' in value) ||

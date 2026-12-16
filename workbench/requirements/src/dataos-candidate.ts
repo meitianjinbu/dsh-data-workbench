@@ -2,18 +2,18 @@
  * Structural validity is not semantic sufficiency, change authority, or publication.
  */
 import type { CandidateRequest, CandidateResult } from '../../../packages/extensions/dataos/src/types.ts'
-import type { SqliteReviewGateway } from './sqlite-gateway.mjs'
-import { readPortFrame } from './dataos-port-reader.ts'
+import type { PortGateway } from './domain-gateway.ts'
+import { readPortBaselineFrame } from './dataos-port-reader.ts'
 import { validateStandardInstance } from './standard-validation.mjs'
 import { nativeDocumentHash } from './native-contracts.mjs'
 const unavailable: CandidateResult = { status: 'unavailable', authorized: false }
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 const invalid = (code: string): CandidateResult => ({ status: 'invalid', code, issues: [], authorized: false })
 
-export async function validatePortCandidate(gateway: Pick<SqliteReviewGateway, 'resolveDemandProductPort'>, context: unknown, request: CandidateRequest, signal: AbortSignal): Promise<CandidateResult> {
+export async function validatePortCandidate(gateway: PortGateway, context: unknown, request: CandidateRequest, signal: AbortSignal): Promise<CandidateResult> {
   signal.throwIfAborted()
   try {
-    const frame = await readPortFrame(gateway, context, request.port, signal)
+    const frame = await readPortBaselineFrame(gateway, context, request.port, signal)
     if (frame.status !== 'available') return unavailable
     const baseline: unknown = JSON.parse(frame.viewJson)
     if (!record(baseline) || !record(baseline.contractRef) || !record(baseline.contract) || baseline.contractRef.contentHash !== request.baseHash) return unavailable
