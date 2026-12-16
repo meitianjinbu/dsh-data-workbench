@@ -54,7 +54,7 @@ export function RelationCanvas({graph,canLocate,onLocate,workspace=false}:{
   return()=>cancelAnimationFrame(frame)
  },[positions])
  const pointer=current?.pointer
- return <section aria-label="声明关系画布" style={{display:'flex',flexDirection:'column',gap:8,minWidth:0,...(workspace?{flex:1,minHeight:0}:{})}}>
+ return <section aria-label="声明关系画布" style={{display:'flex',flexDirection:'column',gap:8,minWidth:0,...(workspace?{flex:'1 0 auto',minHeight:'min-content'}:{})}}>
    <div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}>
     <Button size="sm" variant="outline" aria-pressed={direction==='DOWN'} onClick={()=>setDirection(v=>v==='RIGHT'?'DOWN':'RIGHT')}>{direction==='RIGHT'?'纵向布局':'横向布局'}</Button>
     {layoutState==='failed'&&<Button size="sm" variant="outline" onClick={()=>setRetry(v=>v+1)}>重试自动布局</Button>}

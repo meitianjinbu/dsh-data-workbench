@@ -128,6 +128,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await deniedLauncher.click()
    const deniedWork=deniedPage.getByRole('region',{name:'项目工作空间'})
    await deniedWork.waitFor()
+   await deniedWork.getByText('项目工作清单不可用。不会从执行会话推断项目归属。',{exact:true}).waitFor({timeout:20_000})
    expect(await deniedWork.getByText('V5 月度续约率需求',{exact:true}).count()).toBe(0)
    expect(muxPeer).toBeUndefined()
   }finally{await deniedPage.close()}
@@ -182,7 +183,12 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    // Use the shipped DockKit surface and explicit float destination, not DOM-injected panes.
    const float=page.locator('[data-sidebar-right-session]:not([hidden]) [data-dockkit-float]').filter({has:page.getByRole('region',{name:'已发布声明关系'})})
    await contract.getByRole('button',{name:'浮动查看关系',exact:true}).click()
-   await float.getByRole('region',{name:'声明关系画布'}).waitFor({timeout:20_000})
+   const floatCanvas=float.getByRole('region',{name:'声明关系画布'})
+   await floatCanvas.waitFor({timeout:20_000})
+   // A default small float must offer real canvas area and a reachable control,
+   // not merely an attached graph under overflowing zero-height flex boxes.
+   await expect.poll(async()=>Math.round((await floatCanvas.locator('.react-flow').boundingBox())?.height??0)).toBeGreaterThanOrEqual(280)
+   await floatCanvas.getByRole('button',{name:'适应画布',exact:true}).click()
    expect(await editor.inputValue()).toBe(unsaved)
    await capture('02a-native-float-dirty-1440')
    await float.locator('[data-dockkit-float-dock]').click()
@@ -206,11 +212,12 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await contract.getByRole('button',{name:'浮动查看关系',exact:true}).click()
    await float.getByRole('region',{name:'声明关系画布'}).waitFor({timeout:20_000})
    // Closing only the relation occurrence leaves the contract draft untouched.
-   await float.getByRole('button',{name:'Close',exact:true}).first().click()
+   await float.locator('[data-dockkit-float-close]').click()
    await expect.poll(()=>float.count(),{timeout:20_000}).toBe(0)
    await contract.getByRole('button',{name:'并排查看关系',exact:true}).click()
    await expect.poll(()=>column.locator('[data-dockkit-pane][data-dockkit-column="1"]:visible').count(),{timeout:20_000}).toBeGreaterThan(0)
-   await page.getByRole('region',{name:'已发布声明关系'}).filter({visible:true}).last().waitFor({timeout:20_000})
+   const adjacent=column.locator('[data-dockkit-pane][data-dockkit-column="1"]').getByRole('region',{name:'已发布声明关系'})
+   await adjacent.waitFor({timeout:20_000})
    await capture('03a-native-adjacent-1920')
    // Manual external platform launch uses the shipped Browser plugin and its sandbox.
    await contract.getByRole('button',{name:'打开专业平台',exact:true}).click()
