@@ -6,15 +6,17 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import { AssignedWorkPanel,type FollowAssignedWork } from './AssignedWorkPanel.tsx'
 import { executionAttention,type Attention } from './execution-attention.ts'
 const copy:Record<Attention,string>={decision:'待人工处理',failed:'执行异常未读',running:'AI 执行中',unread:'有未读完成',recent:'最近会话'}
 type Filter='attention'|'running'|'recent'
-export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,returnToConversation}:PropsRuntime<'main'> &{
- openSession:Context['uiWorkspace']['openSession'];returnToConversation:()=>void
+export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,returnToConversation,followAssignedWork}:PropsRuntime<'main'> &{
+ openSession:Context['uiWorkspace']['openSession'];returnToConversation:()=>void;followAssignedWork:FollowAssignedWork
 }){
  const sessions=useSessions(s=>s)
  const workspaces=useWorkspaces(s=>s)
  const statuses=useSessionStatus(s=>s)
+ const [mode,setMode]=useState<'project'|'execution'>('project')
  const [filter,setFilter]=useState<Filter>('attention')
  const [query,setQuery]=useState('')
  const rows=useMemo(()=>executionAttention(sessions.ids.flatMap(id=>{const row=sessions.byId[id];return row?[row]:[]}),statuses,new Set(workspaces.archivedSessionIds)),[sessions,statuses,workspaces.archivedSessionIds])
@@ -26,7 +28,8 @@ export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,r
  return <main aria-label="DataOS 我的工作" style={{height:'100%',overflow:'auto',padding:'max(24px,var(--dsh-frame-leading-clearance,0px)) 24px 24px',boxSizing:'border-box'}}>
   <div style={{maxWidth:1080,margin:'0 auto',display:'grid',gap:20}}>
    <header style={{display:'flex',justifyContent:'space-between',gap:12,flexWrap:'wrap',alignItems:'center'}}><div><small>DataOS / 个人工作入口</small><h1 style={{margin:'6px 0'}}>我的工作</h1><p style={{margin:0}}>按注意力需求恢复 AI 协同现场</p></div><Button variant="outline" onClick={returnToConversation}>返回当前会话</Button></header>
-   <div role="note"><small>当前为执行会话视角；企业项目、业务目标和领域任务尚未接入授权清单。</small></div>
+   <nav aria-label="工作入口" style={{display:'flex',gap:8,flexWrap:'wrap'}}><Button variant={mode==='project'?'outline':'ghost'} aria-pressed={mode==='project'} onClick={()=>setMode('project')}>项目工作</Button><Button variant={mode==='execution'?'outline':'ghost'} aria-pressed={mode==='execution'} onClick={()=>setMode('execution')}>执行会话</Button></nav>
+   {mode==='project'?<AssignedWorkPanel follow={followAssignedWork} sessionAvailable={id=>ready&&rows.some(row=>row.id===id)} attention={id=>{const row=rows.find(row=>row.id===id);return row?copy[row.attention]:undefined}} openSession={id=>{const row=rows.find(row=>row.id===id);if(row)openSession(row.id)}}/>:<><div role="note"><small>执行会话视角，不代表领域项目归属。</small></div>
    <nav aria-label="工作注意力筛选" style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(140px,1fr))',gap:8}}>
     {([{id:'attention',label:'需要我关注',count:needs.length},{id:'running',label:'AI 正在执行',count:running.length},{id:'recent',label:'可继续的会话',count:rows.length}] as const).map(item=><Button key={item.id} variant={filter===item.id?'outline':'ghost'} aria-pressed={filter===item.id} onClick={()=>setFilter(item.id)}><span style={{display:'grid',gap:5,textAlign:'start',padding:5}}><small>{item.label}</small><strong style={{fontSize:22}}>{ready?item.count:'—'}</strong></span></Button>)}
    </nav>
@@ -39,7 +42,7 @@ export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,r
       <Button size="sm" variant={row.attention==='decision'?'primary':'outline'} onClick={()=>openSession(row.id)}>{row.attention==='decision'?'进入会话处理':'恢复协同现场'}</Button>
      </article>
     })}
-   </section>
+   </section></>}
   </div>
  </main>
 }

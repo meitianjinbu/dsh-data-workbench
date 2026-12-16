@@ -82,7 +82,7 @@ function PortBody({ useTabInfo, useResource, sessionId, inputActions, validate, 
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.resources.register(portProvider(ctx.remote.dataos)), 'dataos: native port provider')
   ctx.plugin({name:'dataos-my-work',inject:['layout','uiWorkspace','uiSession.sessionStatus','slots'],apply(scope:Context){
-    scope.slots.inject('main',()=>scope.slots.register({name:'main',key:'dataos-my-work',inject:()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),returnToConversation:()=>scope.layout.selectPanel(null)})},MyWork))
+    scope.slots.inject('main',()=>scope.slots.register({name:'main',key:'dataos-my-work',inject:()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),returnToConversation:()=>scope.layout.selectPanel(null),followAssignedWork:(signal:AbortSignal)=>ctx.remote.dataos.followAssignedWork({scope:'assigned'},signal)})},MyWork))
     scope.slots.inject('sidebar.panellist',()=>scope.slots.register({name:'sidebar.panellist',id:'dataos-my-work',order:-100,label:()=> '我的工作'},MyWorkIcon))
   }})
   ctx.slots.inject('tool.call.toolview',()=>ctx.slots.register({

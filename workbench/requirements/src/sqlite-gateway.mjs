@@ -89,6 +89,9 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       requestFields(request,['demandId','sessionId'])
       return store.bindDemandSession(await identity(context,'DATA_BP'),request.demandId,request.sessionId)
     },
+    async listAssignedWork(context){
+      return store.listAssignedWork(await identity(context,'DATA_BP'))
+    },
     async getDemandSession(context,request) {
       requestFields(request,['demandId'])
       return store.getDemandSession(await identity(context,'DATA_BP'),request.demandId)

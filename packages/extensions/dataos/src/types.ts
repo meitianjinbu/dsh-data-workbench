@@ -39,9 +39,15 @@ export type CandidateListResult =
   | { status:'available';projectId:string;demandId:string;baseHash:string;candidates:CandidateSummary[];hasMore:boolean;authorized:false }
   | { status:'unavailable';authorized:false }
 
+/** Assigned demand is a domain work reference, not a DSH session. */
+export interface AssignedWork {demandId:string;projectId:string;title:string;status:string;revision:number;sessionId:string|null}
+export interface WorkListRequest {scope:'assigned'}
+export type WorkListFrame = {status:'available';items:AssignedWork[];hasMore:boolean}|{status:'unavailable'}
+
 /** Host composition only; credentials never cross the wire. */
 export interface DataOSRemoteAuthority {
   lease(peer: PeerScope): { context: object; signal: AbortSignal } | undefined
+  listAssignedWork?(context:object,signal:AbortSignal):Promise<WorkListFrame>
   listCandidates?(context:object,request:CandidateListRequest,signal:AbortSignal):Promise<CandidateListResult>
   recoverCandidate(context: object, request: CandidateRecoveryRequest, signal: AbortSignal): Promise<CandidateRecoveryResult>
   candidateRevision(context: object, request: PortRequest, signal: AbortSignal): Promise<CandidateRevisionResult>

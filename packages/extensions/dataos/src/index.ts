@@ -1,7 +1,7 @@
 /** DataOS Host Remote. Explicit deployment authority is required; no local-owner fallback. */
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService, type TypertResource } from '@deepseek-ai/dsh-typert-protocol'
-import type { PortFrame, PortRequest, DataOSRemoteAuthority, CandidateRequest, CandidateResult, SaveCandidateRequest, SaveCandidateResult, CandidateRevisionResult, CandidateRecoveryRequest, CandidateRecoveryResult, CandidateListRequest, CandidateListResult } from './types.ts'
+import type { PortFrame, PortRequest, DataOSRemoteAuthority, CandidateRequest, CandidateResult, SaveCandidateRequest, SaveCandidateResult, CandidateRevisionResult, CandidateRecoveryRequest, CandidateRecoveryResult, CandidateListRequest, CandidateListResult, WorkListRequest, WorkListFrame } from './types.ts'
 export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -124,6 +124,35 @@ export default class DataOSRemote extends TypertRemoteService {
       const result=await authority.listCandidates(lease.context,request,generation)
       return generation.aborted?unavailable:result
     }catch{return unavailable}
+  }
+
+  /** Assigned project roster stays live only for the current trusted authorization generation.
+   * This is a snapshot plus invalidation, not a continuously updated demand event subscription. */
+  @Remote({mode:'stream'})
+  async *followAssignedWork(request:WorkListRequest,signal:AbortSignal):AsyncIterable<WorkListFrame>{
+    const unavailable:WorkListFrame={status:'unavailable'}
+    const peer=this.ctx.invocation?.peer
+    if(!peer||request?.scope!=='assigned'){yield unavailable;return}
+    const authority=this.ctx.dataosAuthority
+    const lease=authority.lease(peer)
+    if(!lease||!authority.listAssignedWork){yield unavailable;return}
+    const lifetime=AbortSignal.any([signal,peer.signal,this.lifetime.signal])
+    const generation=AbortSignal.any([lifetime,lease.signal])
+    let wake:(()=>void)|undefined
+    const invalidated=new Promise<WorkListFrame>(resolve=>{
+      wake=()=>resolve(unavailable)
+      if(generation.aborted)wake()
+      else generation.addEventListener('abort',wake,{once:true})
+    })
+    try{
+      const result=await Promise.race([invalidated,authority.listAssignedWork(lease.context,generation)])
+      if(lifetime.aborted)return
+      if(generation.aborted||result.status!=='available'){yield unavailable;return}
+      yield result
+      await invalidated
+      if(!lifetime.aborted)yield unavailable
+    }catch{if(!lifetime.aborted)yield unavailable}
+    finally{if(wake)generation.removeEventListener('abort',wake)}
   }
 
   /** Read published metadata and clear it on any trusted authorization invalidation. */

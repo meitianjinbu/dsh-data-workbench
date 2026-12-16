@@ -1,0 +1,16 @@
+import {record} from './contract-view.ts'
+import type {AssignedWork,WorkListFrame} from '../types.ts'
+const text=(value:unknown):value is string=>typeof value==='string'&&value.trim().length>0&&value.length<=512
+export function verifyAssignedWork(value:unknown):Extract<WorkListFrame,{status:'available'}>|undefined{
+ if(!record(value)||value.status!=='available'||typeof value.hasMore!=='boolean'||!Array.isArray(value.items)||value.items.length>50)return undefined
+ const items:AssignedWork[]=[],demands=new Set<string>(),sessions=new Set<string>()
+ for(const row of value.items){
+  if(!record(row)||!text(row.demandId)||!text(row.projectId)||!text(row.title)||!text(row.status)||typeof row.revision!=='number'||!Number.isSafeInteger(row.revision)||row.revision<1||!(row.sessionId===null||text(row.sessionId))||demands.has(row.demandId)||(row.sessionId!==null&&sessions.has(row.sessionId)))return undefined
+  demands.add(row.demandId);if(row.sessionId!==null)sessions.add(row.sessionId)
+  items.push({demandId:row.demandId,projectId:row.projectId,title:row.title,status:row.status,revision:row.revision,sessionId:row.sessionId})
+ }
+ return {status:'available',items,hasMore:value.hasMore}
+}
+export function sameWorkBinding(a:AssignedWork,b:AssignedWork):boolean{
+ return a.projectId===b.projectId&&a.demandId===b.demandId&&a.sessionId!==null&&a.sessionId===b.sessionId
+}

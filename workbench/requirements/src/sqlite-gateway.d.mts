@@ -2,6 +2,7 @@ import type {AnalysisPrincipal} from './analysis.mjs'
 import type {FixtureVerificationInput} from './fixture-verifier.mjs'
 import type {NativeRevisionRef} from './native-contracts.mjs'
 import type {ResumeEvent} from './resume-dispatch.mjs'
+import type {CandidateListResult,WorkListFrame} from '../../../packages/extensions/dataos/src/types.ts'
 
 /** Untrusted request payloads are validated by the gateway and domain store.
  * Host identity is supplied separately; declarations do not confer authority. */
@@ -39,6 +40,8 @@ export interface SqliteReviewGateway {
  discoverDemandProducts:Read
  resolveDemandProductPort:Read
  saveContractChangeCandidate:Read
+ listContractChangeCandidates:Read<Extract<CandidateListResult,{status:'available'}>>
+ listAssignedWork:(context:unknown)=>Promise<Extract<WorkListFrame,{status:'available'}>>
  getContractChangeCandidate:Read
  discoverNativeProducts:Read
  resolvePublishedPort:Read

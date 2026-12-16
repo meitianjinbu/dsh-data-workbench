@@ -208,3 +208,27 @@ test('candidate roster is scoped to assigned demand, exact published baseline an
   await assert.rejects(()=>gateway.getContractChangeCandidate(bp,{demandId:'d1',id:saved.id}));
  }finally{gateway.close();rmSync(dir,{recursive:true,force:true})}
 });
+
+test('assigned work projection preserves project isolation and actual session bindings',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'assigned-work-')),path=join(dir,'db.sqlite');
+ const s=createSqliteDemandStore(path);
+ const business={tenantId:'a',actorId:'requester',roles:['BUSINESS'],projectIds:['p1','p2']};
+ for(const [demandId,projectId] of [['d1','p1'],['d2','p2'],['d3','p1']]){
+  s.submit(business,{demandId,commandId:demandId+'s',idempotencyKey:demandId+'s',payload:{title:'Renewal '+demandId,projectId,intake:{message:'Renewal',sourceRefs:[],attachments:[]}}});
+  if(demandId!=='d3')s.advance(bp,{demandId,commandId:demandId+'a',idempotencyKey:demandId+'a',expectedRevision:1,payload:{next:'ANALYZING'}});
+ }
+ s.bindDemandSession(bp,'d1','session-1');
+ s.close();
+ const gateway=createSqliteReviewGateway({path,authenticate:ctx=>ctx});
+ try{
+  const roster=await gateway.listAssignedWork(bp);
+  assert.equal(roster.status,'available');
+  assert.equal(roster.hasMore,false);
+  assert.deepEqual(roster.items.map(x=>[x.demandId,x.projectId,x.sessionId]),[['d1','p1','session-1'],['d2','p2',null]]);
+  assert.equal(roster.items[0].title,'Renewal d1');
+  assert.deepEqual((await gateway.listAssignedWork({...bp,projectIds:['p2']})).items.map(x=>x.demandId),['d2']);
+  assert.deepEqual((await gateway.listAssignedWork({...bp,actorId:'another'})).items,[]);
+  assert.deepEqual((await gateway.listAssignedWork({...bp,tenantId:'b'})).items,[]);
+  await assert.rejects(()=>gateway.listAssignedWork(business),e=>e.code==='FORBIDDEN');
+ }finally{gateway.close();rmSync(dir,{recursive:true,force:true})}
+});
