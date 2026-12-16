@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-browser/client'
 import { DeclaredRelations } from './DeclaredRelations.tsx'
 import { NativeWorkspaceTools } from './NativeWorkspaceTools.tsx'
 import { ProductPortToolView } from './ProductPortToolView.tsx'
+import { MyWork, MyWorkIcon } from './MyWork.tsx'
 import type { PortResultReference } from './port-result-reference.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { CandidateRequest, CandidateResult, PortRequest, CandidateRevisionResult, SaveCandidateRequest, SaveCandidateResult, CandidateRecoveryRequest, CandidateRecoveryResult } from '../types.ts'
@@ -70,6 +71,10 @@ function PortBody({ useTabInfo, useResource, sessionId, validate, revision, save
 }
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.resources.register(portProvider(ctx.remote.dataos)), 'dataos: native port provider')
+  ctx.plugin({name:'dataos-my-work',inject:['layout','uiWorkspace','uiSession.sessionStatus','slots'],apply(scope:Context){
+    scope.slots.inject('main',()=>scope.slots.register({name:'main',key:'dataos-my-work',inject:()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),returnToConversation:()=>scope.layout.selectPanel(null)})},MyWork))
+    scope.slots.inject('sidebar.panellist',()=>scope.slots.register({name:'sidebar.panellist',id:'dataos-my-work',order:-100,label:()=> '我的工作'},MyWorkIcon))
+  }})
   ctx.slots.inject('tool.call.toolview',()=>ctx.slots.register({
     name:'tool.call.toolview',key:'product_port_resolve',
     inject:sessionId=>({openPort:(reference:PortResultReference,view:'contract'|'relations')=>{

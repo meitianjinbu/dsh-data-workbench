@@ -42,6 +42,18 @@
     },
     {
       "path": "../../client/ui-tool/tsconfig.client.json"
+    },
+    {
+      "path": "../../client/ui-layout"
+    },
+    {
+      "path": "../../client/ui-session-status/tsconfig.client.json"
+    },
+    {
+      "path": "../../client/ui-sidebar"
+    },
+    {
+      "path": "../../client/ui-workspace/tsconfig.client.json"
     }
   ]
 }

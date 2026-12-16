@@ -4,11 +4,11 @@ import { portResultReference,type PortResultReference } from './port-result-refe
 
 export function ProductPortCard({reference,open}:{reference:PortResultReference;open:(reference:PortResultReference,view:'contract'|'relations')=>void}){
   return <section aria-label="数据产品调查结果" style={{display:'grid',gap:8,border:'1px solid var(--dsw-alias-border-default,currentColor)',borderRadius:8,padding:10}}>
-    <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}><Tag tone="info">数据产品调查</Tag><small>工具返回的发布引用</small></div>
-    <strong>{reference.productId} / {reference.portId}</strong>
-    <small>产品版本 {reference.productVersion} · 契约 {reference.contractId} / {reference.contractVersion}</small>
+    <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}><Tag tone="info">数据产品调查</Tag><small>已返回契约引用</small></div>
+    <div style={{display:'grid',gap:4,overflowWrap:'anywhere'}}><strong style={{fontSize:16}}>{reference.productId}</strong><small>消费端口 {reference.portId} · 产品 v{reference.productVersion}</small><small>契约 {reference.contractId} · v{reference.contractVersion}</small></div>
+    <div style={{padding:'8px 0',borderTop:'1px solid var(--dsw-alias-border-default,currentColor)'}}><strong style={{fontSize:12}}>下一步：核查业务定义和消费约定</strong></div>
     <div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Button size="sm" variant="primary" onClick={()=>open(reference,'contract')}>打开契约工作区</Button><Button size="sm" variant="outline" onClick={()=>open(reference,'relations')}>查看声明关系</Button></div>
-    <small>历史工具记录仅为定位线索；打开时重新授权并验证版本，不授予数据访问、复用或修改权限。</small>
+    <small>打开时重新授权并校验版本。调查结果不代表复用、修改或数据访问许可。</small>
   </section>
 }
 /** The native tool row owns its own Session, not whichever Session is currently selected. */
