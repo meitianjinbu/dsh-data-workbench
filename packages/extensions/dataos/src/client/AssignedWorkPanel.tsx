@@ -3,7 +3,8 @@ import {Button,Input,Tag} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {AssignedWork,WorkListFrame} from '../types.ts'
 import {orderAssignedWork,sameWorkBinding,verifyAssignedWork} from './assigned-work.ts'
 import type {AttentionPresentation} from './execution-attention.ts'
-export type FollowAssignedWork=(signal:AbortSignal)=>AsyncIterable<WorkListFrame>
+import type {WorkFollower} from './authorized-work-stream.ts'
+export type FollowAssignedWork=WorkFollower
 const statusLabels:Record<string,string>={SUBMITTED:'已提交',ANALYZING:'需求分析',READY_FOR_REVIEW:'待审阅',FULFILLED:'已交付',BASELINED:'已基线化'}
 export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention,attentionOrder}:{
  follow:FollowAssignedWork;sessionAvailable:(id:string)=>boolean;openSession:(id:string)=>void;attention:(id:string)=>AttentionPresentation|undefined;attentionOrder:readonly string[]
@@ -21,7 +22,10 @@ export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention
   live.current=undefined;setFrame(undefined);setError('')
   void(async()=>{
    try{
-    for await(const value of follow(controller.signal)){
+    for await(const value of follow(controller.signal,()=>{
+     if(controller.signal.aborted)return
+     live.current=undefined;openingController.current?.abort();setFrame(undefined)
+    })){
      if(controller.signal.aborted)return
      const verified=verifyAssignedWork(value)
      live.current=verified
@@ -42,7 +46,7 @@ export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention
   openingController.current=controller;setOpening(item.demandId);setError('')
   try{
    let authorized=false
-   for await(const value of follow(controller.signal)){
+   for await(const value of follow(controller.signal,()=>controller.abort())){
     const verified=verifyAssignedWork(value)
     authorized=!!verified?.items.some(row=>sameWorkBinding(row,item))
     break

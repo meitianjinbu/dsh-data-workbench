@@ -12,6 +12,7 @@ import { ProductPortToolView } from './ProductPortToolView.tsx'
 import { MyWork, MyWorkIcon } from './MyWork.tsx'
 import { DecisionWorkContext,WorkHeader,WorkScopeLine,useSessionWork,type FollowSessionWork } from './WorkScope.tsx'
 import { matchesWorkDemand } from './assigned-work.ts'
+import { createAuthorizedWorkFollower } from './authorized-work-stream.ts'
 import type { PortResultReference } from './port-result-reference.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -98,12 +99,13 @@ export async function apply(ctx: Context): Promise<void> {
 }
 
 function registerWorkspace(ctx: Context): void {
-  const followSessionWork:FollowSessionWork=(sessionId,signal)=>ctx.remote.dataos.followAssignedWork({scope:'session',sessionId},signal)
+  const followAssignedWork=createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),signal=>ctx.remote.dataos.followAssignedWork({scope:'assigned'},signal))
+  const followSessionWork:FollowSessionWork=(sessionId,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'session',sessionId},generation))(signal,onCarrierLost)
   ctx.slots.inject('conversation.session.header.actions',()=>ctx.slots.register({name:'conversation.session.header.actions',id:'dataos-work-scope',order:10,inject:()=>({followSessionWork})},WorkHeader))
   ctx.effect(() => ctx.resources.register(portProvider(ctx.remote.dataos)), 'dataos: native port provider')
   ctx.inject(['layout','uiWorkspace','uiSession.sessionStatus','slots'],(scope:Context)=>{
     scope.slots.inject('conversation.decision.context',()=>scope.slots.register({name:'conversation.decision.context',id:'dataos-decision-scope',order:10,inject:()=>({followSessionWork})},DecisionWorkContext))
-    scope.slots.inject('main',()=>scope.slots.register({name:'main',key:'dataos-my-work',inject:()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),returnToConversation:()=>scope.layout.selectPanel(null),followAssignedWork:(signal:AbortSignal)=>ctx.remote.dataos.followAssignedWork({scope:'assigned'},signal)})},MyWork))
+    scope.slots.inject('main',()=>scope.slots.register({name:'main',key:'dataos-my-work',inject:()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),returnToConversation:()=>scope.layout.selectPanel(null),followAssignedWork})},MyWork))
     scope.slots.inject('sidebar.panellist',()=>scope.slots.register({name:'sidebar.panellist',id:'dataos-my-work',order:-100,label:()=> '我的工作'},MyWorkIcon))
   })
   ctx.slots.inject('tool.call.toolview',()=>ctx.slots.register({

@@ -69,15 +69,24 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  await workspace.attachSession(sessionId)
  await scaffold.ctx.sessionController.rename({sessionId,title:'V5 BP investigation'})
  await gateway.bindDemandSession(bp,{demandId,sessionId})
+ const expectedWork={demandId,projectId:'local-project',title:'V5 月度续约率需求',sessionId}
+ expect(await gateway.listAssignedWork(bp)).toMatchObject({status:'available',items:[expectedWork],hasMore:false})
  const authority=installDataOSAuthority(scaffold.ctx,{path,authorizeProductMetadata:authorizeFixtureProductMetadata})
+ type GatewayPeer=Parameters<typeof scaffold.ctx.typertGateway.stream>[0]['peer']
  let revoke:(()=>void)|undefined
+ let pagePeer:GatewayPeer|undefined
+ let muxPeer:GatewayPeer|undefined
  // This listener receives the real authenticated page Peer from WebServer.
  // Only the first test-owned browser page gets a fixture grant; no owner bypass,
  // no identity supplied by the browser, no listener in production profile.
  const off=scaffold.ctx.on('webserver/index-inject',(_table,peer)=>{
-  if(!revoke)revoke=authority.bind(peer,bp,Date.now()+300_000)
+  if(!revoke){pagePeer=peer;revoke=authority.bind(peer,bp,Date.now()+300_000)}
  })
- onTestFinished(()=>{off();revoke?.()})
+ const offUpgrade=scaffold.ctx.on('webserver/upgrade',async(request,_socket,_head,peer,next)=>{
+  if(request.url?.split('?')[0]==='/api/remote.mux')muxPeer=peer
+  await next()
+ })
+ onTestFinished(()=>{offUpgrade();off();revoke?.()})
  const entryId=await scaffold.ctx.loader.create({name:'@deepseek-ai/dsh-dataos'})
  await scaffold.ctx.loader.await()
  expect(scaffold.ctx.loader.resolve(entryId).fiber?.state).toBe(2)
@@ -147,7 +156,30 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     try{await mkdir(dir,{recursive:true});await page.screenshot({path:join(dir,'failure.png'),fullPage:true,timeout:5000})}catch(_captureFailed){/* retain original error */}
    }
    const panels=await page.getByRole('navigation',{name:'Global panels'}).getByRole('button').all().then(async buttons=>Promise.all(buttons.map(button=>button.getAttribute('aria-label',{timeout:1000})))).catch(()=>[])
-   throw Error('DataOS Web journey failed; native panel labels='+JSON.stringify(panels)+'; boot warnings='+JSON.stringify(console.warnings)+'; page errors='+JSON.stringify(console.pageErrors),{cause:error})
+   // Failure-only probes leave the normal browser journey and authority unchanged.
+   const peer=muxPeer
+   const diagnostics:Record<string,string|boolean>={pagePeerSeen:pagePeer!==undefined,muxPeerSeen:peer!==undefined,samePeer:peer!==undefined&&peer===pagePeer,pagePeerLive:pagePeer!==undefined&&!pagePeer.signal.aborted,muxPeerLive:peer!==undefined&&!peer.signal.aborted}
+   if(peer&&!peer.signal.aborted){
+    diagnostics.leaseAvailable=authority.lease(peer)!==undefined
+    const controller=new AbortController()
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(3000)])
+    try{
+     const stream=await scaffold.ctx.typertGateway.stream({namespace:'dataos',method:'followAssignedWork',args:{request:{scope:'assigned'}},peer,signal})
+     diagnostics.remoteFrame='no-frame'
+     for await(const frame of stream){
+      diagnostics.remoteFrame='invalid-or-unavailable'
+      if(isRecord(frame)&&frame.status==='available'&&Array.isArray(frame.items)){
+       diagnostics.remoteFrame='available'
+       diagnostics.expectedWorkPresent=frame.items.some(item=>isRecord(item)&&item.demandId===demandId&&item.projectId===expectedWork.projectId&&item.sessionId===sessionId&&item.title===expectedWork.title)
+      }
+      break
+     }
+    }catch(probeError){
+     diagnostics.remoteFrame='error'
+     if(isRecord(probeError)&&typeof probeError.code==='string')diagnostics.remoteErrorCode=probeError.code
+    }finally{controller.abort()}
+   }
+   throw Error('DataOS Web journey failed; roster diagnostics='+JSON.stringify(diagnostics)+'; native panel labels='+JSON.stringify(panels)+'; boot warnings='+JSON.stringify(console.warnings)+'; page errors='+JSON.stringify(console.pageErrors),{cause:error})
   }
  }finally{await browser.close()}
 },180_000)

@@ -6,7 +6,7 @@ import type {AssignedWork,WorkListFrame} from '../types.ts'
 import {matchesWorkDemand,verifySessionWork} from './assigned-work.ts'
 import {attentionPresentation} from './execution-attention.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
-export type FollowSessionWork=(sessionId:string,signal:AbortSignal)=>AsyncIterable<WorkListFrame>
+export type FollowSessionWork=(sessionId:string,signal:AbortSignal,onCarrierLost:()=>void)=>AsyncIterable<WorkListFrame>
 type ScopeState={sessionId:string;work:AssignedWork|undefined}
 export function useSessionWork(sessionId:string|undefined,follow:FollowSessionWork):AssignedWork|undefined{
  const [state,setState]=useState<ScopeState>()
@@ -16,7 +16,9 @@ export function useSessionWork(sessionId:string|undefined,follow:FollowSessionWo
   const controller=new AbortController()
   void(async()=>{
    try{
-    for await(const value of follow(sessionId,controller.signal)){
+    for await(const value of follow(sessionId,controller.signal,()=>{
+     if(!controller.signal.aborted)setState(undefined)
+    })){
      if(controller.signal.aborted)return
      const work=verifySessionWork(value,sessionId)
      setState({sessionId,work})
