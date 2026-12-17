@@ -558,3 +558,24 @@ it('N03 native scoped Agent collaboration survives a revoked grant and resumes f
   expect(JSON.stringify(proof.after)).not.toContain('Use Sales CRM accounts; exclude Finance billing entities.')
  }finally{await rm(dir,{recursive:true,force:true})}
 },110000)
+
+it.each(['active','revoked'] as const)('N04 native committed business event resumes exact Agent (%s)',async(mode)=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-scoped-auto-'))
+ try{
+  const patch=join(dir,'scoped.patch.yml')
+  await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-requirement-diagnostics',name:subjectPlugin},{id:'workbench-mock-llm',name:agentMock}]},{id:'fixture-root-agent',config:{provider:'workbench-mock',model:'workbench-mock',cwd:dir}}]))
+  const {stdout,stderr}=await runLoaderSmoke({label:'workbench-scoped-auto-'+mode,tempDirPrefix:'workbench-scoped-auto-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,'scoped-agent-auto-'+mode],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_BP_AGENT:'1',WORKBENCH_SCOPED_COLLABORATION:'1',WORKBENCH_SCOPED_DB:join(dir,'requirements.db')}})
+  expect(stdout+'\n'+stderr).not.toMatch(/typert-loader[^\n]*(?:failed to register|AggregateError|failed:|ERR_MODULE_NOT_FOUND)/i)
+  const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_SCOPED_AUTO '))
+  expect(line).toBeDefined()
+  const proof=JSON.parse(line!.slice('WORKBENCH_SCOPED_AUTO '.length))
+  expect(proof).toMatchObject({
+   mode,answer:{requestId:'scoped-review',status:'ANSWERED',authorized:false},pendingAfter:0,resumeMarkers:1,
+   before:{status:'available',items:[{requestId:'scoped-review'}]},after:{status:'available',items:[],hasMore:false},
+   draft:{status:'DRAFT',authorized:false,components:[{specification:{scope:'Use Sales CRM accounts; exclude Finance billing entities.'}}]},
+   sessionId:expect.any(String)
+  })
+  if(mode==='revoked')expect(proof.pendingWithoutGrant).toBe(1)
+  expect(proof.calls).toEqual(['demand_load_state','intent_save_draft','issue_report','collaboration_request','demand_load_state','agreement_save_draft'])
+ }finally{await rm(dir,{recursive:true,force:true})}
+},110000)
