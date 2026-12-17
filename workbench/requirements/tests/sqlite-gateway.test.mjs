@@ -219,3 +219,66 @@ test('business inbox lists only current assigned questions, with no professional
   await rejects('STALE_CONFIRMATION',()=>gateway.answerCollaboration({},{...input,requestId:stale.id,subjectHash:stale.subjectHash,subjectRevision:stale.subjectRevision,commandId:'stale-answer',idempotencyKey:'stale-answer'}))
  }finally{gateway?.close();rmSync(dir,{recursive:true,force:true})}
 })
+
+test('business inbox bounds current items and reports overflow without exposing other role questions',async()=>{
+ let current=business
+ const gateway=createSqliteReviewGateway({path:':memory:',authenticate:()=>current})
+ try{
+  await gateway.submitDemand({},request);current=bp
+  await gateway.advanceDemand({},{demandId:'d1',next:'ANALYZING',expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
+  const intent=await gateway.saveIntentDraft({},{demandId:'d1',expectedRevision:2,commandId:'intent',idempotencyKey:'intent',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Monthly dashboard'}]}})
+  for(let n=0;n<52;n++){
+   const id=String(n).padStart(2,'0'),expectedRevision=3+2*n
+   await gateway.reportIssueDraft({},{demandId:'d1',expectedRevision,commandId:'issue-'+id,idempotencyKey:'issue-'+id,issueId:id,question:'Scope '+id+'?',intentRevision:intent.revision,intentHash:intent.contentHash})
+   await gateway.requestIssueCollaboration({},{demandId:'d1',expectedRevision:expectedRevision+1,commandId:'request-'+id,idempotencyKey:'request-'+id,issueId:id,requestId:id,targetRole:n===0?'DATA_BP':'BUSINESS',reason:'business scope clarification'})
+  }
+  current=business
+  const result=await gateway.listBusinessQuestions({})
+  assert.equal(result.items.length,50)
+  assert.equal(result.hasMore,true)
+  assert.equal(result.items[0].requestId,'01')
+  assert.equal(result.items.at(-1).requestId,'50')
+  const {requestId,subjectRevision,subjectHash}=result.items[0]
+  await gateway.answerCollaboration({},{requestId,subjectRevision,subjectHash,answer:'Sales',commandId:'answer',idempotencyKey:'answer'})
+  const remaining=await gateway.listBusinessQuestions({})
+  assert.equal(remaining.items.length,50)
+  assert.equal(remaining.hasMore,false)
+  assert.equal(remaining.items[0].requestId,'02')
+  assert.equal(remaining.items.at(-1).requestId,'51')
+ }finally{gateway.close()}
+})
+
+test('business answer receipt cannot be used to answer professional or legacy review questions',async()=>{
+ let current=business
+ const gateway=createSqliteReviewGateway({path:':memory:',authenticate:()=>current})
+ try{
+  await gateway.submitDemand({},request)
+  current=bp
+  await gateway.advanceDemand({},{demandId:'d1',next:'ANALYZING',expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
+  const intent=await gateway.saveIntentDraft({},{demandId:'d1',expectedRevision:2,commandId:'intent',idempotencyKey:'intent',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Monthly dashboard'}]}})
+  async function ask(id,targetRole,expectedRevision){
+   await gateway.reportIssueDraft({},{demandId:'d1',expectedRevision,commandId:'issue-'+id,idempotencyKey:'issue-'+id,issueId:id,question:'Scope '+id+'?',intentRevision:intent.revision,intentHash:intent.contentHash})
+   return gateway.requestIssueCollaboration({},{demandId:'d1',expectedRevision:expectedRevision+1,commandId:'request-'+id,idempotencyKey:'request-'+id,issueId:id,requestId:id,targetRole,reason:'scope clarification'})
+  }
+  const question=await ask('biz','BUSINESS',3), professional=await ask('bp','DATA_BP',5)
+  const input=q=>({requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Sales',commandId:'answer-'+q.id,idempotencyKey:'answer-'+q.id})
+  await rejects('FORBIDDEN',()=>gateway.answerBusinessQuestion({},input(professional)))
+  current={...bp,roles:['BUSINESS','DATA_BP']}
+  await rejects('FORBIDDEN',()=>gateway.answerBusinessQuestion({},input(professional)))
+  current={...business,actorId:'other-business'}
+  await rejects('FORBIDDEN',()=>gateway.answerBusinessQuestion({},input(question)))
+  current={...business,projectIds:[]}
+  await rejects('FORBIDDEN',()=>gateway.answerBusinessQuestion({},input(question)))
+  current=business
+  await assert.rejects(()=>gateway.answerBusinessQuestion({},{...input(question),subjectHash:'stale'}),/STALE_CONFIRMATION/)
+  const ack={requestId:question.id,status:'ANSWERED',authorized:false}
+  assert.deepEqual(await gateway.answerBusinessQuestion({},input(question)),ack)
+  assert.deepEqual(await gateway.answerBusinessQuestion({},input(question)),ack)
+  await rejects('IDEMPOTENCY_CONFLICT',()=>gateway.answerBusinessQuestion({},{...input(question),answer:'Finance'}))
+  current=bp
+  const legacy=await gateway.openAnalysisReview({},{demandId:'d1',analysisId:'legacy',expectedRevision:8,analysis:{candidate:'old review'},questions:[{id:'legacy-question',targetRole:'BUSINESS',question:'Legacy?',issueIds:['legacy']}],commandId:'legacy',idempotencyKey:'legacy'})
+  current=business
+  assert.deepEqual(await gateway.listBusinessQuestions({}),{status:'available',items:[],hasMore:false})
+  await rejects('FORBIDDEN',()=>gateway.answerBusinessQuestion({},input({id:'legacy-question',subjectRevision:8,subjectHash:legacy.subjectHash})))
+ }finally{gateway.close()}
+})
