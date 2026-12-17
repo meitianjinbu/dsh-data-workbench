@@ -12,5 +12,5 @@ export interface RecoveryGateway<C=unknown> extends ResumeGateway<C> {
 }
 export declare function createResumeDispatcher<C>(options:{gateway:ResumeGateway<C>;deliver:ResumeDelivery<C>}):(context:C,demandId:string,signal?:AbortSignal)=>Promise<{acknowledged:number}>
 export declare function createResumeRecovery<C>(options:{gateway:RecoveryGateway<C>;deliver:ResumeDelivery<C>}):(context:C,options?:{limit?:number;signal?:AbortSignal})=>Promise<RecoveryResult>
-export declare function createResumeWakeController<C>(options:{recover:(context:C,options:{limit:number;signal:AbortSignal})=>Promise<RecoveryResult>;context:C;limit?:number}):{wake:()=>Promise<RecoveryResult|undefined>;close:()=>Promise<void>}
+export declare function createResumeWakeController<C,R=RecoveryResult>(options:{recover:(context:C,options:{limit:number;signal:AbortSignal})=>Promise<R>;context:C;limit?:number}):{wake:()=>Promise<R|undefined>;close:()=>Promise<void>}
 export declare function createCollaborationResumeHost<C,R,A>(options:{gateway:RecoveryGateway<C>&{answerCollaboration(context:C,request:R):Promise<A>};deliver:ResumeDelivery<C>;bpContext:C;limit?:number}):{start:()=>Promise<RecoveryResult|undefined>;close:()=>Promise<void>;answer(context:C,request:R):Promise<{answer:A;recovery:RecoveryResult|undefined}|{answer:A;recovery:null;recoveryPending:true}>}

@@ -1,7 +1,7 @@
 /** Host composition entry. The deployment owns enterprise identity and policy inputs. */
 import type { Context } from '@deepseek-ai/cordis'
 import { createSqliteReviewGateway, type GatewayOptions, type SqliteReviewGateway } from './sqlite-gateway.mjs'
-import type { HostReviewGateway } from './domain-gateway.ts'
+import type { HostReviewGateway, BusinessAnswerScope } from './domain-gateway.ts'
 import type { AnalysisPrincipal } from './analysis.mjs'
 import { createDataOSAuthority, type DataOSAuthority } from './dataos-authority.ts'
 import { validatePortCandidate } from './dataos-candidate.ts'
@@ -14,6 +14,10 @@ import type {CandidateListResult,WorkListFrame,BusinessQuestionFrame,BusinessAns
 
 declare module '@deepseek-ai/cordis' {
   interface Context { dataosHostAuthority: DataOSAuthority }
+  interface Events {
+    /** @mode emit */
+    'dataos/business-answer-committed'(scope:BusinessAnswerScope):void
+  }
 }
 
 export const name = 'dataos-host'
@@ -75,11 +79,21 @@ export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(c
       try{
         signal.throwIfAborted()
         const command=decodeBusinessAnswerRequest(request)
-        if(!authority.principalForContext(context)?.roles.includes('BUSINESS')||!gateway.answerBusinessQuestion||!command)return unavailable
-        const receipt=await gateway.answerBusinessQuestion(context,command)
+        const principal=authority.principalForContext(context)
+        if(!principal?.roles.includes('BUSINESS')||!gateway.answerBusinessQuestion||!command)return unavailable
+        const committed=gateway.commitBusinessQuestionAnswer?await gateway.commitBusinessQuestionAnswer(context,command):undefined
+        const receipt=decodeBusinessAnswer(committed?committed.answer:await gateway.answerBusinessQuestion(context,command),command)
+        if(!receipt)return unavailable
+        // The irreversible answer remains independent of delivery and caller cancellation.
+        // Only the committed scope, not the business identity or answer, may wake work.
+        if(committed){
+          const scope=committed.scope
+          if(scope?.tenantId!==principal.tenantId||!principal.projectIds?.includes(scope.projectId)||typeof scope.demandId!=='string'||!scope.demandId.trim())return unavailable
+          try{ctx.emit('dataos/business-answer-committed',{tenantId:scope.tenantId,projectId:scope.projectId,demandId:scope.demandId})}catch{/* durable outbox can be recovered later */}
+        }
         signal.throwIfAborted()
         if(!authority.principalForContext(context)?.roles.includes('BUSINESS'))return unavailable
-        return decodeBusinessAnswer(receipt,command)??unavailable
+        return receipt
       }catch{return unavailable}
     },
     listAssignedWork:async(context,signal,sessionId):Promise<WorkListFrame>=>{

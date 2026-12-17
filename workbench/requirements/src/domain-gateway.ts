@@ -19,6 +19,9 @@ export interface IssueRecord {id:string;status:string;revision:number;evidence:I
 export type {BusinessQuestion}
 export type BusinessQuestionList = Extract<BusinessQuestionFrame,{status:'available'}>
 export type BusinessQuestionAnswer = Extract<BusinessAnswerResult,{status:'ANSWERED'}>
+/** Trusted internal route from a committed record; never returned over Remote. */
+export interface BusinessAnswerScope {tenantId:string;projectId:string;demandId:string}
+export interface BusinessQuestionCommit {answer:BusinessQuestionAnswer;scope:BusinessAnswerScope}
 export interface CollaborationRecord {id:string;issueIds:string[];status:string;question:string;subjectRevision:number;subjectHash:string}
 export interface DemandState {demand:DemandRecord;intent:IntentDraft|null;issues:IssueRecord[];collaboration:CollaborationRecord[];authorized:false}
 export interface VerificationRecord {revision:number;componentStatus:'PASS'|'NOT_PASSED';consumptionStatus:'PASS'|'FAIL';agreementHash:string;authorized:false}
@@ -77,6 +80,7 @@ export interface DomainReviewGateway {
  openAnalysisReview:Read
  listBusinessQuestions:(context:unknown)=>Promise<BusinessQuestionList>
  answerBusinessQuestion:Read<BusinessQuestionAnswer>
+ commitBusinessQuestionAnswer?:Read<BusinessQuestionCommit>
  getCollaboration:Read<CollaborationRecord>
  answerCollaboration:Read
  close():void|Promise<void>
@@ -85,4 +89,4 @@ export interface DomainReviewGateway {
 /** Narrow capabilities used by the native Host, rather than a generic database API. */
 export type PortGateway=Pick<DomainReviewGateway,'resolveDemandProductPort'>
 export type PortEvidenceGateway=PortGateway & Partial<Pick<DomainReviewGateway,'listConsumptionVerifications'|'getDemand'|'getAgreementBaseline'|'getComponentState'>>
-export type HostReviewGateway=Pick<DomainReviewGateway,'resolveDemandProductPort'|'getDemand'|'getAgreementBaseline'|'getComponentState'|'listConsumptionVerifications'|'listAssignedWork'|'listContractChangeCandidates'|'getContractChangeCandidate'|'saveContractChangeCandidate'|'loadDemandState'|'close'> & Partial<Pick<DomainReviewGateway,'listBusinessQuestions'|'answerBusinessQuestion'>>
+export type HostReviewGateway=Pick<DomainReviewGateway,'resolveDemandProductPort'|'getDemand'|'getAgreementBaseline'|'getComponentState'|'listConsumptionVerifications'|'listAssignedWork'|'listContractChangeCandidates'|'getContractChangeCandidate'|'saveContractChangeCandidate'|'loadDemandState'|'close'> & Partial<Pick<DomainReviewGateway,'listBusinessQuestions'|'answerBusinessQuestion'|'commitBusinessQuestionAnswer'>>

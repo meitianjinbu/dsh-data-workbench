@@ -23,6 +23,17 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
     return { commandId: request.commandId, idempotencyKey: request.idempotencyKey,
       demandId: request.demandId, payload }
   }
+  async function commitBusinessQuestionAnswer(context,request) {
+      requestFields(request,['requestId','commandId','idempotencyKey','subjectHash','answer'])
+      if(!Number.isSafeInteger(request.subjectRevision)||request.subjectRevision<1)fail('INVALID_INPUT')
+      const principal=await identity(context,'BUSINESS')
+      const p={...principal,roles:['BUSINESS']}
+      const q=store.getCollaboration(p,request.requestId)
+      if(!Number.isSafeInteger(q.issueRevision)||!Number.isSafeInteger(q.intentRevision))fail('FORBIDDEN')
+      const {requestId,subjectRevision,subjectHash,answer,commandId,idempotencyKey}=request
+      const committed=store.answerCollaboration(p,{requestId,subjectRevision,subjectHash,answer,commandId,idempotencyKey})
+      return {answer:{requestId:committed.id,status:'ANSWERED',authorized:false},scope:{tenantId:committed.tenantId,projectId:committed.projectId,demandId:committed.demandId}}
+  }
   return {
     // Project-scoped metadata only. Host policy is injected, never supplied by AI.
     async discoverDemandProducts(context,request){
@@ -298,16 +309,9 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
     async listBusinessQuestions(context) {
       return store.listBusinessQuestions(await identity(context,'BUSINESS'))
     },
+    commitBusinessQuestionAnswer,
     async answerBusinessQuestion(context,request) {
-      requestFields(request,['requestId','commandId','idempotencyKey','subjectHash','answer'])
-      if(!Number.isSafeInteger(request.subjectRevision)||request.subjectRevision<1)fail('INVALID_INPUT')
-      const principal=await identity(context,'BUSINESS')
-      const p={...principal,roles:['BUSINESS']}
-      const q=store.getCollaboration(p,request.requestId)
-      if(!Number.isSafeInteger(q.issueRevision)||!Number.isSafeInteger(q.intentRevision))fail('FORBIDDEN')
-      const {requestId,subjectRevision,subjectHash,answer,commandId,idempotencyKey}=request
-      const committed=store.answerCollaboration(p,{requestId,subjectRevision,subjectHash,answer,commandId,idempotencyKey})
-      return {requestId:committed.id,status:'ANSWERED',authorized:false}
+      return (await commitBusinessQuestionAnswer(context,request)).answer
     },
     async getCollaboration(context,request) {
       requestFields(request,['requestId'])

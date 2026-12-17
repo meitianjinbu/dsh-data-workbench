@@ -22,5 +22,5 @@ export interface GatewayOptions {
  authorizeProductChange?:Policy
 }
 /** The default embedded adapter closes synchronously. */
-export interface SqliteReviewGateway extends DomainReviewGateway {close():void}
+export interface SqliteReviewGateway extends DomainReviewGateway {commitBusinessQuestionAnswer:NonNullable<DomainReviewGateway['commitBusinessQuestionAnswer']>;close():void}
 export declare function createSqliteReviewGateway(options:GatewayOptions):SqliteReviewGateway

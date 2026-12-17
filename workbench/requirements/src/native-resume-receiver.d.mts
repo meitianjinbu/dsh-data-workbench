@@ -8,4 +8,4 @@ export declare function createNativeResumeReceiver(options:{
  sessions:Pick<SessionStore,'flush'>
  resumeOptions:(context:unknown,event:Readonly<ResumeEvent>)=>Omit<ResumeAgentOptions,'resumeSessionId'|'signal'>|Promise<Omit<ResumeAgentOptions,'resumeSessionId'|'signal'>>
  retainHandle:(handle:AgentHandle)=>void
-}):(event:Readonly<ResumeEvent>,options?:{context?:unknown;signal?:AbortSignal|undefined})=>Promise<ResumeReceipt>
+}):(event:Readonly<ResumeEvent>,options?:{context?:unknown;signal?:AbortSignal|undefined;expectedAgent?:object})=>Promise<ResumeReceipt>
