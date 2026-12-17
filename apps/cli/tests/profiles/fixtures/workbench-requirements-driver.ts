@@ -105,12 +105,13 @@ try {
     try{
       if(ctx.tools.getAll().some(t=>t.name==='demand_load_state'))throw Error('Legacy analysis unexpectedly mounted')
       await ctx.plugin(scoped.plugin)
-      await gateway.submitDemand(businessContext,{demandId,projectId:'local-project',title:'Monthly CRM renewal',commandId:'submit',idempotencyKey:'submit',intake:{message:'销售团队按CRM客户统计每月续约客户数，不需要财务金额。',sourceRefs:[],attachments:[]}})
+      await gateway.submitDemand(businessContext,{demandId,projectId:'local-project',title:phase==='scoped-agent-collaboration'?'Monthly renewal':'Monthly CRM renewal',commandId:'submit',idempotencyKey:'submit',intake:{message:phase==='scoped-agent-collaboration'?'按月分析续约率，供 BI 使用':'销售团队按CRM客户统计每月续约客户数，不需要财务金额。',sourceRefs:[],attachments:[]}})
       await gateway.advanceDemand(bpContext,{demandId,next:'ANALYZING',expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
       const deadline=Date.now()+15000
-      let agent=ctx.agents.list().find(a=>a.session.header.origin!=='subagent')
-      while(!agent&&Date.now()<deadline){await new Promise(r=>setTimeout(r,50));agent=ctx.agents.list().find(a=>a.session.header.origin!=='subagent')}
-      if(!agent)throw Error('Missing live scoped fixture Agent')
+      let candidate=ctx.agents.list().find(a=>a.session.header.origin!=='subagent')
+      while(!candidate&&Date.now()<deadline){await new Promise(r=>setTimeout(r,50));candidate=ctx.agents.list().find(a=>a.session.header.origin!=='subagent')}
+      if(!candidate)throw Error('Missing live scoped fixture Agent')
+      const agent=candidate
       await agent.whenIdle()
       await gateway.bindDemandSession(bpContext,{demandId,sessionId:agent.session.id})
       authority.bind(peer,bp,Date.now()+120000)
@@ -132,7 +133,7 @@ try {
         if(turn.sessionId!==agent.session.id||q.status!=='OPEN')throw Error('Missing bound business request')
         const before=await readAnalysisFrame(gateway,bpLease.context,turn.sessionId,bpLease.signal)
         const receiver=createNativeResumeReceiver({agents:ctx.agents,sessions:ctx.sessions,resumeOptions:async()=>{throw Error('Explicit live grant required')},retainHandle:()=>{throw Error('Unexpected resume')}})
-        const host=createCollaborationResumeHost({gateway,bpContext:bpLease.context,deliver:async(event,{signal}){
+        const host=createCollaborationResumeHost({gateway,bpContext:bpLease.context,deliver:async(event,{signal})=>{
           // Reuse the same exact work/Agent authorization; never adopt a
           // different session or infer a grant from a persisted outbox row.
           if(event.sessionId!==agent.session.id)throw Error('SESSION_BINDING_CONFLICT')
@@ -143,7 +144,7 @@ try {
           return result
         }})
         try{
-          const input={requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Sales CRM accounts',commandId:'scoped-answer',idempotencyKey:'scoped-answer'}
+          const input={requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Use Sales CRM accounts; exclude Finance billing entities.',commandId:'scoped-answer',idempotencyKey:'scoped-answer'}
           const denied=async(context:unknown,request:unknown,code:string)=>{
             try{await gateway.answerCollaboration(context,request)}catch(error){return (error as {code?:string}).code===code||(error as Error).message===code}
             return false

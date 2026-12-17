@@ -546,10 +546,12 @@ it('N03 native scoped Agent collaboration survives a revoked grant and resumes f
    answered:{status:'available',analysis:{issues:[{id:'scope',status:'INVESTIGATING'}],collaboration:[{id:'scoped-review',status:'ANSWERED'}]}},
    answer:{answer:{status:'ANSWERED',authorized:false},recovery:{acknowledged:0,failedDemandIds:['local-demand']}},
    recovery:{acknowledged:1,failedDemandIds:[]},replay:{acknowledged:0},resumeMarkers:1,deniedRole:true,deniedStale:true,
-   draft:{status:'DRAFT',authorized:false,components:[{specification:{scope:'Sales CRM accounts'}}]},
+   draft:{status:'DRAFT',authorized:false,components:[{specification:{scope:'Use Sales CRM accounts; exclude Finance billing entities.'}}]},
    after:{status:'available',analysis:{issues:[{status:'INVESTIGATING'}],collaboration:[{status:'ANSWERED'}],authorized:false}},sessionId:expect.any(String)
   })
   expect(proof.after.analysis.revision).toBeGreaterThan(proof.answered.analysis.revision)
-  expect(JSON.stringify(proof.after)).not.toContain('Sales CRM accounts')
+  expect(proof.answered.analysis.collaboration[0]).not.toHaveProperty('response')
+  expect(proof.after.analysis.collaboration[0]).not.toHaveProperty('response')
+  expect(JSON.stringify(proof.after)).not.toContain('Use Sales CRM accounts; exclude Finance billing entities.')
  }finally{await rm(dir,{recursive:true,force:true})}
 },110000)
