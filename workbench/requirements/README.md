@@ -1,6 +1,6 @@
 # Data Workbench Requirement Engineering
 
-**Current state: FROZEN / R0 recovery.** Read [AGENTS.md](AGENTS.md), [DELIVERY-CONTROLS.md](DELIVERY-CONTROLS.md), [DELIVERY-STATE.json](DELIVERY-STATE.json), original V1.1 (repository archive still missing), [P0-P4-ACCEPTANCE-PLAN.md](P0-P4-ACCEPTANCE-PLAN.md) and [DESIGN-TO-CODE-MATRIX.md](DESIGN-TO-CODE-MATRIX.md).
+**Current state: FROZEN / R0 recovery.** Read [AGENTS.md](AGENTS.md), [DELIVERY-CONTROLS.md](DELIVERY-CONTROLS.md), [DELIVERY-STATE.json](DELIVERY-STATE.json), [original V1.1 archive](spec/v1.1/requirement-spec-v11.zip) (exact bytes recovered; see [provenance](V1.1-ARCHIVE-RECOVERY.md)), [P0-P4-ACCEPTANCE-PLAN.md](P0-P4-ACCEPTANCE-PLAN.md) and [DESIGN-TO-CODE-MATRIX.md](DESIGN-TO-CODE-MATRIX.md).
 
 Current code contains partial diagnostic, SQLite demand/intake transaction, PG command/collaboration and DSH local fixture integrations, not a complete product. Last GREEN 964f30ae CI 48323112154; latest Agent test cd9aa078 CI 48324463834 fails missing system.node, environment failure, not expected behavioral RED. No real enterprise connectors, shared DB acceptance, authoritative agreement, complete collaboration or P0–P4 product acceptance. Historical scoped engineering acceptance is preserved, not a release claim.
 
@@ -27,4 +27,4 @@ The required path is absolute because DSH profile patches do not relocate the lo
 
 Next: implement a tenant-scoped authoritative domain state and command service. DSH tools propose changes; only the domain service checks principal, version, evidence, human authorization and transactional persistence. DSH Sessions remain execution logs, not requirement system-of-record.
 
-The original requirement-spec-v11.zip has NOT been copied into this GitHub repository.
+Historical status at the time this paragraph was written: the original requirement-spec-v11.zip had not been copied into this GitHub repository. Exact archive recovery is documented above.
