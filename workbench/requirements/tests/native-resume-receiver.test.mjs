@@ -50,3 +50,16 @@ test('revocation during native delivery leaves the durable event retryable witho
  assert.equal((await receiver(event)).durable,true)
  assert.equal(delivered,1)
 })
+
+test('explicit live Agent scope can never be silently replaced by same-session instance',async()=>{
+ const event={eventId:'e1',sessionId:'s1',demandId:'d1'}
+ let current,deliveries=0
+ const replacement={id:'s1',session:{id:'s1'}}
+ const original={id:'s1',session:{id:'s1',snapshotEvents:()=>[]},inbox:{nextTurn:[],nextStep:[]},
+  whenIdle:async()=>{current=replacement},followup:()=>{deliveries++}}
+ current=original
+ const receiver=createNativeResumeReceiver({agents:{get:()=>current},sessions:{flush:async()=>true},resumeOptions:async()=>{throw Error('unexpected restoration')},retainHandle:()=>{}})
+ await assert.rejects(receiver(event,{expectedAgent:original}),/AGENT_BINDING_CONFLICT/)
+ await assert.rejects(receiver(event,{expectedAgent:original}),/AGENT_BINDING_CONFLICT/)
+ assert.equal(deliveries,0)
+})
