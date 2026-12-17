@@ -163,6 +163,8 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    const analysisHome=work.getByRole('region',{name:'需求分析工作区'})
    await analysisHome.getByText('月度客户续约业务目标',{exact:true}).waitFor({timeout:20_000})
    await analysisHome.getByText('客户与合同统计粒度如何对齐？',{exact:true}).waitFor()
+   await analysisHome.getByText('Agent 状态未接入',{exact:true}).waitFor()
+   await analysisHome.getByText('无待恢复事件',{exact:true}).waitFor()
    await capture('01c-native-demand-analysis-home')
    const resumeAnalysis=analysisHome.getByRole('button',{name:'返回原生协作会话'})
    // At the 1440x900 baseline, the selected investigation's primary action
@@ -177,6 +179,8 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await page.getByRole('button',{name:'需求调查',exact:true}).click()
    const analysisTab=page.getByRole('region',{name:'需求分析工作区'})
    await analysisTab.getByText('客户与合同统计粒度如何对齐？',{exact:true}).waitFor({timeout:20_000})
+   await analysisTab.getByText('Agent 状态未接入',{exact:true}).waitFor()
+   await analysisTab.getByText('无待恢复事件',{exact:true}).waitFor()
    // Visible in DOM is insufficient during DockKit's opening transition.
    // Verify the panel occupies usable viewport area before recording evidence.
    await expect.poll(async()=>{

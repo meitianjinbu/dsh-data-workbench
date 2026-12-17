@@ -13,7 +13,7 @@ describe('trusted exact-demand resume routing',()=>{
   authority.bind(businessPeer,business,Date.now()+60000)
   authority.bind(bpPeer,bp,Date.now()+60000)
   const b=authority.lease(businessPeer)!,p=authority.lease(bpPeer)!
-  const agent={id:'s1',session:{id:'s1'}}
+  const agent={id:'s1',session:{id:'s1'},status:'idle'}
   const scoped=createScopedAgentAnalysis(authority,{search:async()=>[]},a=>a===agent)
   let failDelivery=false
   const deliver=vi.fn(async(event:{eventId:string;sessionId:string;demandId:string},{signal}:{context:unknown;signal?:AbortSignal})=>{
@@ -35,14 +35,23 @@ describe('trusted exact-demand resume routing',()=>{
    expect(committed).toEqual(scope)
    expect(await registry.notify(scope)).toEqual({status:'pending',reason:'no-grant'})
    expect(await pending()).toHaveLength(1)
+   const work=(await gateway.listAssignedWork(p.context,'s1')).items[0]!
+   const inspect=()=>registry.inspect(p.context,work,p.signal)
+   expect(await inspect()).toBe('not-authorized')
+   expect(await registry.inspect(b.context,work,b.signal)).toBe('unavailable')
    await expect(registry.register(agent,bpPeer,'d1')).rejects.toThrow()
    const release=scoped.bindAgent(agent,bpPeer)
    failDelivery=true
    const first=await registry.register(agent,bpPeer,'d1')
    expect(await first.initial).toEqual({status:'pending',reason:'delivery-failed'})
+   expect(await inspect()).toBe('idle')
+   agent.status='running'
+   expect(await inspect()).toBe('running')
+   expect(await registry.inspect(p.context,{...work,sessionId:'other'},p.signal)).toBe('not-authorized')
    expect(await registry.notify({...scope,tenantId:'foreign'})).toEqual({status:'pending',reason:'no-grant'})
    expect(deliver).toHaveBeenCalledTimes(1)
    release()
+   expect(await inspect()).toBe('not-authorized')
    await first.close()
    expect(await pending()).toHaveLength(1)
    const renewed=scoped.bindAgent(agent,bpPeer)
