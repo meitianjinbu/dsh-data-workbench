@@ -1620,6 +1620,33 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           return {analysisId:r.analysisId,demandId:d.demandId,subjectRevision:d.revision,subjectHash,requestCount:requests.length,authorized:false,stage:'AWAITING_COLLABORATION'}
         })
       })},
+      // Recipient-only open Issue questions. Never expose evidence, responses or Agent sessions.
+      listBusinessQuestions(p){return transaction(()=>{
+        if(!p.roles.includes('BUSINESS')||!Array.isArray(p.projectIds)||!p.projectIds.every(text))fail('FORBIDDEN')
+        if(!p.projectIds.length)return {status:'available',items:[],hasMore:false}
+        const rows=db.prepare(`SELECT q.request_id,q.demand_id,q.document
+          FROM review_request q JOIN demand d ON d.tenant_id=q.tenant_id AND d.demand_id=q.demand_id
+          JOIN issue_draft i ON i.tenant_id=q.tenant_id AND i.demand_id=q.demand_id
+            AND i.issue_id=json_extract(q.document,'$.issueIds[0]')
+          WHERE q.tenant_id=? AND json_extract(q.document,'$.targetRole')='BUSINESS'
+            AND json_extract(q.document,'$.targetActorId')=?
+            AND json_extract(d.document,'$.requesterId')=?
+            AND json_extract(d.document,'$.projectId') IN (SELECT value FROM json_each(?))
+            AND json_extract(q.document,'$.projectId')=json_extract(d.document,'$.projectId')
+            AND json_extract(q.document,'$.status')='OPEN'
+            AND json_extract(d.document,'$.status') IN ('ANALYZING','READY_FOR_REVIEW')
+            AND json_extract(q.document,'$.intentRevision')=(SELECT max(revision) FROM intent_revision WHERE tenant_id=q.tenant_id AND demand_id=q.demand_id)
+            AND json_extract(i.document,'$.status')='WAITING_DECISION'
+            AND json_extract(i.document,'$.revision')=json_extract(q.document,'$.issueRevision')
+          ORDER BY q.demand_id,q.request_id LIMIT 51`).all(p.tenantId,p.actorId,p.actorId,JSON.stringify(p.projectIds))
+        const items=rows.slice(0,50).map(row=>{
+          const q=readRequest(p,row.request_id)
+          const d=domain.get(p,row.demand_id)
+          if(q.id!==row.request_id||q.demandId!==d.demandId||q.projectId!==d.projectId||q.tenantId!==d.tenantId||d.requesterId!==p.actorId||q.targetRole!=='BUSINESS'||q.status!=='OPEN'||!text(d.title)||!text(q.question)||!text(q.subjectHash)||!Number.isSafeInteger(q.subjectRevision)||q.subjectRevision<1)fail('FORBIDDEN')
+          return {requestId:q.id,demandId:d.demandId,projectId:d.projectId,title:d.title,question:q.question,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash}
+        })
+        return {status:'available',items,hasMore:rows.length>50}
+      })},
       getCollaboration(p,id){ensure();return readRequest(p,id)},
       answerCollaboration(p,r){return transaction(()=>{
         const q=readRequest(p,r.requestId)

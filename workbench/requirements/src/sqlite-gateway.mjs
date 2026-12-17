@@ -295,6 +295,20 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       requestFields(request,['demandId','analysisId','commandId','idempotencyKey'])
       return store.openAnalysisReview(p,structuredClone(request))
     },
+    async listBusinessQuestions(context) {
+      return store.listBusinessQuestions(await identity(context,'BUSINESS'))
+    },
+    async answerBusinessQuestion(context,request) {
+      requestFields(request,['requestId','commandId','idempotencyKey','subjectHash','answer'])
+      if(!Number.isSafeInteger(request.subjectRevision)||request.subjectRevision<1)fail('INVALID_INPUT')
+      const principal=await identity(context,'BUSINESS')
+      const p={...principal,roles:['BUSINESS']}
+      const q=store.getCollaboration(p,request.requestId)
+      if(!Number.isSafeInteger(q.issueRevision)||!Number.isSafeInteger(q.intentRevision))fail('FORBIDDEN')
+      const {requestId,subjectRevision,subjectHash,answer,commandId,idempotencyKey}=request
+      const committed=store.answerCollaboration(p,{requestId,subjectRevision,subjectHash,answer,commandId,idempotencyKey})
+      return {requestId:committed.id,status:'ANSWERED',authorized:false}
+    },
     async getCollaboration(context,request) {
       requestFields(request,['requestId'])
       return store.getCollaboration(await identity(context),request.requestId)

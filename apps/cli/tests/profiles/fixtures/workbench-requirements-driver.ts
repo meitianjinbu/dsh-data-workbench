@@ -129,11 +129,12 @@ try {
         const turn=await runFixtureTurn(ctx,{task:'Investigate local-demand, identify the unresolved business scope and request the business choice. Do not assume the answer.',onEvent(_id,event){
           if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
         }})
-        const q=await gateway.getCollaboration(businessContext,{requestId:'scoped-review'})
-        if(turn.sessionId!==agent.session.id||q.status!=='OPEN')throw Error('Missing bound business request')
+        const businessBefore=await gateway.listBusinessQuestions(businessContext)
+        const q=businessBefore.items[0]
+        if(turn.sessionId!==agent.session.id||businessBefore.hasMore||businessBefore.items.length!==1||q?.requestId!=='scoped-review')throw Error('Missing bound business request')
         const before=await readAnalysisFrame(gateway,bpLease.context,turn.sessionId,bpLease.signal)
         const receiver=createNativeResumeReceiver({agents:ctx.agents,sessions:ctx.sessions,resumeOptions:async()=>{throw Error('Explicit live grant required')},retainHandle:()=>{throw Error('Unexpected resume')}})
-        const host=createCollaborationResumeHost({gateway,bpContext:bpLease.context,deliver:async(event,{signal})=>{
+        const host=createCollaborationResumeHost({gateway:{...gateway,answerCollaboration:gateway.answerBusinessQuestion},bpContext:bpLease.context,deliver:async(event,{signal})=>{
           // Reuse the same exact work/Agent authorization; never adopt a
           // different session or infer a grant from a persisted outbox row.
           if(event.sessionId!==agent.session.id)throw Error('SESSION_BINDING_CONFLICT')
@@ -144,9 +145,9 @@ try {
           return result
         }})
         try{
-          const input={requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Use Sales CRM accounts; exclude Finance billing entities.',commandId:'scoped-answer',idempotencyKey:'scoped-answer'}
+          const input={requestId:q.requestId,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Use Sales CRM accounts; exclude Finance billing entities.',commandId:'scoped-answer',idempotencyKey:'scoped-answer'}
           const denied=async(context:unknown,request:unknown,code:string)=>{
-            try{await gateway.answerCollaboration(context,request)}catch(error){return (error as {code?:string}).code===code||(error as Error).message===code}
+            try{await gateway.answerBusinessQuestion(context,request)}catch(error){return (error as {code?:string}).code===code||(error as Error).message===code}
             return false
           }
           const deniedRole=await denied(bpContext,input,'FORBIDDEN')
@@ -155,6 +156,7 @@ try {
           // Answer commits even if the BP Agent loses its grant before delivery.
           release()
           const answer=await host.answer(businessContext,input)
+          const businessAfter=await gateway.listBusinessQuestions(businessContext)
           const pending=await gateway.pendingResumeEvents(bpLease.context,{demandId})
           const answered=await readAnalysisFrame(gateway,bpLease.context,turn.sessionId,bpLease.signal)
           if(pending.length!==1)throw Error('Expected pending durable answer event')
@@ -168,7 +170,7 @@ try {
             const resumeMarkers=history.filter(event=>event.type==='user/message'&&event.data.id==='workbench-resume:'+pending[0]!.eventId).length
             const afterCalls=history.filter(event=>event.type==='assistant/message').flatMap(event=>event.data.message.content).filter(block=>block.type==='tool-call').map(block=>block.name)
             if((await gateway.pendingResumeEvents(bpLease.context,{demandId})).length!==0)throw Error('Resume receipt missing')
-            process.stdout.write('WORKBENCH_SCOPED_COLLABORATION '+JSON.stringify({calls,afterCalls,before,answered,after,answer,recovery,replay,draft,resumeMarkers,deniedRole,deniedStale,sessionId:turn.sessionId})+'\n')
+            process.stdout.write('WORKBENCH_SCOPED_COLLABORATION '+JSON.stringify({calls,afterCalls,before,answered,after,answer,businessBefore,businessAfter,recovery,replay,draft,resumeMarkers,deniedRole,deniedStale,sessionId:turn.sessionId})+'\n')
           }finally{rebind()}
         }finally{await host.close()}
       }else{

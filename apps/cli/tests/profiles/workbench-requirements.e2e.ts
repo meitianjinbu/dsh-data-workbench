@@ -544,12 +544,15 @@ it('N03 native scoped Agent collaboration survives a revoked grant and resumes f
    afterCalls:['demand_load_state','intent_save_draft','issue_report','collaboration_request','demand_load_state','agreement_save_draft'],
    before:{status:'available',analysis:{issues:[{id:'scope',status:'WAITING_DECISION'}],collaboration:[{id:'scoped-review',status:'OPEN'}]}},
    answered:{status:'available',analysis:{issues:[{id:'scope',status:'INVESTIGATING'}],collaboration:[{id:'scoped-review',status:'ANSWERED'}]}},
-   answer:{answer:{status:'ANSWERED',authorized:false},recovery:{acknowledged:0,failedDemandIds:['local-demand']}},
+   answer:{answer:{requestId:'scoped-review',status:'ANSWERED',authorized:false},recovery:{acknowledged:0,failedDemandIds:['local-demand']}},
+   businessBefore:{status:'available',hasMore:false,items:[{requestId:'scoped-review',demandId:'local-demand',projectId:'local-project',title:'Monthly renewal',question:expect.any(String),subjectRevision:expect.any(Number),subjectHash:expect.any(String)}]},
+   businessAfter:{status:'available',items:[],hasMore:false},
    recovery:{acknowledged:1,failedDemandIds:[]},replay:{acknowledged:0},resumeMarkers:1,deniedRole:true,deniedStale:true,
    draft:{status:'DRAFT',authorized:false,components:[{specification:{scope:'Use Sales CRM accounts; exclude Finance billing entities.'}}]},
    after:{status:'available',analysis:{issues:[{status:'INVESTIGATING'}],collaboration:[{status:'ANSWERED'}],authorized:false}},sessionId:expect.any(String)
   })
   expect(proof.after.analysis.revision).toBeGreaterThan(proof.answered.analysis.revision)
+  expect(Object.keys(proof.businessBefore.items[0]).sort()).toEqual(['demandId','projectId','question','requestId','subjectHash','subjectRevision','title'])
   expect(proof.answered.analysis.collaboration[0]).not.toHaveProperty('response')
   expect(proof.after.analysis.collaboration[0]).not.toHaveProperty('response')
   expect(JSON.stringify(proof.after)).not.toContain('Use Sales CRM accounts; exclude Finance billing entities.')

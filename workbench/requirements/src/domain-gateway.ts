@@ -15,6 +15,10 @@ export interface AgreementDraft extends RevisionRecord {demandId:string;intentRe
 export interface AgreementBaseline extends Omit<AgreementDraft,'authorized'|'status'> {authorized:true;status:'BASELINED';subjectHash:string;authorizationId:string}
 export interface IssueEvidence {evidenceId:string;sourceId:string;revision:number;method:string;locator:string;rule?:string;outcome:'PASS'|'FAIL';contentHash:string}
 export interface IssueRecord {id:string;status:string;revision:number;evidence:IssueEvidence[]}
+/** Current question projection for the authenticated business recipient. */
+export interface BusinessQuestion {requestId:string;demandId:string;projectId:string;title:string;question:string;subjectRevision:number;subjectHash:string}
+export interface BusinessQuestionList {status:'available';items:BusinessQuestion[];hasMore:boolean}
+export interface BusinessQuestionAnswer {requestId:string;status:'ANSWERED';authorized:false}
 export interface CollaborationRecord {id:string;issueIds:string[];status:string;question:string;subjectRevision:number;subjectHash:string}
 export interface DemandState {demand:DemandRecord;intent:IntentDraft|null;issues:IssueRecord[];collaboration:CollaborationRecord[];authorized:false}
 export interface VerificationRecord {revision:number;componentStatus:'PASS'|'NOT_PASSED';consumptionStatus:'PASS'|'FAIL';agreementHash:string;authorized:false}
@@ -71,6 +75,8 @@ export interface DomainReviewGateway {
  listIssueEvidence:Read<IssueEvidence[]>
  requestIssueCollaboration:Read<CollaborationRecord>
  openAnalysisReview:Read
+ listBusinessQuestions:(context:unknown)=>Promise<BusinessQuestionList>
+ answerBusinessQuestion:Read<BusinessQuestionAnswer>
  getCollaboration:Read<CollaborationRecord>
  answerCollaboration:Read
  close():void|Promise<void>
