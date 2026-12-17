@@ -169,3 +169,53 @@ test('consumption verification runs outside the write transaction, rechecks iden
   assert.equal(calls,4)
  }finally{release?.();gateway.close()}
 })
+
+test('business inbox lists only current assigned questions, with no professional state or answer content',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'req-business-inbox-'))
+ const path=join(dir,'requirements.db')
+ let current=business,gateway
+ const empty={status:'available',items:[],hasMore:false}
+ try{
+  gateway=createSqliteReviewGateway({path,authenticate:()=>current})
+  await gateway.submitDemand({},request)
+  assert.deepEqual(await gateway.listBusinessQuestions({}),empty)
+  current=bp
+  await gateway.advanceDemand({},{demandId:'d1',next:'ANALYZING',expectedRevision:1,commandId:'claim-inbox',idempotencyKey:'claim-inbox'})
+  const intent=await gateway.saveIntentDraft({},{demandId:'d1',expectedRevision:2,commandId:'intent-inbox',idempotencyKey:'intent-inbox',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Monthly dashboard'}]}})
+  async function ask(id,targetRole,expectedRevision){
+   await gateway.reportIssueDraft({},{demandId:'d1',expectedRevision,commandId:'issue-'+id,idempotencyKey:'issue-'+id,issueId:id,question:'Which population '+id+'?',intentRevision:intent.revision,intentHash:intent.contentHash})
+   return gateway.requestIssueCollaboration({},{demandId:'d1',expectedRevision:expectedRevision+1,commandId:'request-'+id,idempotencyKey:'request-'+id,issueId:id,requestId:'q-'+id,targetRole,reason:'internal technical reason'})
+  }
+  const first=await ask('business','BUSINESS',3)
+  await ask('professional','DATA_BP',5)
+  await rejects('FORBIDDEN',()=>gateway.listBusinessQuestions({}))
+  current={...business,actorId:'other-business'}
+  assert.deepEqual(await gateway.listBusinessQuestions({}),empty)
+  current=other
+  assert.deepEqual(await gateway.listBusinessQuestions({}),empty)
+  current={...business,projectIds:[]}
+  assert.deepEqual(await gateway.listBusinessQuestions({}),empty)
+  current={...business,projectIds:['other']}
+  assert.deepEqual(await gateway.listBusinessQuestions({}),empty)
+  current=business
+  gateway.close()
+  gateway=createSqliteReviewGateway({path,authenticate:()=>current})
+  const card={requestId:first.id,demandId:'d1',projectId:'p-1',title:'续约率',question:'Which population business?',subjectRevision:first.subjectRevision,subjectHash:first.subjectHash}
+  assert.deepEqual(await gateway.listBusinessQuestions({}),{status:'available',items:[card],hasMore:false})
+  const input={requestId:first.id,subjectRevision:first.subjectRevision,subjectHash:first.subjectHash,answer:'Sales only',commandId:'answer-inbox',idempotencyKey:'answer-inbox'}
+  await assert.rejects(()=>gateway.answerCollaboration({},{...input,subjectHash:'stale'}),/STALE_CONFIRMATION/)
+  assert.deepEqual(await gateway.listBusinessQuestions({}),{status:'available',items:[card],hasMore:false})
+  assert.equal((await gateway.answerCollaboration({},input)).authorized,false)
+  assert.deepEqual(await gateway.listBusinessQuestions({}),empty)
+  assert.equal((await gateway.answerCollaboration({},input)).status,'ANSWERED')
+  current=bp
+  const stale=await ask('stale','BUSINESS',8)
+  current=business
+  assert.equal((await gateway.listBusinessQuestions({})).items[0].requestId,stale.id)
+  current=bp
+  await gateway.saveIntentDraft({},{demandId:'d1',expectedRevision:10,commandId:'intent-new',idempotencyKey:'intent-new',intent:{goal:'New scope',consumptionRequirements:[{scenario:'Updated dashboard'}]}})
+  current=business
+  assert.deepEqual(await gateway.listBusinessQuestions({}),empty)
+  await rejects('STALE_CONFIRMATION',()=>gateway.answerCollaboration({},{...input,requestId:stale.id,subjectHash:stale.subjectHash,subjectRevision:stale.subjectRevision,commandId:'stale-answer',idempotencyKey:'stale-answer'}))
+ }finally{gateway?.close();rmSync(dir,{recursive:true,force:true})}
+})
