@@ -82,7 +82,9 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  // The separate authorized project proves that the shell does not default to renewal.
  await gateway.submitDemand(business,{demandId:'v5-order-freshness',projectId:'second-project',title:'订单实时链路需求',commandId:'web-order-submit',idempotencyKey:'web-order-submit',intake:{message:'订单实时链路时效',sourceRefs:[],attachments:[]}})
  await gateway.advanceDemand(bp,{demandId:'v5-order-freshness',next:'ANALYZING',expectedRevision:1,commandId:'web-order-claim',idempotencyKey:'web-order-claim'})
- expect(await gateway.listAssignedWork(bp)).toMatchObject({status:'available',items:expect.arrayContaining([expectedWork,expect.objectContaining({demandId:'v5-order-freshness',projectId:'second-project'})]),hasMore:false})
+ const bothProjects=await gateway.listAssignedWork(bp)
+ expect(bothProjects).toMatchObject({status:'available',items:expect.arrayContaining([expect.objectContaining(expectedWork),expect.objectContaining({demandId:'v5-order-freshness',projectId:'second-project'})]),hasMore:false})
+ expect(bothProjects.items).toHaveLength(2)
  const authority=installDataOSAuthority(scaffold.ctx,{path,authorizeProductMetadata:authorizeFixtureProductMetadata})
  type GatewayPeer=Parameters<typeof scaffold.ctx.typertGateway.stream>[0]['peer']
  let pagePeer:GatewayPeer|undefined

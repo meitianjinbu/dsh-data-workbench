@@ -13,6 +13,7 @@
 .roleDot{height:7px;width:7px;border-radius:50%;background:#9ab5fa}
 .navigation[data-compact]{padding:12px 5px;gap:18px}
 .navigation[data-compact] .brand{flex-direction:column;padding:0;gap:12px}
+.navigation[data-compact] .brandMark{flex:0 0 auto;width:32px;height:32px}
 .navigation[data-compact] .navToggle{margin:auto}
 .navigation[data-compact] .navButton,.navigation[data-compact] .currentAI{justify-content:center;padding:10px 4px}
 .leading{display:grid;place-items:center;border:1px solid #dfe6ef;border-radius:7px;background:#fff;color:#17243b;cursor:pointer;padding:7px}
