@@ -51,3 +51,34 @@ describe('trusted native Host gateway composition',()=>{
   expect(create).toHaveBeenCalledTimes(1)
  })
 })
+
+it('exposes only current business questions and exact receipts through a trusted business lease',async()=>{
+ let exposed:DataOSRemoteAuthority|undefined,dispose:(()=>void|Promise<void>)|undefined
+ const ctx={effect(activate:()=>()=>void|Promise<void>){dispose=activate()},provide(name:string,value:unknown){if(name==='dataosAuthority')exposed=value as DataOSRemoteAuthority}} as Context
+ const denied=async()=>{throw Error('FORBIDDEN')}
+ const question={requestId:'q',demandId:'d',projectId:'p',title:'Renewal',question:'Which customers?',subjectRevision:3,subjectHash:'hash'}
+ const read=vi.fn(async()=>({status:'available' as const,items:[{...question,response:'private'}],hasMore:false}))
+ const answer=vi.fn(async()=>({requestId:'q',status:'ANSWERED' as const,authorized:false as const,response:'private'}))
+ const gateway:HostReviewGateway={resolveDemandProductPort:denied,loadDemandState:denied,getDemand:denied,getAgreementBaseline:denied,getComponentState:denied,listConsumptionVerifications:denied,listContractChangeCandidates:denied,getContractChangeCandidate:denied,saveContractChangeCandidate:denied,listAssignedWork:denied,listBusinessQuestions:read,answerBusinessQuestion:answer,close:()=>{}}
+ const authority=installDataOSAuthorityWithGateway(ctx,{createGateway:()=>gateway})
+ try{
+  if(!exposed)throw Error('missing authority')
+  const a=exposed
+  const command={requestId:'q',subjectRevision:3,subjectHash:'hash',answer:'Sales',commandId:'c',idempotencyKey:'c'}
+  const peer={signal:new AbortController().signal}
+  authority.bind(peer,{tenantId:'t',actorId:'bp',roles:['DATA_BP'],projectIds:['p']},Date.now()+60_000)
+  const bpLease=authority.lease(peer)!
+  expect(await a.listBusinessQuestions?.(bpLease.context,bpLease.signal)).toEqual({status:'unavailable'})
+  expect(await a.answerBusinessQuestion?.(bpLease.context,command,bpLease.signal)).toEqual({status:'unavailable',authorized:false})
+  expect(read).not.toHaveBeenCalled();expect(answer).not.toHaveBeenCalled()
+  const revoke=authority.bind(peer,{tenantId:'t',actorId:'biz',roles:['BUSINESS'],projectIds:['p']},Date.now()+60_000)
+  const lease=authority.lease(peer)!
+  expect(await a.listBusinessQuestions?.(lease.context,lease.signal)).toEqual({status:'available',items:[question],hasMore:false})
+  expect(await a.answerBusinessQuestion?.(lease.context,command,lease.signal)).toEqual({requestId:'q',status:'ANSWERED',authorized:false})
+  expect(answer).toHaveBeenCalledWith(lease.context,command)
+  revoke()
+  expect(await a.listBusinessQuestions?.(lease.context,lease.signal)).toEqual({status:'unavailable'})
+  expect(await a.answerBusinessQuestion?.(lease.context,command,lease.signal)).toEqual({status:'unavailable',authorized:false})
+  expect(answer).toHaveBeenCalledTimes(1)
+ }finally{await dispose?.()}
+})
