@@ -9,7 +9,9 @@ describe('trusted native Host gateway composition',()=>{
  it('uses only the supplied gateway, rechecks opaque identity, and revokes before close',async()=>{
   let exposed:DataOSRemoteAuthority|undefined,dispose:(()=>void|Promise<void>)|undefined
   // Narrow composition seam; the real Cordis/Web lifetime is covered by the existing E2E.
+  const emitted=vi.fn()
   const ctx={
+   emit:emitted,
    effect(activate:()=>()=>void|Promise<void>){dispose=activate()},
    provide(name:string,value:unknown){if(name==='dataosAuthority')exposed=value as DataOSRemoteAuthority}
   } as unknown as Context
@@ -20,6 +22,8 @@ describe('trusted native Host gateway composition',()=>{
   const question={requestId:'q',demandId:'d',projectId:'p',title:'Renewal',question:'Which customers?',subjectRevision:3,subjectHash:'hash'}
   const read=vi.fn(async()=>({status:'available' as const,items:[{...question,response:'private'}],hasMore:false}))
   const answer=vi.fn(async()=>({requestId:'q',status:'ANSWERED' as const,authorized:false as const,response:'private'}))
+  const scope={tenantId:'t',projectId:'p',demandId:'d'}
+  const commit=vi.fn(async()=>({answer:await answer(),scope}))
   const command={requestId:'q',subjectRevision:3,subjectHash:'hash',answer:'Sales',commandId:'c',idempotencyKey:'c'}
   const gateway:HostReviewGateway={
    resolveDemandProductPort:denied,loadDemandState:denied,getDemand:denied,getAgreementBaseline:denied,getComponentState:denied,listConsumptionVerifications:denied,
@@ -28,7 +32,7 @@ describe('trusted native Host gateway composition',()=>{
     if(!authenticate(context))throw Error('FORBIDDEN')
     return {status:'available',items:[],hasMore:false}
    },
-   listBusinessQuestions:read,answerBusinessQuestion:answer,close,
+   listBusinessQuestions:read,answerBusinessQuestion:answer,commitBusinessQuestionAnswer:commit,close,
   }
   const create=vi.fn((resolver:typeof authenticate)=>{authenticate=resolver;return gateway})
   const authority=installDataOSAuthorityWithGateway(ctx,{createGateway:create})
@@ -50,11 +54,14 @@ describe('trusted native Host gateway composition',()=>{
   leasedContext=businessLease.context
   expect(await exposed.listBusinessQuestions?.(businessLease.context,businessLease.signal)).toEqual({status:'available',items:[question],hasMore:false})
   expect(await exposed.answerBusinessQuestion?.(businessLease.context,command,businessLease.signal)).toEqual({requestId:'q',status:'ANSWERED',authorized:false})
-  expect(answer).toHaveBeenCalledWith(businessLease.context,command)
+  expect(commit).toHaveBeenCalledWith(businessLease.context,command)
+  expect(emitted).toHaveBeenCalledExactlyOnceWith('dataos/business-answer-committed',scope)
   revoke()
   expect(await exposed.listBusinessQuestions?.(businessLease.context,businessLease.signal)).toEqual({status:'unavailable'})
   expect(await exposed.answerBusinessQuestion?.(businessLease.context,command,businessLease.signal)).toEqual({status:'unavailable',authorized:false})
   expect(answer).toHaveBeenCalledTimes(1)
+  expect(commit).toHaveBeenCalledTimes(1)
+  expect(emitted).toHaveBeenCalledTimes(1)
   await dispose()
   expect(lease.signal.aborted).toBe(true);expect(close).toHaveBeenCalledTimes(1)
   expect(await exposed.listAssignedWork?.(lease.context,lease.signal)).toEqual({status:'unavailable'})

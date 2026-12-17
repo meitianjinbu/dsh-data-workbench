@@ -272,7 +272,9 @@ test('business answer receipt cannot be used to answer professional or legacy re
   current=business
   await assert.rejects(()=>gateway.answerBusinessQuestion({},{...input(question),subjectHash:'stale'}),/STALE_CONFIRMATION/)
   const ack={requestId:question.id,status:'ANSWERED',authorized:false}
-  assert.deepEqual(await gateway.answerBusinessQuestion({},input(question)),ack)
+  const committed={answer:ack,scope:{tenantId:'t1',projectId:'p-1',demandId:'d1'}}
+  assert.deepEqual(await gateway.commitBusinessQuestionAnswer({},input(question)),committed)
+  assert.deepEqual(await gateway.commitBusinessQuestionAnswer({},input(question)),committed)
   assert.deepEqual(await gateway.answerBusinessQuestion({},input(question)),ack)
   await rejects('IDEMPOTENCY_CONFLICT',()=>gateway.answerBusinessQuestion({},{...input(question),answer:'Finance'}))
   current=bp
