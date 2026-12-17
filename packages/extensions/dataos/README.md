@@ -24,6 +24,12 @@ A deployment with an independent `authorizeRestore` policy may invoke the truste
 
 No workflow scans tenant sessions or confers authority from an outbox event, a model argument, or a prior Session. The deployment selects the demand and supplies cooperative, cancelable policies. Once authorized, native registration recovers persisted events using the existing idempotent session marker and acknowledgment path.
 
+## Professional execution snapshot
+
+The assigned BP's exact-demand investigation (My Work and native session panel) now projects two independent facts: the bound, freshly verified native Agent's actual idle/running status (or no active grant / unavailable), and the existence of a durable pending resume event. The Host-only composition can read the durable SQLite queue without a runtime grant inspector. A missing inspector is unavailable, not idle. A valid grant requires the same assigned actor, tenant, project, demand, session and live Agent, with revocation checked again after resolution. Only one queued event is queried, and event payloads, identifiers and delegated credentials never enter the view. A revision/assignment change withdraws the complete snapshot. A bound session need not be locally visible to inspect the assigned demand; resuming a local native session remains separately gated.
+
+The execution facts are refresh-time observations, not a live subscription or completion proof. Refresh reads the trusted Host again. No client-side retry, restore, or grant capability is introduced. Business recipients continue to receive only their scoped question and receipt.
+
 ## Known limitations
 
 The embedded SQLite gateway supports the scoped pending question and answer receipt. Managed runtime installation requires real enterprise identity/delegation and connector policies, an actual live Agent and a durable DSH session backend. The runtime requests a fresh policy decision on native Agent creation/resume; the optional explicit cold restoration path also requires preflight authorization. It does not discover or autonomously restore arbitrary sessions. Enterprise policy implementation and deployment startup scheduling remain open. The PostgreSQL parity path, enterprise source connectors, and formal release gates remain separate. No bespoke conversation or Agent runtime is introduced.

@@ -163,7 +163,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    const analysisHome=work.getByRole('region',{name:'需求分析工作区'})
    await analysisHome.getByText('月度客户续约业务目标',{exact:true}).waitFor({timeout:20_000})
    await analysisHome.getByText('客户与合同统计粒度如何对齐？',{exact:true}).waitFor()
-   await analysisHome.getByText('Agent 状态未接入',{exact:true}).waitFor()
+   await analysisHome.getByText('Agent 状态不可用',{exact:true}).waitFor()
    await analysisHome.getByText('无待恢复事件',{exact:true}).waitFor()
    await capture('01c-native-demand-analysis-home')
    const resumeAnalysis=analysisHome.getByRole('button',{name:'返回原生协作会话'})
@@ -179,7 +179,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await page.getByRole('button',{name:'需求调查',exact:true}).click()
    const analysisTab=page.getByRole('region',{name:'需求分析工作区'})
    await analysisTab.getByText('客户与合同统计粒度如何对齐？',{exact:true}).waitFor({timeout:20_000})
-   await analysisTab.getByText('Agent 状态未接入',{exact:true}).waitFor()
+   await analysisTab.getByText('Agent 状态不可用',{exact:true}).waitFor()
    await analysisTab.getByText('无待恢复事件',{exact:true}).waitFor()
    // Visible in DOM is insufficient during DockKit's opening transition.
    // Verify the panel occupies usable viewport area before recording evidence.
@@ -354,15 +354,16 @@ it('loads the business work surface through the native Remote, commits a scoped 
  await gateway.bindDemandSession(bp,{demandId:id,sessionId})
  const authority=installDataOSAuthority(scaffold.ctx,{path,authorizeProductMetadata:authorizeFixtureProductMetadata})
  type GatewayPeer=Parameters<typeof scaffold.ctx.typertGateway.stream>[0]['peer']
- const marker=randomUUID(),cookie='dataos_business_e2e',expiresAt=Date.now()+300_000
+ const marker=randomUUID(),bpMarker=randomUUID(),cookie='dataos_business_e2e',expiresAt=Date.now()+300_000
  const bindings=new Map<GatewayPeer,()=>void>()
  let revoked=false
  const revoke=()=>{revoked=true;for(const dispose of bindings.values())dispose();bindings.clear()}
  const offUpgrade=scaffold.ctx.on('webserver/upgrade',async(request,_socket,_head,peer,next)=>{
   if(request.url?.split('?')[0]==='/api/remote.mux'&&peer&&!revoked&&!peer.signal.aborted&&Date.now()<expiresAt){
    const matches=(request.headers.cookie??'').split(';').map(part=>part.trim()).filter(part=>part.startsWith(cookie+'='))
-   if(matches.length===1&&matches[0]===cookie+'='+marker&&!bindings.has(peer)){
-    bindings.set(peer,authority.bind(peer,business,expiresAt))
+   const identity=matches.length===1&&matches[0]===cookie+'='+marker?business:matches.length===1&&matches[0]===cookie+'='+bpMarker?bp:undefined
+   if(identity&&!bindings.has(peer)){
+    bindings.set(peer,authority.bind(peer,identity,expiresAt))
     peer.signal.addEventListener('abort',()=>bindings.delete(peer),{once:true})
    }
   }
@@ -405,6 +406,24 @@ it('loads the business work surface through the native Remote, commits a scoped 
    expect((await gateway.getCollaboration(business,{requestId:'q1'})).status).toBe('ANSWERED')
    expect((await gateway.loadDemandState(bp,{demandId:id})).issues).toEqual(expect.arrayContaining([expect.objectContaining({id:'q1',status:'INVESTIGATING'})]))
    expect(await gateway.pendingResumeEvents(bp,{demandId:id})).toHaveLength(1)
+   expect(await page.getByText('存在待恢复事件',{exact:true}).count()).toBe(0)
+   // A separately authenticated BP observes the same durable event without
+   // a live runtime grant. Business never receives professional execution facts.
+   const bpPage=await newEnglishPage(browser)
+   try{
+    await bpPage.context().addCookies([{name:cookie,value:bpMarker,url:new URL(scaffold.baseUrl).origin,httpOnly:true,sameSite:'Strict'}])
+    await bpPage.setViewportSize({width:1440,height:900})
+    await bpPage.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
+    const bpLauncher=bpPage.getByRole('navigation',{name:'Global panels'}).getByRole('button',{name:'我的工作',exact:true})
+    await bpLauncher.waitFor({timeout:30_000});await bpLauncher.click()
+    const roster=bpPage.getByRole('region',{name:'项目工作空间'})
+    await roster.getByRole('button',{name:'查看需求调查',exact:true}).click({timeout:30_000})
+    const investigation=roster.getByRole('region',{name:'需求分析工作区'})
+    await investigation.getByText('存在待恢复事件',{exact:true}).waitFor({timeout:20_000})
+    await investigation.getByText('Agent 状态不可用',{exact:true}).waitFor()
+    const evidence=process.env.DATAOS_WEB_EVIDENCE_DIR
+    if(evidence)await bpPage.screenshot({path:join(evidence,'05aa-bp-pending-resume-1440.png'),animations:'disabled'})
+   }finally{await bpPage.context().close()}
    await inbox.getByText(secondQuestion,{exact:true}).waitFor()
    const second=inbox.locator('article').filter({hasText:secondQuestion})
    await second.getByRole('button',{name:'回答问题'}).click()

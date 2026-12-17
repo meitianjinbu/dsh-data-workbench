@@ -98,7 +98,14 @@ export interface DemandDeliverySnapshot {
 }
 
 /** Assigned-BP, demand-level read snapshot; not an approval or live issue subscription. */
+/** Independent observations at the time an authorized analysis snapshot is read.
+ * An empty queue does not certify completion, and an idle Agent is not an approval. */
+export interface ExecutionSnapshot {
+ agent:'running'|'idle'|'not-authorized'|'unavailable'
+ resume:'pending'|'empty'|'unavailable'
+}
 export interface AnalysisSnapshot {
+ execution?:ExecutionSnapshot
  demandId:string
  projectId:string
  sessionId:string

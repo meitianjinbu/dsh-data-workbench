@@ -6,7 +6,7 @@ import type { AnalysisPrincipal } from './analysis.mjs'
 import { createDataOSAuthority, type DataOSAuthority } from './dataos-authority.ts'
 import { validatePortCandidate } from './dataos-candidate.ts'
 import { nativeDocumentHash } from './native-contracts.mjs'
-import { readAnalysisFrame } from './dataos-analysis-reader.ts'
+import { readAnalysisFrame, type ExecutionReader } from './dataos-analysis-reader.ts'
 import { readPortFrame, readPortBaselineFrame } from './dataos-port-reader.ts'
 import DataOSRemote from './dataos-remote.ts'
 import {decodeBusinessQuestions,decodeBusinessAnswerRequest,decodeBusinessAnswer} from '../../../packages/extensions/dataos/src/business-questions.ts'
@@ -29,13 +29,14 @@ export type HostOptions = Omit<GatewayOptions, 'authenticate'> & {
   /** Explicit deployment opt-in to a dedicated, organization-controlled editor asset origin. */
   readonly editorUrl?: string
 }
-export function installDataOSAuthority(ctx:Context,options:HostOptions):DataOSAuthority<SqliteReviewGateway> {
+export function installDataOSAuthority(ctx:Context,options:HostOptions,executionReader?:ExecutionReader):DataOSAuthority<SqliteReviewGateway> {
   if (!options || typeof options.authorizeProductMetadata !== 'function' || !options.path) {
     throw Error('DATAOS_HOST_POLICY_REQUIRED')
   }
   const {editorUrl,...gatewayOptions}=options
   return installDataOSAuthorityWithGateway(ctx,{
     ...(editorUrl===undefined?{}:{editorUrl}),
+    ...(executionReader?{executionReader}:{}),
     createGateway(authenticate){return createSqliteReviewGateway({...gatewayOptions,authenticate})},
   })
 }
@@ -45,6 +46,7 @@ export function installDataOSAuthority(ctx:Context,options:HostOptions):DataOSAu
  * resolver and enforce the same domain behavior; no runtime fallback on failure. */
 export interface HostGatewayComposition<G extends HostReviewGateway=HostReviewGateway> {
  readonly editorUrl?: string
+ readonly executionReader?:ExecutionReader
  createGateway(authenticate:(context:unknown)=>AnalysisPrincipal|null):G
 }
 export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(ctx:Context,composition:HostGatewayComposition<G>):DataOSAuthority<G>{
@@ -60,7 +62,7 @@ export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(c
   ctx.provide('dataosHostAuthority', authority)
   ctx.provide('dataosAuthority', {
     lease: peer => authority.lease(peer),
-    readAnalysis:(context,signal,sessionId)=>readAnalysisFrame(gateway,context,sessionId,signal),
+    readAnalysis:(context,signal,sessionId)=>readAnalysisFrame(gateway,context,sessionId,signal,composition.executionReader),
     listBusinessQuestions:async(context,signal):Promise<BusinessQuestionFrame>=>{
       const unavailable:BusinessQuestionFrame={status:'unavailable'}
       try{

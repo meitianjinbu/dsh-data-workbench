@@ -11,7 +11,7 @@ test('exact-scope wake coalesces and leaves delivery pending if BP grant is revo
  authority.bind(bPeer,{tenantId:'t',actorId:'b',roles:['BUSINESS'],projectIds:['p']},Date.now()+60000)
  authority.bind(pPeer,{tenantId:'t',actorId:'bp',roles:['DATA_BP'],projectIds:['p']},Date.now()+60000)
  const b=authority.lease(bPeer),p=authority.lease(pPeer)
- const agent={session:{id:'s1'}},scope={tenantId:'t',projectId:'p',demandId:'d1'}
+ const agent={session:{id:'s1'},status:'idle'},scope={tenantId:'t',projectId:'p',demandId:'d1'}
  let grant=new AbortController(),deliveries=0,entered,unblock
  let started=new Promise(r=>entered=r),hold=new Promise(r=>unblock=r)
  const registry=createScopedResumeRegistry(authority,async({agent:candidate,signal,demandId})=>{
@@ -31,14 +31,23 @@ test('exact-scope wake coalesces and leaves delivery pending if BP grant is revo
   const intent=await gateway.saveIntentDraft(p.context,{demandId:'d1',expectedRevision:2,commandId:'intent',idempotencyKey:'intent',intent:{goal:'Monthly review',consumptionRequirements:[{scenario:'Dashboard'}]}})
   await gateway.reportIssueDraft(p.context,{demandId:'d1',expectedRevision:3,commandId:'issue',idempotencyKey:'issue',issueId:'i',question:'Scope?',intentRevision:intent.revision,intentHash:intent.contentHash})
   const q=await gateway.requestIssueCollaboration(p.context,{demandId:'d1',expectedRevision:4,commandId:'ask',idempotencyKey:'ask',issueId:'i',requestId:'q',targetRole:'BUSINESS',reason:'Clarify scope'})
+  const work=(await gateway.listAssignedWork(p.context,'s1')).items[0]
+  const inspect=()=>registry.inspect(p.context,work,p.signal)
+  assert.equal(await inspect(),'not-authorized')
+  assert.equal(await registry.inspect(b.context,work,b.signal),'unavailable')
   const binding=await registry.register(agent,pPeer,'d1')
   assert.deepEqual(await binding.initial,{status:'settled',acknowledged:0})
+  assert.equal(await inspect(),'idle')
+  agent.status='running'
+  assert.equal(await inspect(),'running')
+  assert.equal(await registry.inspect(p.context,{...work,sessionId:'s2'},p.signal),'not-authorized')
   await gateway.commitBusinessQuestionAnswer(b.context,{requestId:q.id,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Sales',commandId:'answer',idempotencyKey:'answer'})
   assert.deepEqual(await registry.notify({...scope,projectId:'foreign'}),{status:'pending',reason:'no-grant'})
   const first=registry.notify(scope)
   await started
   const second=registry.notify(scope)
   grant.abort()
+  assert.equal(await inspect(),'not-authorized')
   unblock()
   assert.equal((await first).status,'pending')
   assert.equal((await second).status,'pending')

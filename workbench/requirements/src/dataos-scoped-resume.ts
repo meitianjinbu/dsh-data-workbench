@@ -1,5 +1,6 @@
 /** Trusted exact-demand routing. Durable queue remains the domain outbox;
  * this registry contains only revocable live Agent capabilities, never answers. */
+import type {AssignedWork,ExecutionSnapshot} from '../../../packages/extensions/dataos/src/types.ts'
 import type {DataOSAuthority} from './dataos-authority.ts'
 import type {BusinessAnswerScope,DomainReviewGateway} from './domain-gateway.ts'
 import type {AnalysisPluginDependencies,TrustedPrincipal} from './analysis-tool.ts'
@@ -10,7 +11,7 @@ type Gateway=Pick<DomainReviewGateway,'resolveDemandProductPort'|'getDemandSessi
 type Resolve=NonNullable<AnalysisPluginDependencies['resolveExecution']>
 type Deliver=(event:Readonly<ResumeEvent>,options:{context:unknown;signal:AbortSignal;expectedAgent:object})=>Promise<ResumeReceipt>
 export type ScopedWakeResult={status:'settled';acknowledged:number}|{status:'pending';reason:'no-grant'|'delivery-failed'|'revoked'}
-type Entry={agent:object;signal:AbortSignal;wake:()=>Promise<ScopedWakeResult>;close:()=>Promise<void>}
+type Entry={agent:object;sessionId:string;actorId:string;signal:AbortSignal;wake:()=>Promise<ScopedWakeResult>;close:()=>Promise<void>}
 const route=(scope:BusinessAnswerScope)=>JSON.stringify([scope.tenantId,scope.projectId,scope.demandId])
 const pending=(reason:'no-grant'|'delivery-failed'|'revoked'):ScopedWakeResult=>({status:'pending',reason})
 const deny=():never=>{throw Error('FORBIDDEN')}
@@ -60,7 +61,7 @@ export function createScopedResumeRegistry<G extends Gateway>(authority:DataOSAu
   const controller=createResumeWakeController({context:lease.context,recover:async(context,{signal})=>dispatch(context,demandId,AbortSignal.any([signal,lease.signal]))})
   let entry:Entry
   const revoke=()=>{void stop(key,entry).catch(()=>{/* pending outbox retains recovery */})}
-  entry={agent,signal:lease.signal,wake:async()=>{
+  entry={agent,sessionId,actorId:principal.actorId,signal:lease.signal,wake:async()=>{
    if(lease.signal.aborted)return pending('revoked')
    try{
     const result=await controller.wake()
@@ -79,6 +80,23 @@ export function createScopedResumeRegistry<G extends Gateway>(authority:DataOSAu
  }
  return {
   register,
+  /** Read-only current grant observation. Re-resolve the actual native Agent,
+   * never infer a grant or activity from a durable session or answer. */
+  async inspect(context:unknown,work:AssignedWork,signal:AbortSignal):Promise<ExecutionSnapshot['agent']>{
+   const principal=authority.principalForContext(context)
+   if(signal.aborted||!principal?.roles.includes('DATA_BP')||!principal.projectIds?.includes(work.projectId))return 'unavailable'
+   const key=route({tenantId:principal.tenantId,projectId:work.projectId,demandId:work.demandId})
+   const entry=entries.get(key)
+   if(!entry||closed||entry.signal.aborted||entry.actorId!==principal.actorId||entry.sessionId!==work.sessionId)return 'not-authorized'
+   try{
+    const resolved=await resolveExecution({agent:entry.agent,signal:AbortSignal.any([signal,entry.signal]),demandId:work.demandId})
+    if(signal.aborted||authority.principalForContext(context)!==principal)return 'unavailable'
+    if(!resolved||resolved.signal.aborted||entry.signal.aborted||entries.get(key)!==entry||resolved.principal.actorId!==principal.actorId||resolved.principal.tenantId!==principal.tenantId||resolved.principal.roles.length!==1||resolved.principal.roles[0]!=='DATA_BP'||resolved.principal.projectIds?.length!==1||resolved.principal.projectIds[0]!==work.projectId)return 'not-authorized'
+    const status='status' in entry.agent?entry.agent.status:undefined
+    if(status==='idle'||status==='running')return status
+    return 'unavailable'
+   }catch{return signal.aborted||authority.principalForContext(context)!==principal?'unavailable':'not-authorized'}
+  },
   async notify(scope:BusinessAnswerScope):Promise<ScopedWakeResult>{
    return entries.get(route(scope))?.wake()??pending('no-grant')
   },

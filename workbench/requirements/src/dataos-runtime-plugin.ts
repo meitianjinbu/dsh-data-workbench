@@ -9,6 +9,7 @@ import DataOSRemote from './dataos-remote.ts'
 import {installDataOSScopedExecution} from './dataos-scoped-execution.ts'
 import {createManagedAgentGrants,type ManagedAgentPolicy} from './dataos-managed-grants.ts'
 import {createDataOSDemandRestoration,type DemandRestorePolicy} from './dataos-demand-restoration.ts'
+import type {ExecutionReader} from './dataos-analysis-reader.ts'
 import type {AnalysisConnector} from './analysis-tool.ts'
 
 export interface DataOSRuntimeOptions {
@@ -25,8 +26,10 @@ export interface DataOSRuntimeOptions {
  * not an identity recovered from the previously persisted Session. */
 export async function installDataOSRuntime(ctx:Context,options:DataOSRuntimeOptions){
  if(typeof options?.authorizeAgent!=='function'||typeof options?.connector?.search!=='function')throw Error('DATAOS_RUNTIME_POLICY_REQUIRED')
- const authority=installDataOSAuthority(ctx,options.host)
+ let executionReader:ExecutionReader|undefined
+ const authority=installDataOSAuthority(ctx,options.host,{inspect:async(context,work,signal)=>executionReader?executionReader.inspect(context,work,signal):'unavailable'})
  const execution=await installDataOSScopedExecution(ctx,authority,options.connector)
+ executionReader=execution
  const restoration=createDataOSDemandRestoration(authority,options.authorizeRestore,options.authorizeAgent,{
   get:sessionId=>ctx.agents.get(brandString<SessionId>(sessionId)),
   resume:(sessionId,signal,setup)=>ctx.agents.resume({

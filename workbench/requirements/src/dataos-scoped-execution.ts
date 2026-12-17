@@ -32,5 +32,6 @@ export async function installDataOSScopedExecution<G extends DomainReviewGateway
    }catch(error){revoke();throw error}
   },
   retry:registry.notify,
+  inspect:registry.inspect,
  }
 }

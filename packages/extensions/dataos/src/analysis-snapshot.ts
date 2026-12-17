@@ -27,5 +27,11 @@ export function decodeAnalysisSnapshot(v:unknown,work:AssignedWork):AnalysisSnap
   if(!record(q)||!text(q.id)||requests.has(q.id)||!text(q.question,4000)||!text(q.status,64)||typeof q.stale!=='boolean'||!Array.isArray(q.issueIds)||q.issueIds.length>25||!q.issueIds.every(id=>text(id)))return undefined
   requests.add(q.id);collaboration.push({id:q.id,question:q.question,status:q.status,stale:q.stale,issueIds:[...q.issueIds]})
  }
- return {demandId:work.demandId,projectId:work.projectId,sessionId:work.sessionId,revision:work.revision,intent,issues,collaboration,hasMore:v.hasMore,authorized:false}
+ let execution:AnalysisSnapshot['execution']
+ if(v.execution!==undefined){
+  const e=v.execution
+  if(!record(e)||!(e.agent==='running'||e.agent==='idle'||e.agent==='not-authorized'||e.agent==='unavailable')||!(e.resume==='pending'||e.resume==='empty'||e.resume==='unavailable'))return undefined
+  execution={agent:e.agent,resume:e.resume}
+ }
+ return {...(execution?{execution}:{}),demandId:work.demandId,projectId:work.projectId,sessionId:work.sessionId,revision:work.revision,intent,issues,collaboration,hasMore:v.hasMore,authorized:false}
 }
