@@ -9,7 +9,8 @@ import { nativeDocumentHash } from './native-contracts.mjs'
 import { readAnalysisFrame } from './dataos-analysis-reader.ts'
 import { readPortFrame, readPortBaselineFrame } from './dataos-port-reader.ts'
 import DataOSRemote from './dataos-remote.ts'
-import type {CandidateListResult,WorkListFrame} from '../../../packages/extensions/dataos/src/types.ts'
+import {decodeBusinessQuestions,decodeBusinessAnswerRequest,decodeBusinessAnswer} from '../../../packages/extensions/dataos/src/business-questions.ts'
+import type {CandidateListResult,WorkListFrame,BusinessQuestionFrame,BusinessAnswerResult} from '../../../packages/extensions/dataos/src/types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { dataosHostAuthority: DataOSAuthority }
@@ -56,6 +57,31 @@ export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(c
   ctx.provide('dataosAuthority', {
     lease: peer => authority.lease(peer),
     readAnalysis:(context,signal,sessionId)=>readAnalysisFrame(gateway,context,sessionId,signal),
+    listBusinessQuestions:async(context,signal):Promise<BusinessQuestionFrame>=>{
+      const unavailable:BusinessQuestionFrame={status:'unavailable'}
+      try{
+        signal.throwIfAborted()
+        if(!authority.principalForContext(context)?.roles.includes('BUSINESS')||!gateway.listBusinessQuestions||!gateway.answerBusinessQuestion)return unavailable
+        const value=await gateway.listBusinessQuestions(context)
+        signal.throwIfAborted()
+        const principal=authority.principalForContext(context)
+        const frame=decodeBusinessQuestions(value)
+        if(!principal?.roles.includes('BUSINESS')||!frame||!frame.items.every(item=>principal.projectIds?.includes(item.projectId)))return unavailable
+        return frame
+      }catch{return unavailable}
+    },
+    answerBusinessQuestion:async(context,request,signal):Promise<BusinessAnswerResult>=>{
+      const unavailable:BusinessAnswerResult={status:'unavailable',authorized:false}
+      try{
+        signal.throwIfAborted()
+        const command=decodeBusinessAnswerRequest(request)
+        if(!authority.principalForContext(context)?.roles.includes('BUSINESS')||!gateway.answerBusinessQuestion||!command)return unavailable
+        const receipt=await gateway.answerBusinessQuestion(context,command)
+        signal.throwIfAborted()
+        if(!authority.principalForContext(context)?.roles.includes('BUSINESS'))return unavailable
+        return decodeBusinessAnswer(receipt,command)??unavailable
+      }catch{return unavailable}
+    },
     listAssignedWork:async(context,signal,sessionId):Promise<WorkListFrame>=>{
       try{
         signal.throwIfAborted()

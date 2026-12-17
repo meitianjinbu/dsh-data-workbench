@@ -1,7 +1,7 @@
 /** DataOS Host Remote. Explicit deployment authority is required; no local-owner fallback. */
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService, type TypertResource } from '@deepseek-ai/dsh-typert-protocol'
-import type { PortFrame, PortRequest, DataOSRemoteAuthority, CandidateRequest, CandidateResult, SaveCandidateRequest, SaveCandidateResult, CandidateRevisionResult, CandidateRecoveryRequest, CandidateRecoveryResult, CandidateListRequest, CandidateListResult, WorkListRequest, WorkListFrame } from './types.ts'
+import type { PortFrame, PortRequest, DataOSRemoteAuthority, CandidateRequest, CandidateResult, SaveCandidateRequest, SaveCandidateResult, CandidateRevisionResult, CandidateRecoveryRequest, CandidateRecoveryResult, CandidateListRequest, CandidateListResult, WorkListRequest, WorkListFrame, BusinessQuestionListRequest, BusinessQuestionFrame, BusinessAnswerRequest, BusinessAnswerResult } from './types.ts'
 export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -14,6 +14,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   interface TypertResourceMap {
     dataosDemand: TypertResource<string>
     dataosProduct: TypertResource<string>
+    dataosBusinessQuestion: TypertResource<string>
   }
 }
 
@@ -27,6 +28,7 @@ export default class DataOSRemote extends TypertRemoteService {
     ctx.effect(() => () => this.lifetime.abort(), 'dataos: remote lifetime')
     ctx.effect(() => ctx.typert.resources.register('dataosDemand', { field: 'demandId' }), 'dataos: demand resource')
     ctx.effect(() => ctx.typert.resources.register('dataosProduct', { resolve: () => undefined }), 'dataos: product resource')
+    ctx.effect(() => ctx.typert.resources.register('dataosBusinessQuestion', { field: 'requestId' }), 'dataos: business question resource')
   }
 
   /** Validate against the pinned schema after reauthorizing the exact baseline. */
@@ -154,6 +156,51 @@ export default class DataOSRemote extends TypertRemoteService {
       if(!lifetime.aborted)yield unavailable
     }catch{if(!lifetime.aborted)yield unavailable}
     finally{if(wake)generation.removeEventListener('abort',wake)}
+  }
+
+  /** Current business recipient snapshot; clear on authorization invalidation. */
+  @Remote({mode:'stream'})
+  async *followBusinessQuestions(request:BusinessQuestionListRequest,signal:AbortSignal):AsyncIterable<BusinessQuestionFrame>{
+    const unavailable:BusinessQuestionFrame={status:'unavailable'}
+    const peer=this.ctx.invocation?.peer
+    if(!peer||!request||request.scope!=='business'){yield unavailable;return}
+    const authority=this.ctx.dataosAuthority
+    const lease=authority.lease(peer)
+    if(!lease||!authority.listBusinessQuestions||!authority.answerBusinessQuestion){yield unavailable;return}
+    const lifetime=AbortSignal.any([signal,peer.signal,this.lifetime.signal])
+    const generation=AbortSignal.any([lifetime,lease.signal])
+    let wake:(()=>void)|undefined
+    const invalidated=new Promise<BusinessQuestionFrame>(resolve=>{
+      wake=()=>resolve(unavailable)
+      if(generation.aborted)wake()
+      else generation.addEventListener('abort',wake,{once:true})
+    })
+    try{
+      const frame=await Promise.race([invalidated,authority.listBusinessQuestions(lease.context,generation)])
+      if(lifetime.aborted)return
+      if(generation.aborted||frame.status!=='available'){yield unavailable;return}
+      yield frame
+      await invalidated
+      if(!lifetime.aborted)yield unavailable
+    }catch{if(!lifetime.aborted)yield unavailable}
+    finally{if(wake)generation.removeEventListener('abort',wake)}
+  }
+
+  /** Confirm a business answer, not an Agreement approval or completed Agent turn. */
+  @Remote({resources:{dataosBusinessQuestion:(request:BusinessAnswerRequest)=>request.requestId}})
+  async answerBusinessQuestion(request:BusinessAnswerRequest,signal:AbortSignal):Promise<BusinessAnswerResult>{
+    const unavailable:BusinessAnswerResult={status:'unavailable',authorized:false}
+    const peer=this.ctx.invocation?.peer
+    if(!peer)return unavailable
+    const authority=this.ctx.dataosAuthority
+    const lease=authority.lease(peer)
+    if(!lease||!authority.answerBusinessQuestion)return unavailable
+    const generation=AbortSignal.any([signal,peer.signal,lease.signal,this.lifetime.signal])
+    try{
+      generation.throwIfAborted()
+      const result=await authority.answerBusinessQuestion(lease.context,request,generation)
+      return generation.aborted?unavailable:result
+    }catch{return unavailable}
   }
 
   /** Read published metadata and clear it on any trusted authorization invalidation. */

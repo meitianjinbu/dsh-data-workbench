@@ -1,10 +1,13 @@
 import type { RemoteStream, RemoteStreamItem, RemoteStreamOptions } from '@deepseek-ai/dsh-api-gateway/client'
-import type { WorkListFrame } from '../types.ts'
+import type { WorkListFrame, BusinessQuestionFrame } from '../types.ts'
 import { verifyAssignedWork } from './assigned-work.ts'
+import {decodeBusinessQuestions} from '../business-questions.ts'
 
-type WorkStream = AsyncIterable<Pick<RemoteStreamItem<WorkListFrame>, 'value' | 'signal' | 'accept'>> & Pick<RemoteStream<WorkListFrame>, 'dispose'>
-type CreateStream = (options: RemoteStreamOptions<WorkListFrame>) => WorkStream
-export type WorkFollower = (signal: AbortSignal, onCarrierLost: () => void) => AsyncIterable<WorkListFrame>
+type WorkStream<F> = AsyncIterable<Pick<RemoteStreamItem<F>, 'value' | 'signal' | 'accept'>> & Pick<RemoteStream<F>, 'dispose'>
+type CreateStream<F> = (options: RemoteStreamOptions<F>) => WorkStream<F>
+type Follower<F> = (signal: AbortSignal, onCarrierLost: () => void) => AsyncIterable<F>
+export type WorkFollower=Follower<WorkListFrame>
+export type BusinessQuestionFollower=Follower<BusinessQuestionFrame>
 
 /** Follow authorized snapshots with native DSH carrier recovery. A carrier loss withdraws
  * the current projection immediately; explicit denial and malformed frames are terminal.
@@ -12,11 +15,11 @@ export type WorkFollower = (signal: AbortSignal, onCarrierLost: () => void) => A
  * @param open - generated Remote for one exact assigned or session scope.
  * @returns a cancellable follower; the caller clears its projection on carrier loss.
  */
-export function createAuthorizedWorkFollower(create: CreateStream, open: (signal: AbortSignal) => AsyncIterable<WorkListFrame>): WorkFollower {
+function createAuthorizedFollower<F>(create:CreateStream<F>,open:(signal:AbortSignal)=>AsyncIterable<F>,decode:(value:unknown)=>F|undefined,unavailable:F,name:string):Follower<F>{
   return async function* (signal, onCarrierLost) {
     if (signal.aborted) return
     const stream = create({
-      name: 'DataOS authorized work', open,
+      name, open,
       ended: () => new Error('Authorized work stream ended'),
       carrierFailed: () => { if (!signal.aborted) onCarrierLost() },
     })
@@ -27,8 +30,8 @@ export function createAuthorizedWorkFollower(create: CreateStream, open: (signal
       for await (const item of stream) {
         if (signal.aborted) return
         if (item.signal.aborted) continue
-        const frame = verifyAssignedWork(item.value)
-        if (!frame) { yield { status: 'unavailable' }; return }
+        const frame = decode(item.value)
+        if (!frame) { yield unavailable; return }
         item.accept()
         yield frame
       }
@@ -37,4 +40,11 @@ export function createAuthorizedWorkFollower(create: CreateStream, open: (signal
       await stream.dispose()
     }
   }
+}
+
+export function createAuthorizedWorkFollower(create:CreateStream<WorkListFrame>,open:(signal:AbortSignal)=>AsyncIterable<WorkListFrame>):WorkFollower{
+ return createAuthorizedFollower(create,open,verifyAssignedWork,{status:'unavailable'},'DataOS authorized work')
+}
+export function createBusinessQuestionFollower(create:CreateStream<BusinessQuestionFrame>,open:(signal:AbortSignal)=>AsyncIterable<BusinessQuestionFrame>):BusinessQuestionFollower{
+ return createAuthorizedFollower(create,open,decodeBusinessQuestions,{status:'unavailable'},'DataOS business questions')
 }

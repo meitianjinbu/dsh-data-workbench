@@ -8,11 +8,14 @@ import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import { AssignedWorkPanel,type FollowAssignedWork } from './AssignedWorkPanel.tsx'
 import type {FollowSessionWork} from './WorkScope.tsx'
+import {BusinessQuestionPanel,useBusinessQuestions,type SubmitBusinessAnswer} from './BusinessQuestionPanel.tsx'
+import type {BusinessQuestionFollower} from './authorized-work-stream.ts'
 import { attentionPresentation,executionAttention } from './execution-attention.ts'
 type Filter='attention'|'running'|'recent'
-export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,returnToConversation,followAssignedWork,followAnalysis}:PropsRuntime<'main'> &{
- openSession:Context['uiWorkspace']['openSession'];returnToConversation:()=>void;followAssignedWork:FollowAssignedWork;followAnalysis:FollowSessionWork
+export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,returnToConversation,followAssignedWork,followAnalysis,followBusinessQuestions,submitBusinessAnswer}:PropsRuntime<'main'> &{
+ openSession:Context['uiWorkspace']['openSession'];returnToConversation:()=>void;followAssignedWork:FollowAssignedWork;followAnalysis:FollowSessionWork;followBusinessQuestions:BusinessQuestionFollower;submitBusinessAnswer:SubmitBusinessAnswer
 }){
+ const inbox=useBusinessQuestions(followBusinessQuestions)
  const sessions=useSessions(s=>s)
  const workspaces=useWorkspaces(s=>s)
  const statuses=useSessionStatus(s=>s)
@@ -25,6 +28,13 @@ export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,r
  const current=filter==='attention'?needs:filter==='running'?running:rows
  const visible=current.filter(r=>r.displayTitle.toLowerCase().includes(query.trim().toLowerCase()))
  const ready=sessions.phase==='ready'&&workspaces.phase==='ready'
+ if(!inbox.seen&&inbox.state.status==='loading')return <main aria-label="DataOS 我的工作" style={{height:'100%',padding:24,boxSizing:'border-box'}}><p role="status">正在确认工作权限…</p><Button variant="outline" onClick={inbox.refresh}>重新读取</Button></main>
+ if(inbox.seen)return <main aria-label="DataOS 我的工作" style={{height:'100%',overflow:'auto',padding:'max(24px,var(--dsh-frame-leading-clearance,0px)) 24px 24px',boxSizing:'border-box'}}>
+  <div style={{maxWidth:900,margin:'0 auto',display:'grid',gap:20}}>
+   <header style={{display:'flex',justifyContent:'space-between',gap:12,flexWrap:'wrap',alignItems:'center'}}><h1 style={{margin:0}}>我的工作</h1><Button variant="outline" onClick={returnToConversation}>返回当前会话</Button></header>
+   <BusinessQuestionPanel inbox={inbox} submit={submitBusinessAnswer}/>
+  </div>
+ </main>
  return <main aria-label="DataOS 我的工作" style={{height:'100%',overflow:'auto',padding:'max(24px,var(--dsh-frame-leading-clearance,0px)) 24px 24px',boxSizing:'border-box'}}>
   <div style={{maxWidth:1080,margin:'0 auto',display:'grid',gap:20}}>
    <header style={{display:'flex',justifyContent:'space-between',gap:12,flexWrap:'wrap',alignItems:'center'}}><div><small>DataOS / 个人工作入口</small><h1 style={{margin:'6px 0'}}>我的工作</h1><p style={{margin:0}}>按注意力需求恢复 AI 协同现场</p></div><Button variant="outline" onClick={returnToConversation}>返回当前会话</Button></header>

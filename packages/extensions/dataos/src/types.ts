@@ -44,10 +44,19 @@ export interface AssignedWork {demandId:string;projectId:string;title:string;sta
 export type WorkListRequest = {scope:'assigned'}|{scope:'session'|'analysis';sessionId:string}
 export type WorkListFrame = {status:'available';items:AssignedWork[];hasMore:boolean;analysis?:AnalysisSnapshot}|{status:'unavailable'}
 
+/** Recipient-only question, not an approval or a professional investigation projection. */
+export interface BusinessQuestion {requestId:string;demandId:string;projectId:string;title:string;question:string;subjectRevision:number;subjectHash:string}
+export type BusinessQuestionFrame = {status:'available';items:BusinessQuestion[];hasMore:boolean}|{status:'unavailable'}
+export interface BusinessQuestionListRequest {scope:'business'}
+export interface BusinessAnswerRequest {requestId:string;subjectRevision:number;subjectHash:string;answer:string;commandId:string;idempotencyKey:string}
+export type BusinessAnswerResult = {status:'ANSWERED';requestId:string;authorized:false}|{status:'unavailable';authorized:false}
+
 /** Host composition only; credentials never cross the wire. */
 export interface DataOSRemoteAuthority {
   lease(peer: PeerScope): { context: object; signal: AbortSignal } | undefined
   listAssignedWork?(context:object,signal:AbortSignal,sessionId?:string):Promise<WorkListFrame>
+  listBusinessQuestions?(context:object,signal:AbortSignal):Promise<BusinessQuestionFrame>
+  answerBusinessQuestion?(context:object,request:BusinessAnswerRequest,signal:AbortSignal):Promise<BusinessAnswerResult>
   readAnalysis?(context:object,signal:AbortSignal,sessionId:string):Promise<WorkListFrame>
   listCandidates?(context:object,request:CandidateListRequest,signal:AbortSignal):Promise<CandidateListResult>
   recoverCandidate(context: object, request: CandidateRecoveryRequest, signal: AbortSignal): Promise<CandidateRecoveryResult>

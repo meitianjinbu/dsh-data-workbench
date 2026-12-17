@@ -323,3 +323,111 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
   }
  }finally{await browser.close()}
 },180_000)
+
+it('loads the business work surface through the native Remote, commits a scoped answer and withdraws revoked questions',async()=>{
+ const scaffold=await launchWebScaffold({extraInstallAnchors:[manifest],extraOverlayPath:fileURLToPath(new URL('./sidebar-browser.overlay.yml',import.meta.url))})
+ onTestFinished(()=>scaffold.close())
+ const path=join(scaffold.harnessHome,'dataos-business.sqlite')
+ const gateway=createSqliteReviewGateway({path,authenticate:actor=>actor===bp?bp:actor===business?business:null,authorizeProductMetadata:authorizeFixtureProductMetadata})
+ onTestFinished(()=>gateway.close())
+ const id='v5-business-demand'
+ await gateway.submitDemand(business,{demandId:id,projectId:'local-project',title:'月度客户续约需求',commandId:'business-submit',idempotencyKey:'business-submit',intake:{message:'按月分析续约率',sourceRefs:[],attachments:[]}})
+ await gateway.advanceDemand(bp,{demandId:id,next:'ANALYZING',expectedRevision:1,commandId:'business-claim',idempotencyKey:'business-claim'})
+ let intent=await gateway.saveIntentDraft(bp,{demandId:id,expectedRevision:2,commandId:'business-intent',idempotencyKey:'business-intent',intent:{goal:'月度续约',consumptionRequirements:[{scenario:'经营分析'}]}})
+ const ask=async(issueId:string,question:string,targetRole:'BUSINESS'|'DATA_BP')=>{
+  const before=await gateway.getDemand(bp,{demandId:id})
+  await gateway.reportIssueDraft(bp,{demandId:id,expectedRevision:before.revision,commandId:'issue-'+issueId,idempotencyKey:'issue-'+issueId,issueId,question,intentRevision:intent.revision,intentHash:intent.contentHash})
+  return gateway.requestIssueCollaboration(bp,{demandId:id,expectedRevision:before.revision+1,commandId:'request-'+issueId,idempotencyKey:'request-'+issueId,issueId,requestId:issueId,targetRole,reason:'必须确认业务消费范围'})
+ }
+ const firstQuestion='续约客户按销售 CRM 客户还是财务结算主体统计？'
+ const secondQuestion='跨月续约计入哪个经营月份？'
+ await ask('q1',firstQuestion,'BUSINESS')
+ await ask('q2',secondQuestion,'BUSINESS')
+ await ask('technical','专业证据不能展示给业务角色','DATA_BP')
+ const workspace=await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)
+ const sessionId=await seedSession(scaffold,await readFile(sessionSeed,'utf8'),'session-b4421b66-252e-44c0-80ed-6e320abeba25')
+ await workspace.attachSession(sessionId)
+ await gateway.bindDemandSession(bp,{demandId:id,sessionId})
+ const authority=installDataOSAuthority(scaffold.ctx,{path,authorizeProductMetadata:authorizeFixtureProductMetadata})
+ type GatewayPeer=Parameters<typeof scaffold.ctx.typertGateway.stream>[0]['peer']
+ const marker=randomUUID(),cookie='dataos_business_e2e',expiresAt=Date.now()+300_000
+ const bindings=new Map<GatewayPeer,()=>void>()
+ let revoked=false
+ const revoke=()=>{revoked=true;for(const dispose of bindings.values())dispose();bindings.clear()}
+ const offUpgrade=scaffold.ctx.on('webserver/upgrade',async(request,_socket,_head,peer,next)=>{
+  if(request.url?.split('?')[0]==='/api/remote.mux'&&peer&&!revoked&&!peer.signal.aborted&&Date.now()<expiresAt){
+   const matches=(request.headers.cookie??'').split(';').map(part=>part.trim()).filter(part=>part.startsWith(cookie+'='))
+   if(matches.length===1&&matches[0]===cookie+'='+marker&&!bindings.has(peer)){
+    bindings.set(peer,authority.bind(peer,business,expiresAt))
+    peer.signal.addEventListener('abort',()=>bindings.delete(peer),{once:true})
+   }
+  }
+  await next()
+ })
+ onTestFinished(()=>{offUpgrade();revoke()})
+ const entryId=await scaffold.ctx.loader.create({name:'@deepseek-ai/dsh-dataos'})
+ await scaffold.ctx.loader.await()
+ expect(scaffold.ctx.loader.resolve(entryId).fiber?.state).toBe(2)
+ const browser=await chromium.launch()
+ try{
+  const page=await newEnglishPage(browser)
+  await page.context().addCookies([{name:cookie,value:marker,url:new URL(scaffold.baseUrl).origin,httpOnly:true,sameSite:'Strict'}])
+  await page.setViewportSize({width:1440,height:900})
+  const console=watchConsole(page)
+  const capture=async(stage:string)=>{
+   const dir=process.env.DATAOS_WEB_EVIDENCE_DIR
+   if(dir){await mkdir(dir,{recursive:true});await page.screenshot({path:join(dir,stage+'.png'),animations:'disabled'})}
+  }
+  try{
+   await page.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
+   const launcher=page.getByRole('navigation',{name:'Global panels'}).getByRole('button',{name:'我的工作',exact:true})
+   await launcher.waitFor({timeout:30_000})
+   await launcher.click()
+   const inbox=page.getByRole('region',{name:'业务待确认工作'})
+   await inbox.getByText(firstQuestion,{exact:true}).waitFor({timeout:30_000})
+   expect(await inbox.getByText(secondQuestion,{exact:true}).count()).toBe(1)
+   expect(await page.getByRole('region',{name:'项目工作空间'}).count()).toBe(0)
+   expect(await page.getByText('专业证据不能展示给业务角色',{exact:true}).count()).toBe(0)
+   await capture('05-business-inbox-1440')
+   const first=inbox.locator('article').filter({hasText:firstQuestion})
+   await first.getByRole('button',{name:'回答问题'}).click()
+   await first.getByRole('textbox',{name:'你的答复'}).fill('按销售 CRM 客户统计')
+   const submit=first.getByRole('button',{name:'提交答复'})
+   await expect.poll(async()=>{const r=await submit.boundingBox(),v=page.viewportSize();return !!r&&!!v&&r.y>=0&&r.y+r.height<=v.height&&r.x>=0&&r.x+r.width<=v.width}).toBe(true)
+   await capture('05a-business-answer-1440')
+   await submit.click()
+   await inbox.getByText('答复已提交，等待 AI 继续处理',{exact:true}).waitFor({timeout:20_000})
+   await expect.poll(()=>inbox.getByText(firstQuestion,{exact:true}).count()).toBe(0)
+   expect((await gateway.getCollaboration(business,{requestId:'q1'})).status).toBe('ANSWERED')
+   expect((await gateway.loadDemandState(bp,{demandId:id})).issues).toEqual(expect.arrayContaining([expect.objectContaining({id:'q1',status:'INVESTIGATING'})]))
+   expect(await gateway.pendingResumeEvents(bp,{demandId:id})).toHaveLength(1)
+   await inbox.getByText(secondQuestion,{exact:true}).waitFor()
+   const second=inbox.locator('article').filter({hasText:secondQuestion})
+   await second.getByRole('button',{name:'回答问题'}).click()
+   await second.getByRole('textbox',{name:'你的答复'}).fill('按签署月份')
+   const revised=await gateway.getDemand(bp,{demandId:id})
+   intent=await gateway.saveIntentDraft(bp,{demandId:id,expectedRevision:revised.revision,commandId:'business-intent-2',idempotencyKey:'business-intent-2',intent:{goal:'修订续约范围',consumptionRequirements:[{scenario:'经营分析'}]}})
+   await second.getByRole('button',{name:'提交答复'}).click()
+   await inbox.getByText('未确认提交结果，可原样重试或刷新',{exact:true}).waitFor({timeout:20_000})
+   expect((await gateway.getCollaboration(business,{requestId:'q2'})).status).toBe('OPEN')
+   const finalQuestion='新口径是否排除已取消合同？'
+   await ask('q3',finalQuestion,'BUSINESS')
+   await inbox.getByRole('button',{name:'刷新问题'}).click()
+   await inbox.getByText(finalQuestion,{exact:true}).waitFor({timeout:20_000})
+   expect(await inbox.getByText(secondQuestion,{exact:true}).count()).toBe(0)
+   await page.setViewportSize({width:960,height:720})
+   await inbox.getByRole('button',{name:'回答问题'}).click()
+   await inbox.getByRole('textbox',{name:'你的答复'}).fill('待撤回草稿')
+   await capture('05b-business-narrow-960')
+   expect(bindings.size).toBeGreaterThan(0)
+   revoke()
+   await inbox.getByText('业务待确认清单不可用，请刷新或检查项目权限',{exact:true}).waitFor({timeout:20_000})
+   expect(await inbox.getByText(finalQuestion,{exact:true}).count()).toBe(0)
+   expect(await inbox.getByRole('textbox',{name:'你的答复'}).count()).toBe(0)
+   expect(await page.getByRole('region',{name:'项目工作空间'}).count()).toBe(0)
+   await capture('05c-business-withdrawn-960')
+   expect(console.pageErrors).toEqual([])
+   expect(console.warnings).toEqual([])
+  }catch(error){await saveFailureShot(page,'dataos-business-work');throw error}
+ }finally{await browser.close()}
+},120_000)
