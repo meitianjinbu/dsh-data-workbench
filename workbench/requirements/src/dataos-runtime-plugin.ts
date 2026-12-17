@@ -2,10 +2,13 @@
  * and ACL-enforcing connectors; nothing here authorizes a browser or model. */
 import type {Context} from '@deepseek-ai/cordis'
 import type {Agent} from '@deepseek-ai/dsh-agent'
+import type {SessionId} from '@deepseek-ai/dsh-session'
+import {brandString} from '@deepseek-ai/dsh-brand'
 import {installDataOSAuthority,type HostOptions} from './dataos-host-plugin.ts'
 import DataOSRemote from './dataos-remote.ts'
 import {installDataOSScopedExecution} from './dataos-scoped-execution.ts'
 import {createManagedAgentGrants,type ManagedAgentPolicy} from './dataos-managed-grants.ts'
+import {createDataOSDemandRestoration,type DemandRestorePolicy} from './dataos-demand-restoration.ts'
 import type {AnalysisConnector} from './analysis-tool.ts'
 
 export interface DataOSRuntimeOptions {
@@ -13,6 +16,8 @@ export interface DataOSRuntimeOptions {
  readonly connector:AnalysisConnector
  /** Verify exact tenant, BP assignment, project, demand, expiry and revocation. */
  readonly authorizeAgent:ManagedAgentPolicy<Agent>
+ /** Optional verified preflight for explicit cold demand restoration. */
+ readonly authorizeRestore?:DemandRestorePolicy
 }
 
 /** Mount the native Remote, tool registry and scoped execution under one plugin
@@ -22,11 +27,18 @@ export async function installDataOSRuntime(ctx:Context,options:DataOSRuntimeOpti
  if(typeof options?.authorizeAgent!=='function'||typeof options?.connector?.search!=='function')throw Error('DATAOS_RUNTIME_POLICY_REQUIRED')
  const authority=installDataOSAuthority(ctx,options.host)
  const execution=await installDataOSScopedExecution(ctx,authority,options.connector)
- const managed=createManagedAgentGrants<Agent>(authority,options.authorizeAgent,agent=>ctx.agents.get(agent.id)===agent,execution.bindAgent)
- ctx.effect(()=>()=>managed.close(),'dataos: managed Agent grants')
+ const restoration=createDataOSDemandRestoration(authority,options.authorizeRestore,options.authorizeAgent,{
+  get:sessionId=>ctx.agents.get(brandString<SessionId>(sessionId)),
+  resume:(sessionId,signal,setup)=>ctx.agents.resume({
+   resumeSessionId:brandString<SessionId>(sessionId),signal,setup:(_agentCtx,agent)=>setup(agent),
+  }),
+ })
+ const managed=createManagedAgentGrants<Agent>(authority,restoration.authorizeAgent,agent=>ctx.agents.get(agent.id)===agent,execution.bindAgent)
+ ctx.effect(()=>()=>{restoration.close();return managed.close()},'dataos: managed Agent grants and restoration')
  ctx.on('agent/created',async({agent,source,signal})=>{
   // Only binding is awaited; awaiting recovery here would deadlock native creation.
-  await managed.refresh(agent,source,signal)
+  const result=await managed.refresh(agent,source,signal)
+  restoration.completeCreated(agent,source,result)
  })
  ctx.on('agent/disposed',({agent})=>{void managed.release(agent).catch(error=>ctx.logger.warn('DataOS Agent grant cleanup failed: '+String(error)))})
  await ctx.plugin(DataOSRemote)
@@ -36,6 +48,8 @@ export async function installDataOSRuntime(ctx:Context,options:DataOSRuntimeOpti
   refreshAgent:(agent:Agent,signal?:AbortSignal)=>managed.refresh(agent,'refresh',signal),
   releaseAgent:managed.release,
   retry:execution.retry,
+  /** Trusted deployment startup/dispatch path, never a Remote or model tool. */
+  restoreDemand:restoration.restore,
  }
 }
 
@@ -46,7 +60,7 @@ declare module '@deepseek-ai/cordis' {
 /** Construct a Loader/Cordis plugin with programmatic deployment dependencies.
  * Do not supply policy callbacks from untrusted wire or model inputs. */
 export function createDataOSRuntimePlugin(options:DataOSRuntimeOptions){
- return {name:'dataos-runtime',inject:['typert','agents','sessions','tools'],async apply(ctx:Context){
+ return {name:'dataos-runtime',inject:['typert','agents','sessions','tools',...(options.authorizeRestore?['sessionPersistence']:[])],async apply(ctx:Context){
   ctx.provide('dataosRuntime',await installDataOSRuntime(ctx,options))
  }}
 }

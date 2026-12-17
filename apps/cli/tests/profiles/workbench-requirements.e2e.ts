@@ -580,3 +580,36 @@ it.each(['active','revoked','managed'] as const)('N04 native committed business 
   expect(proof.calls).toEqual(['demand_load_state','intent_save_draft','issue_report','collaboration_request','demand_load_state','agreement_save_draft'])
  }finally{await rm(dir,{recursive:true,force:true})}
 },110000)
+
+it('N05 native managed cold restoration reauthorizes across processes and replays without duplicate analysis',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-cold-restore-'))
+ try{
+  const run=async(phase:'prepare'|'answer'|'restore'|'replay')=>{
+   const patch=join(dir,phase+'.patch.yml')
+   await writeFile(patch,JSON.stringify([
+    {insert:[{id:'workbench-requirement-diagnostics',name:subjectPlugin},{id:'workbench-mock-llm',name:agentMock}]},
+    phase==='prepare'?{id:'fixture-root-agent',config:{provider:'workbench-mock',model:'workbench-mock',cwd:dir}}:{id:'fixture-root-agent',disabled:true},
+   ]))
+   const {stdout,stderr}=await runLoaderSmoke({label:'workbench-cold-'+phase,cwd:dir,binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,'scoped-cold-'+phase],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{
+    DSH_HOME:join(dir,'.dsh'),DSH_AGENTS_HOME:join(dir,'.agents'),DSH_TELEMETRY_DISABLED:'1',
+    WORKBENCH_BP_AGENT:'1',WORKBENCH_SCOPED_COLLABORATION:'1',WORKBENCH_SCOPED_DB:join(dir,'requirements.db'),WORKBENCH_COLLAB_READY:join(dir,'ready.json'),
+   }})
+   expect(stdout+'\n'+stderr).not.toMatch(/typert-loader[^\n]*(?:failed to register|AggregateError|failed:|ERR_MODULE_NOT_FOUND)/i)
+   const prefix=phase==='prepare'?'WORKBENCH_COLD_PREPARE ':phase==='answer'?'WORKBENCH_COLD_ANSWER ':'WORKBENCH_COLD_RESTORED '
+   const line=stdout.split('\n').find(v=>v.startsWith(prefix))
+   expect(line).toBeDefined()
+   return JSON.parse(line!.slice(prefix.length))
+  }
+  const prepared=await run('prepare')
+  expect(prepared).toMatchObject({sessionId:expect.any(String),pending:0})
+  expect(await run('answer')).toMatchObject({answer:{status:'ANSWERED',authorized:false,requestId:'scoped-review'},pending:1,agents:0})
+  const restored=await run('restore')
+  expect(restored).toMatchObject({sessionId:prepared.sessionId,deniedBeforeLoad:true,deniedPublication:true,preflights:3,actualResumes:2,
+   recovered:{status:'settled',acknowledged:1},pendingAfter:0,resumeMarkers:1,replaying:false,
+   calls:['demand_load_state','intent_save_draft','issue_report','collaboration_request','demand_load_state','agreement_save_draft'],
+   draft:{revision:1,status:'DRAFT',authorized:false,components:[{specification:{scope:'Use Sales CRM accounts; exclude Finance billing entities.'}}]},
+  })
+  const replay=await run('replay')
+  expect(replay).toMatchObject({sessionId:prepared.sessionId,preflights:1,actualResumes:1,recovered:{status:'settled',acknowledged:0},pendingAfter:0,resumeMarkers:1,replaying:true,calls:restored.calls,draft:restored.draft})
+ }finally{await rm(dir,{recursive:true,force:true})}
+},400000)

@@ -16,14 +16,14 @@ export interface ManagedAgentGrant {
 export type ManagedAgentPolicy<A extends object>=(input:{agent:A;source:ManagedAgentSource;signal:AbortSignal})=>ManagedAgentGrant|null|Promise<ManagedAgentGrant|null>
 interface Binding {initial:Promise<ScopedWakeResult>;close():Promise<void>}
 interface Attempt {cancel:AbortController;ready:Promise<Binding|null>;stopping?:Promise<void>}
-type Result={status:'denied'}|{status:'granted';initial:Promise<ScopedWakeResult>}
+export type ManagedAgentResult={status:'denied'}|{status:'granted';initial:Promise<ScopedWakeResult>}
 
 /** Own one revocable grant per exact Agent instance. Policy denial is not
  * permission to infer a principal from the domain's persisted session binding. */
 export function createManagedAgentGrants<A extends object>(authority:DataOSAuthority,policy:ManagedAgentPolicy<A>,isLive:(agent:A)=>boolean,bindAgent:(agent:A,peer:Peer,demandId:string)=>Promise<Binding>){
  const attempts=new Map<A,Attempt>()
  let closed=false
- const deny=():Result=>({status:'denied'})
+ const deny=():ManagedAgentResult=>({status:'denied'})
  function stop(attempt:Attempt):Promise<void>{
   attempt.cancel.abort()
   return attempt.stopping??=attempt.ready.then(binding=>binding?.close(),()=>undefined)
@@ -33,7 +33,7 @@ export function createManagedAgentGrants<A extends object>(authority:DataOSAutho
   if(!attempt)return
   try{await stop(attempt)}finally{if(attempts.get(agent)===attempt)attempts.delete(agent)}
  }
- async function refresh(agent:A,source:ManagedAgentSource,initialization?:AbortSignal):Promise<Result>{
+ async function refresh(agent:A,source:ManagedAgentSource,initialization?:AbortSignal):Promise<ManagedAgentResult>{
   if(closed||!isLive(agent)||initialization?.aborted)return deny()
   const previous=attempts.get(agent)
   const cancel=new AbortController()

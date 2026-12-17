@@ -55,7 +55,7 @@ jobs:
       - name: Locked workspace installation
         run: pnpm install --frozen-lockfile
       - name: SQLite native consumption and candidate scope regression
-        run: node --test workbench/requirements/tests/native-consumption.test.mjs workbench/requirements/tests/sqlite-commands.test.mjs workbench/requirements/tests/sqlite-gateway.test.mjs workbench/requirements/tests/native-resume-receiver.test.mjs workbench/requirements/tests/resume-dispatch.test.mjs workbench/requirements/tests/scoped-resume.test.mjs workbench/requirements/tests/managed-agent-grants.test.mjs
+        run: node --test workbench/requirements/tests/native-consumption.test.mjs workbench/requirements/tests/sqlite-commands.test.mjs workbench/requirements/tests/sqlite-gateway.test.mjs workbench/requirements/tests/native-resume-receiver.test.mjs workbench/requirements/tests/resume-dispatch.test.mjs workbench/requirements/tests/scoped-resume.test.mjs workbench/requirements/tests/managed-agent-grants.test.mjs workbench/requirements/tests/demand-restoration.test.mjs
       - name: Build DSH artifacts
         run: pnpm run build:artifacts
       - name: Check DSH build
@@ -78,7 +78,7 @@ jobs:
             console.log("Verified all "+required.length+" required Host test files executed and passed");
           '
       - name: Native Agent investigation and persistent candidate journey
-        run: pnpm exec vitest run --config vitest.e2e.config.ts apps/cli/tests/profiles/workbench-requirements.e2e.ts -t 'N01 native Mock LLM discovers|N02 native scoped Agent|N03 native scoped Agent collaboration|N04 native committed business event' --retry=0
+        run: pnpm exec vitest run --config vitest.e2e.config.ts apps/cli/tests/profiles/workbench-requirements.e2e.ts -t 'N01 native Mock LLM discovers|N02 native scoped Agent|N03 native scoped Agent collaboration|N04 native committed business event|N05 native managed cold restoration' --retry=0
       - name: Install native browser test engine
         run: pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium
       - name: Native Web project and contract journey

@@ -92,7 +92,94 @@ async function candidateProbe(draft:unknown,mode:'save'|'reopen',sessionId?:stri
 }
 
 try {
-  if(phase==='scoped-agent-auto-active'||phase==='scoped-agent-auto-revoked'||phase==='scoped-agent-auto-managed'){
+  if(phase==='scoped-cold-prepare'||phase==='scoped-cold-answer'||phase==='scoped-cold-restore'||phase==='scoped-cold-replay'){
+    const path=process.env.WORKBENCH_SCOPED_DB,readyPath=process.env.WORKBENCH_COLLAB_READY
+    if(!path||!readyPath)throw Error('Missing cold restore fixture paths')
+    const preparing=phase==='scoped-cold-prepare',answering=phase==='scoped-cold-answer',replaying=phase==='scoped-cold-replay'
+    const saved=preparing?undefined:JSON.parse(await readFile(readyPath,'utf8')) as {sessionId:string;request:{requestId:string;subjectRevision:number;subjectHash:string}}
+    if(preparing)seedFixtureNativeProducts(path)
+    const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project']}
+    const demandId='local-demand'
+    const policySignal=new AbortController()
+    let selected:Agent|undefined,allowRestore=replaying,allowAgent=replaying
+    let preflights=0,actualResumes=0
+    const grant=()=>({principal:bp,demandId,expiresAt:Date.now()+120000,signal:policySignal.signal})
+    await ctx.plugin(createDataOSRuntimePlugin({
+      host:{path,authorizeProductMetadata:authorizeFixtureProductMetadata},connector:{async search(){return []}},
+      authorizeRestore:({demandId:requested,signal})=>{
+        signal.throwIfAborted();preflights++
+        return allowRestore&&requested===demandId?grant():null
+      },
+      authorizeAgent:({agent,source,signal})=>{
+        signal.throwIfAborted()
+        if(preparing&&agent===selected&&source==='refresh')return grant()
+        if(saved&&agent.session.id===saved.sessionId&&source==='resume'){
+          actualResumes++
+          return allowAgent?grant():null
+        }
+        return null
+      },
+    }))
+    const runtime=ctx.dataosRuntime,authority=runtime.authority,gateway=authority.gateway
+    const businessPeer={signal:new AbortController().signal},bpPeer={signal:new AbortController().signal}
+    authority.bind(businessPeer,{tenantId:'local-fixture',actorId:'local-business',roles:['BUSINESS'],projectIds:['local-project']},Date.now()+120000)
+    authority.bind(bpPeer,bp,Date.now()+120000)
+    const b=authority.lease(businessPeer)!,p=authority.lease(bpPeer)!
+    const pending=()=>gateway.pendingResumeEvents(p.context,{demandId})
+    try{
+      if(preparing){
+        await gateway.submitDemand(b.context,{demandId,projectId:'local-project',title:'Monthly renewal',commandId:'submit',idempotencyKey:'submit',intake:{message:'按月分析续约率，供 BI 使用',sourceRefs:[],attachments:[]}})
+        await gateway.advanceDemand(p.context,{demandId,next:'ANALYZING',expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
+        const agent=ctx.agents.list().find(a=>a.session.header.origin!=='subagent')
+        if(!agent)throw Error('Missing cold restore fixture Agent')
+        selected=agent
+        await gateway.bindDemandSession(p.context,{demandId,sessionId:agent.session.id})
+        const authorized=await runtime.refreshAgent(agent)
+        if(authorized.status!=='granted')throw Error('Initial managed authorization denied')
+        await authorized.initial
+        const turn=await runFixtureTurn(ctx,{task:'Investigate local-demand and request the unresolved business scope. Do not assume the answer.'})
+        const questions=await gateway.listBusinessQuestions(b.context)
+        const q=questions.items[0]
+        if(turn.sessionId!==agent.session.id||questions.items.length!==1||q?.requestId!=='scoped-review')throw Error('Missing durable collaboration')
+        if(await ctx.sessions.flush(agent.session)!==true)throw Error('Initial session not durable')
+        await writeFile(readyPath,JSON.stringify({sessionId:agent.session.id,request:{requestId:q.requestId,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash}}))
+        await runtime.releaseAgent(agent)
+        process.stdout.write('WORKBENCH_COLD_PREPARE '+JSON.stringify({sessionId:agent.session.id,pending:(await pending()).length})+'\n')
+      }else{
+        if(!saved||ctx.agents.list().length!==0)throw Error('Cold process must not launch an implicit root Agent')
+        if(answering){
+          const answer=await ctx.dataosAuthority.answerBusinessQuestion!(b.context,{...saved.request,answer:'Use Sales CRM accounts; exclude Finance billing entities.',commandId:'scoped-answer',idempotencyKey:'scoped-answer'},b.signal)
+          if(answer.status!=='ANSWERED'||(await pending()).length!==1||ctx.agents.list().length!==0)throw Error('Answer did not remain pending in cold process')
+          process.stdout.write('WORKBENCH_COLD_ANSWER '+JSON.stringify({answer,pending:1,agents:0})+'\n')
+        }else{
+          let deniedBeforeLoad=false,deniedPublication=false
+          if(!replaying){
+            const denied=await runtime.restoreDemand(demandId)
+            deniedBeforeLoad=denied.status==='denied'&&actualResumes===0&&ctx.agents.list().length===0&&(await pending()).length===1
+            allowRestore=true
+            try{await runtime.restoreDemand(demandId)}catch(error){
+              deniedPublication=String(error).includes('DATAOS_RESTORE_GRANT_DENIED')&&actualResumes===1
+            }
+            if(!deniedBeforeLoad||!deniedPublication||ctx.agents.list().length!==0||(await pending()).length!==1)throw Error('Denied cold restoration did not preserve pending work')
+            allowAgent=true
+          }
+          const restored=await runtime.restoreDemand(demandId)
+          if(restored.status!=='restored')throw Error('Native cold restore failed: '+restored.status)
+          try{
+            const recovered=await restored.initial
+            const agent=restored.agent
+            const draft=await gateway.getAgreementDraft(p.context,{demandId,revision:1})
+            const history=await agent.session.readEvents()
+            const resumeMarkers=history.filter(event=>event.type==='user/message'&&event.data.id?.startsWith('workbench-resume:')).length
+            const calls=history.filter(event=>event.type==='assistant/message').flatMap(event=>event.data.message.content).filter(block=>block.type==='tool-call').map(block=>block.name)
+            const pendingAfter=(await pending()).length
+            if(agent.session.id!==saved.sessionId||pendingAfter!==0||resumeMarkers!==1)throw Error('Cold restore failed exact session or idempotency')
+            process.stdout.write('WORKBENCH_COLD_RESTORED '+JSON.stringify({sessionId:agent.session.id,recovered,draft,deniedBeforeLoad,deniedPublication,preflights,actualResumes,pendingAfter,resumeMarkers,calls,replaying})+'\n')
+          }finally{await restored.close()}
+        }
+      }
+    }finally{policySignal.abort()}
+  }else if(phase==='scoped-agent-auto-active'||phase==='scoped-agent-auto-revoked'||phase==='scoped-agent-auto-managed'){
     const path=process.env.WORKBENCH_SCOPED_DB
     if(!path)throw Error('Missing scoped fixture path')
     seedFixtureNativeProducts(path)
