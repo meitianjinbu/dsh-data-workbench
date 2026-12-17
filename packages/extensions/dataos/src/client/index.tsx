@@ -10,7 +10,8 @@ import { DeclaredRelations } from './DeclaredRelations.tsx'
 import { NativeWorkspaceTools } from './NativeWorkspaceTools.tsx'
 import { ProductPortToolView } from './ProductPortToolView.tsx'
 import { DemandAnalysisPanel } from './DemandAnalysisPanel.tsx'
-import { MyWork, MyWorkIcon } from './MyWork.tsx'
+import { MyWork } from './MyWork.tsx'
+import { ProductNavigation,ProductLeading,homePanel,projectsPanel } from './ProductNavigation.tsx'
 import type {SubmitBusinessAnswer} from './BusinessQuestionPanel.tsx'
 import { DecisionWorkContext,WorkHeader,WorkScopeLine,useSessionWork,type FollowSessionWork } from './WorkScope.tsx'
 import { matchesWorkDemand } from './assigned-work.ts'
@@ -124,8 +125,16 @@ function registerWorkspace(ctx: Context): void {
   ctx.effect(()=>ctx.slots.inject('sidebar.right.pane.tab',()=>ctx.slots.register({name:'sidebar.right.pane.tab',key:analysisId},AnalysisBody)),'dataos: native demand analysis body')
   ctx.inject(['layout','uiWorkspace','uiSession.sessionStatus','slots'],(scope:Context)=>{
     scope.slots.inject('conversation.decision.context',()=>scope.slots.register({name:'conversation.decision.context',id:'dataos-decision-scope',order:10,inject:()=>({followSessionWork})},DecisionWorkContext))
-    scope.slots.inject('main',()=>scope.slots.register({name:'main',key:'dataos-my-work',inject:()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),returnToConversation:()=>scope.layout.selectPanel(null),followAssignedWork,followAnalysis,followBusinessQuestions,submitBusinessAnswer})},MyWork))
-    scope.slots.inject('sidebar.panellist',()=>scope.slots.register({name:'sidebar.panellist',id:'dataos-my-work',order:-100,label:()=> '我的工作'},MyWorkIcon))
+    const workProps=()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),followAssignedWork,followAnalysis,followBusinessQuestions,submitBusinessAnswer})
+    scope.slots.inject('main',()=>{
+      const dispose=scope.slots.register({name:'main',key:homePanel,inject:()=>({...workProps(),view:'home' as const})},MyWork)
+      // DataOS owns the initial product entry; native Session navigation remains explicit.
+      scope.layout.selectPanel(homePanel)
+      return dispose
+    })
+    scope.slots.inject('main',()=>scope.slots.register({name:'main',key:projectsPanel,inject:()=>({...workProps(),view:'projects' as const})},MyWork))
+    scope.slots.inject('sidebar',()=>scope.slots.register({name:'sidebar',priority:-100,inject:()=>({selectPanel:(panel:typeof homePanel)=>scope.layout.selectPanel(panel),toggleSidebar:()=>scope.layout.toggleSidebar(),followAssignedWork,followBusinessQuestions})},ProductNavigation))
+    scope.slots.inject('shell.leading',()=>scope.slots.register({name:'shell.leading',priority:-100,inject:()=>({toggleSidebar:()=>scope.layout.toggleSidebar()})},ProductLeading))
   })
   ctx.slots.inject('tool.call.toolview',()=>ctx.slots.register({
     name:'tool.call.toolview',key:'product_port_resolve',

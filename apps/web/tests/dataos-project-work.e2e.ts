@@ -15,8 +15,8 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 const manifest=fileURLToPath(new URL('../../../packages/extensions/dataos/package.json',import.meta.url))
 const sessionSeed=fileURLToPath(new URL('../../../snapshots/web/seeded-history/session.v3.jsonl',import.meta.url))
 const demandId='v5-browser-demand'
-const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project']}
-const business={tenantId:'local-fixture',actorId:'local-business',roles:['BUSINESS'],projectIds:['local-project']}
+const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project','second-project']}
+const business={tenantId:'local-fixture',actorId:'local-business',roles:['BUSINESS'],projectIds:['local-project','second-project']}
 const isRecord=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 
 /** Adapt one recorded closed turn, not a fabricated browser data provider. The exact tool
@@ -79,6 +79,10 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  await gateway.bindDemandSession(bp,{demandId,sessionId})
  const expectedWork={demandId,projectId:'local-project',title:'V5 月度续约率需求',sessionId}
  expect(await gateway.listAssignedWork(bp)).toMatchObject({status:'available',items:[expectedWork],hasMore:false})
+ // The separate authorized project proves that the shell does not default to renewal.
+ await gateway.submitDemand(business,{demandId:'v5-order-freshness',projectId:'second-project',title:'订单实时链路需求',commandId:'web-order-submit',idempotencyKey:'web-order-submit',intake:{message:'订单实时链路时效',sourceRefs:[],attachments:[]}})
+ await gateway.advanceDemand(bp,{demandId:'v5-order-freshness',next:'ANALYZING',expectedRevision:1,commandId:'web-order-claim',idempotencyKey:'web-order-claim'})
+ expect(await gateway.listAssignedWork(bp)).toMatchObject({status:'available',items:expect.arrayContaining([expectedWork,expect.objectContaining({demandId:'v5-order-freshness',projectId:'second-project'})]),hasMore:false})
  const authority=installDataOSAuthority(scaffold.ctx,{path,authorizeProductMetadata:authorizeFixtureProductMetadata})
  type GatewayPeer=Parameters<typeof scaffold.ctx.typertGateway.stream>[0]['peer']
  let pagePeer:GatewayPeer|undefined
@@ -127,8 +131,11 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
   const deniedPage=await newEnglishPage(browser)
   try{
    await deniedPage.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
-   const deniedLauncher=deniedPage.getByRole('navigation',{name:'Global panels'}).getByRole('button',{name:'我的工作',exact:true})
+   const deniedLauncher=deniedPage.getByRole('navigation',{name:'DataOS 工作台'}).getByRole('button',{name:'我的工作',exact:true})
    await deniedLauncher.waitFor({timeout:30_000})
+   await deniedPage.getByRole('main',{name:'DataOS 我的工作'}).waitFor({timeout:30_000})
+   expect(await deniedPage.getByRole('navigation',{name:'Global panels'}).count()).toBe(0)
+   expect(await deniedPage.getByRole('navigation',{name:'DataOS 工作台'}).getByRole('button',{name:'项目交付'}).count()).toBe(0)
    await deniedLauncher.click()
    const deniedWork=deniedPage.getByRole('region',{name:'项目工作空间'})
    await deniedWork.waitFor()
@@ -146,10 +153,13 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await page.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
    // The optional plugin must mount its own generated Client Remote. The
    // original #93/#94 red path was a missing namespace, not a slow locator.
-   const launcher=page.getByRole('navigation',{name:'Global panels'}).getByRole('button',{name:'我的工作',exact:true})
+   const launcher=page.getByRole('navigation',{name:'DataOS 工作台'}).getByRole('button',{name:'我的工作',exact:true})
    await launcher.waitFor({timeout:30_000})
    expect(console.warnings).toEqual([])
-   await launcher.click()
+   // The product home mounts without entering a DSH chat or clicking a plugin launcher.
+   await page.getByRole('main',{name:'DataOS 我的工作'}).waitFor({timeout:30_000})
+   expect(await page.getByRole('navigation',{name:'Global panels'}).count()).toBe(0)
+   expect(await page.getByRole('button',{name:'New Session',exact:true}).count()).toBe(0)
    const work=page.getByRole('region',{name:'项目工作空间'})
    await work.getByText('V5 月度续约率需求',{exact:true}).waitFor({timeout:30_000})
    const capture=async(stage:string)=>{
@@ -159,14 +169,33 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     await page.screenshot({path:join(dir,stage+'.png')})
    }
    await capture('01-my-work-1440')
+   const projectNav=page.getByRole('navigation',{name:'DataOS 工作台'}).getByRole('button',{name:'项目交付',exact:true})
+   await projectNav.click({timeout:30_000})
+   await page.getByRole('heading',{name:'项目目录',exact:true}).waitFor()
+   await work.getByRole('button',{name:'进入项目 local-project',exact:true}).waitFor({timeout:20_000})
+   expect(await work.getByText('V5 月度续约率需求',{exact:true}).count()).toBe(0)
+   await capture('01p-project-directory-1440')
+   await work.getByRole('button',{name:'进入项目 second-project',exact:true}).click()
+   await work.getByText('订单实时链路需求',{exact:true}).waitFor()
+   expect(await work.getByText('V5 月度续约率需求',{exact:true}).count()).toBe(0)
+   await capture('01q-order-project-1440')
+   await work.getByRole('button',{name:'所有项目',exact:true}).click()
+   await work.getByRole('button',{name:'进入项目 local-project',exact:true}).click()
+   await work.getByText('V5 月度续约率需求',{exact:true}).waitFor()
+   expect(await work.getByText('订单实时链路需求',{exact:true}).count()).toBe(0)
+   await launcher.click()
+   await work.getByText('V5 月度续约率需求',{exact:true}).waitFor({timeout:20_000})
    await work.getByRole('button',{name:'查看需求调查',exact:true}).click()
    const analysisHome=work.getByRole('region',{name:'需求分析工作区'})
    await analysisHome.getByText('月度客户续约业务目标',{exact:true}).waitFor({timeout:20_000})
    await analysisHome.getByText('客户与合同统计粒度如何对齐？',{exact:true}).waitFor()
    await analysisHome.getByText('Agent 状态不可用',{exact:true}).waitFor()
    await analysisHome.getByText('无待恢复事件',{exact:true}).waitFor()
+   expect(await page.locator('[data-dataos-carrier="investigation"]').count()).toBe(1)
+   expect(await work.getByRole('button',{name:'查看需求调查',exact:true}).count()).toBe(0)
+   expect(await page.locator('[data-conversation-scroll]:visible').count()).toBe(0)
    await capture('01c-native-demand-analysis-home')
-   const resumeAnalysis=analysisHome.getByRole('button',{name:'返回原生协作会话'})
+   const resumeAnalysis=analysisHome.getByRole('button',{name:'进入 AI 协作'})
    // At the 1440x900 baseline, the selected investigation's primary action
    // must be usable before scrolling the list or the details.
    await expect.poll(async()=>{const r=await resumeAnalysis.boundingBox(),v=page.viewportSize();return !!r&&!!v&&r.y>=0&&r.y+r.height<=v.height&&r.x>=0&&r.x+r.width<=v.width},{timeout:20_000}).toBe(true)
@@ -299,7 +328,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    if(dir){
     try{await mkdir(dir,{recursive:true});await page.screenshot({path:join(dir,'failure.png'),fullPage:true,timeout:5000})}catch(_captureFailed){/* retain original error */}
    }
-   const panels=await page.getByRole('navigation',{name:'Global panels'}).getByRole('button').all().then(async buttons=>Promise.all(buttons.map(button=>button.getAttribute('aria-label',{timeout:1000})))).catch(()=>[])
+   const panels=await page.getByRole('navigation',{name:'DataOS 工作台'}).getByRole('button').all().then(async buttons=>Promise.all(buttons.map(button=>button.getAttribute('aria-label',{timeout:1000})))).catch(()=>[])
    // Failure-only probes leave the normal browser journey and authority unchanged.
    const peer=muxPeer
    const diagnostics:Record<string,string|boolean>={pagePeerSeen:pagePeer!==undefined,muxPeerSeen:peer!==undefined,samePeer:peer!==undefined&&peer===pagePeer,pagePeerLive:pagePeer!==undefined&&!pagePeer.signal.aborted,muxPeerLive:peer!==undefined&&!peer.signal.aborted}
@@ -385,14 +414,17 @@ it('loads the business work surface through the native Remote, commits a scoped 
   }
   try{
    await page.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
-   const launcher=page.getByRole('navigation',{name:'Global panels'}).getByRole('button',{name:'我的工作',exact:true})
+   const launcher=page.getByRole('navigation',{name:'DataOS 工作台'}).getByRole('button',{name:'我的工作',exact:true})
    await launcher.waitFor({timeout:30_000})
+   await page.getByRole('main',{name:'DataOS 我的工作'}).waitFor({timeout:30_000})
    await launcher.click()
    const inbox=page.getByRole('region',{name:'业务待确认工作'})
    await inbox.getByText(firstQuestion,{exact:true}).waitFor({timeout:30_000})
    expect(await inbox.getByText(secondQuestion,{exact:true}).count()).toBe(1)
    expect(await page.getByRole('region',{name:'项目工作空间'}).count()).toBe(0)
    expect(await page.getByText('专业证据不能展示给业务角色',{exact:true}).count()).toBe(0)
+   expect(await page.getByRole('navigation',{name:'DataOS 工作台'}).getByRole('button',{name:'项目交付'}).count()).toBe(0)
+   expect(await page.getByRole('navigation',{name:'Global panels'}).count()).toBe(0)
    await capture('05-business-inbox-1440')
    const first=inbox.locator('article').filter({hasText:firstQuestion})
    await first.getByRole('button',{name:'回答问题'}).click()
@@ -414,7 +446,7 @@ it('loads the business work surface through the native Remote, commits a scoped 
     await bpPage.context().addCookies([{name:cookie,value:bpMarker,url:new URL(scaffold.baseUrl).origin,httpOnly:true,sameSite:'Strict'}])
     await bpPage.setViewportSize({width:1440,height:900})
     await bpPage.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
-    const bpLauncher=bpPage.getByRole('navigation',{name:'Global panels'}).getByRole('button',{name:'我的工作',exact:true})
+    const bpLauncher=bpPage.getByRole('navigation',{name:'DataOS 工作台'}).getByRole('button',{name:'我的工作',exact:true})
     await bpLauncher.waitFor({timeout:30_000});await bpLauncher.click()
     const roster=bpPage.getByRole('region',{name:'项目工作空间'})
     await roster.getByRole('button',{name:'查看需求调查',exact:true}).click({timeout:30_000})
