@@ -34,9 +34,13 @@ export function createScopedResumeRegistry<G extends Gateway>(authority:DataOSAu
   const principal=authority.principalForContext(pinned.context)
   if(!principal?.roles.includes('DATA_BP'))return deny()
   const execution=await resolveExecution({agent,signal:pinned.signal,demandId})
-  const same=(p:TrustedPrincipal|undefined)=>p?.tenantId===principal.tenantId&&p.actorId===principal.actorId&&p.roles.length===1&&p.roles[0]==='DATA_BP'&&p.projectIds?.length===1&&principal.projectIds?.includes(p.projectIds[0])
-  if(!execution||!same(execution.principal))return deny()
-  const projectId=execution.principal.projectIds![0]
+  const scopedProject=(p:TrustedPrincipal|undefined):string|undefined=>{
+   const projectId=p?.projectIds?.[0]
+   if(!p||p.tenantId!==principal.tenantId||p.actorId!==principal.actorId||p.roles.length!==1||p.roles[0]!=='DATA_BP'||p.projectIds?.length!==1||!projectId||!principal.projectIds?.includes(projectId))return undefined
+   return projectId
+  }
+  const projectId=scopedProject(execution?.principal)
+  if(!execution||!projectId)return deny()
   const scope={tenantId:principal.tenantId,projectId,demandId}
   const lease=authority.lease(peer,execution.signal)
   if(!lease)return deny()
@@ -49,7 +53,7 @@ export function createScopedResumeRegistry<G extends Gateway>(authority:DataOSAu
   const dispatch=createResumeDispatcher<unknown>({gateway,deliver:async(event,options)=>{
    if(event.demandId!==demandId||event.sessionId!==sessionId||!options.signal)return deny()
    const current=await resolveExecution({agent,signal:options.signal,demandId})
-   if(!current||!same(current.principal)||current.principal.projectIds![0]!==projectId)return deny()
+   if(!current||scopedProject(current.principal)!==projectId)return deny()
    current.signal.throwIfAborted()
    return deliver(event,{context:options.context,signal:current.signal,expectedAgent:agent})
   }})
