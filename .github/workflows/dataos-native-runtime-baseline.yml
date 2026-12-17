@@ -55,7 +55,7 @@ jobs:
       - name: Locked workspace installation
         run: pnpm install --frozen-lockfile
       - name: SQLite native consumption and candidate scope regression
-        run: node --test workbench/requirements/tests/native-consumption.test.mjs workbench/requirements/tests/sqlite-commands.test.mjs workbench/requirements/tests/sqlite-gateway.test.mjs workbench/requirements/tests/native-resume-receiver.test.mjs workbench/requirements/tests/resume-dispatch.test.mjs workbench/requirements/tests/scoped-resume.test.mjs
+        run: node --test workbench/requirements/tests/native-consumption.test.mjs workbench/requirements/tests/sqlite-commands.test.mjs workbench/requirements/tests/sqlite-gateway.test.mjs workbench/requirements/tests/native-resume-receiver.test.mjs workbench/requirements/tests/resume-dispatch.test.mjs workbench/requirements/tests/scoped-resume.test.mjs workbench/requirements/tests/managed-agent-grants.test.mjs
       - name: Build DSH artifacts
         run: pnpm run build:artifacts
       - name: Check DSH build

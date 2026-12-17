@@ -559,7 +559,7 @@ it('N03 native scoped Agent collaboration survives a revoked grant and resumes f
  }finally{await rm(dir,{recursive:true,force:true})}
 },110000)
 
-it.each(['active','revoked'] as const)('N04 native committed business event resumes exact Agent (%s)',async(mode)=>{
+it.each(['active','revoked','managed'] as const)('N04 native committed business event resumes exact Agent (%s)',async(mode)=>{
  const dir=await mkdtemp(join(tmpdir(),'workbench-scoped-auto-'))
  try{
   const patch=join(dir,'scoped.patch.yml')
@@ -576,6 +576,7 @@ it.each(['active','revoked'] as const)('N04 native committed business event resu
    sessionId:expect.any(String)
   })
   if(mode==='revoked')expect(proof.pendingWithoutGrant).toBe(1)
+  if(mode==='managed')expect(proof).toMatchObject({browserDisconnected:true,managedPolicyChecked:true})
   expect(proof.calls).toEqual(['demand_load_state','intent_save_draft','issue_report','collaboration_request','demand_load_state','agreement_save_draft'])
  }finally{await rm(dir,{recursive:true,force:true})}
 },110000)

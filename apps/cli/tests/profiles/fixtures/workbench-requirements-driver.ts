@@ -5,6 +5,8 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import {createSqliteReviewGateway} from '../../../../../workbench/requirements/src/sqlite-gateway.mjs'
 import {installDataOSAuthority} from '../../../../../workbench/requirements/src/dataos-host-plugin.ts'
+import type {Agent} from '@deepseek-ai/dsh-agent'
+import {createDataOSRuntimePlugin} from '../../../../../workbench/requirements/src/dataos-runtime-plugin.ts'
 import {installDataOSScopedExecution} from '../../../../../workbench/requirements/src/dataos-scoped-execution.ts'
 import {createDataOSAuthority} from '../../../../../workbench/requirements/src/dataos-authority.ts'
 import {createScopedAgentAnalysis} from '../../../../../workbench/requirements/src/dataos-scoped-agent-analysis.ts'
@@ -90,18 +92,33 @@ async function candidateProbe(draft:unknown,mode:'save'|'reopen',sessionId?:stri
 }
 
 try {
-  if(phase==='scoped-agent-auto-active'||phase==='scoped-agent-auto-revoked'){
+  if(phase==='scoped-agent-auto-active'||phase==='scoped-agent-auto-revoked'||phase==='scoped-agent-auto-managed'){
     const path=process.env.WORKBENCH_SCOPED_DB
     if(!path)throw Error('Missing scoped fixture path')
     seedFixtureNativeProducts(path)
-    const authority=installDataOSAuthority(ctx,{path,authorizeProductMetadata:authorizeFixtureProductMetadata})
+    const mode=phase==='scoped-agent-auto-managed'?'managed':phase==='scoped-agent-auto-revoked'?'revoked':'active'
+    const options={path,authorizeProductMetadata:authorizeFixtureProductMetadata}
+    const policySignal=new AbortController()
+    let selectedAgent:Agent|undefined,managedPolicyChecked=false
+    const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project']}
+    if(mode==='managed'){
+      await ctx.plugin(createDataOSRuntimePlugin({host:options,connector:{async search(){return []}},authorizeAgent:({agent,signal})=>{
+        signal.throwIfAborted()
+        if(agent!==selectedAgent)return null
+        managedPolicyChecked=true
+        return {principal:bp,demandId:'local-demand',expiresAt:Date.now()+120000,signal:policySignal.signal}
+      }}))
+    }
+    const runtime=mode==='managed'?ctx.dataosRuntime:undefined
+    if(mode==='managed'&&!runtime)throw Error('Managed runtime plugin not mounted')
+    const authority=runtime?.authority??installDataOSAuthority(ctx,options)
     const gateway=authority.gateway
     const businessPeer={signal:new AbortController().signal},bpPeer={signal:new AbortController().signal}
     authority.bind(businessPeer,{tenantId:'local-fixture',actorId:'local-business',roles:['BUSINESS'],projectIds:['local-project']},Date.now()+120000)
-    authority.bind(bpPeer,{tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project']},Date.now()+120000)
+    authority.bind(bpPeer,bp,Date.now()+120000)
     const b=authority.lease(businessPeer)!,p=authority.lease(bpPeer)!
     const demandId='local-demand'
-    const execution=await installDataOSScopedExecution(ctx,authority,{async search(){return []}})
+    const execution=runtime?undefined:await installDataOSScopedExecution(ctx,authority,{async search(){return []}})
     await gateway.submitDemand(b.context,{demandId,projectId:'local-project',title:'Monthly renewal',commandId:'submit',idempotencyKey:'submit',intake:{message:'按月分析续约率，供 BI 使用',sourceRefs:[],attachments:[]}})
     await gateway.advanceDemand(p.context,{demandId,next:'ANALYZING',expectedRevision:1,commandId:'claim',idempotencyKey:'claim'})
     const deadline=Date.now()+15000
@@ -110,7 +127,20 @@ try {
     if(!agent)throw Error('Missing live scoped fixture Agent')
     await agent.whenIdle()
     await gateway.bindDemandSession(p.context,{demandId,sessionId:agent.session.id})
-    let binding=await execution.bindAgent(agent,bpPeer,demandId)
+    const liveAgent=agent
+    selectedAgent=liveAgent
+    const bind=async()=>{
+      if(runtime){
+        const grant=await runtime.refreshAgent(liveAgent)
+        if(grant.status!=='granted')throw Error('Managed BP grant denied')
+        return {initial:grant.initial,close:()=>runtime.releaseAgent(liveAgent)}
+      }
+      return execution!.bindAgent(liveAgent,bpPeer,demandId)
+    }
+    const browser=new AbortController(),browserPeer={signal:browser.signal}
+    authority.bind(browserPeer,bp,Date.now()+120000)
+    const browserLease=authority.lease(browserPeer)!
+    let binding=await bind()
     try{
       const initial=await binding.initial
       if(initial.status!=='settled'||initial.acknowledged!==0)throw Error('Unexpected startup state')
@@ -118,8 +148,8 @@ try {
       const before=await gateway.listBusinessQuestions(b.context)
       const q=before.items[0]
       if(turn.sessionId!==agent.session.id||before.items.length!==1||q?.requestId!=='scoped-review')throw Error('Missing current business request')
-      const mode=phase==='scoped-agent-auto-revoked'?'revoked':'active'
       if(mode==='revoked')await binding.close()
+      if(mode==='managed')browser.abort()
       const command={requestId:q.requestId,subjectRevision:q.subjectRevision,subjectHash:q.subjectHash,answer:'Use Sales CRM accounts; exclude Finance billing entities.',commandId:'scoped-answer',idempotencyKey:'scoped-answer'}
       // Actual Host Remote authority entry; no direct gateway answer/manual wake.
       const answer=await ctx.dataosAuthority.answerBusinessQuestion!(b.context,command,b.signal)
@@ -129,7 +159,7 @@ try {
       if(mode==='revoked'){
         pendingWithoutGrant=(await pending()).length
         if(pendingWithoutGrant!==1)throw Error('Missing pending item without Agent grant')
-        binding=await execution.bindAgent(agent,bpPeer,demandId)
+        binding=await bind()
         const recovered=await binding.initial
         if(recovered.status!=='settled'||recovered.acknowledged!==1)throw Error('Startup did not recover committed answer')
       }else{
@@ -143,8 +173,8 @@ try {
       const resumeMarkers=history.filter(event=>event.type==='user/message'&&event.data.id?.startsWith('workbench-resume:')).length
       const calls=history.filter(event=>event.type==='assistant/message').flatMap(event=>event.data.message.content).filter(block=>block.type==='tool-call').map(block=>block.name)
       const after=await gateway.listBusinessQuestions(b.context)
-      process.stdout.write('WORKBENCH_SCOPED_AUTO '+JSON.stringify({mode,answer,pendingWithoutGrant,pendingAfter,draft,resumeMarkers,calls,before,after,sessionId:agent.session.id})+'\n')
-    }finally{await binding.close()}
+      process.stdout.write('WORKBENCH_SCOPED_AUTO '+JSON.stringify({mode,answer,pendingWithoutGrant,pendingAfter,draft,resumeMarkers,calls,before,after,sessionId:agent.session.id,browserDisconnected:browserLease.signal.aborted,managedPolicyChecked})+'\n')
+    }finally{browser.abort();policySignal.abort();await binding.close()}
   }else if(phase==='scoped-agent-product-reuse'||phase==='scoped-agent-collaboration'){
     // Explicit trusted test composition; no legacy LOCAL_FIXTURE principal or
     // browser-provided actor/session fields. Use the actual root Agent object.
