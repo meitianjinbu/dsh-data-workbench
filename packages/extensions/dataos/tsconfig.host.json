@@ -9,6 +9,7 @@
     "src/index.ts",
     "src/types.ts",
     "src/analysis-snapshot.ts",
+    "src/delivery-snapshot.ts",
     "src/business-questions.ts"
   ],
   "references": [

@@ -66,3 +66,21 @@
 @media(max-width:900px){.deliveryStages{grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr))}.deliveryEvidence{grid-template-columns:minmax(0,1fr)}}
 
 .deliveryComponentMeta{display:block;margin-top:3px}
+
+/* A product-owned DockKit work area. No native Session or conversation geometry. */
+.evidenceMode{display:flex;justify-content:flex-end}
+.evidenceDesk{min-width:0;display:grid;gap:8px}
+.evidenceDeskTools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.evidenceDeskTools button{background:#fff;color:#315cd5;border:1px solid #d5e0f5;border-radius:7px;font:inherit;font-size:13px;padding:6px 10px;cursor:pointer}
+.evidenceDeskTools button:disabled{color:#7d8a9c;border-color:#e1e7ef;cursor:default}
+.evidenceDeskTools button:focus-visible{outline:2px solid #315cd5;outline-offset:2px}
+.evidenceDeskState{margin-left:auto;color:#68778c;font-size:12px}
+.evidenceDockSurface{display:flex;position:relative;border:1px solid #d5e0f5;border-radius:8px;min-width:0;height:340px;background:#fff}
+.evidenceDockBody{height:100%;min-height:0;min-width:0;overflow:auto;box-sizing:border-box;padding:12px;background:#f5f7fa;color:#182337;overflow-wrap:anywhere}
+.evidenceDockBody>section{display:grid;align-content:start;gap:10px;min-width:0}
+.evidenceDockBody header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px}
+.evidenceDockBody small{color:#68778c;font-size:12px}
+.evidenceDockBody p{margin:0;color:#68778c}
+
+.evidenceMenuItem{display:block;width:100%;border:0;border-radius:5px;background:transparent;color:inherit;padding:7px 10px;text-align:left;font:inherit;cursor:pointer}
+.evidenceMenuItem:hover,.evidenceMenuItem:focus-visible{background:#edf2ff;color:#315cd5;outline:none}

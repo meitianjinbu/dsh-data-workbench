@@ -9,6 +9,7 @@
     "src/client",
     "src/types.ts",
     "src/analysis-snapshot.ts",
+    "src/delivery-snapshot.ts",
     "src/business-questions.ts"
   ],
   "references": [
@@ -29,6 +30,9 @@
     },
     {
       "path": "../../client/ui-renderer"
+    },
+    {
+      "path": "../../client/ui-dockkit"
     },
     {
       "path": "../../client/ui-sidebar-browser/tsconfig.client.json"

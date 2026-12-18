@@ -9,7 +9,7 @@ import type {WorkFollower,FollowDemandAnalysis} from './authorized-work-stream.t
 import {projectDirectory,workInProject,exactFocusWork,type WorkTarget} from './workbench-projection.ts'
 import css from './Workbench.module.css'
 export type FollowAssignedWork=WorkFollower
-const statusLabels:Record<string,string>={SUBMITTED:'已提交',ANALYZING:'需求分析',READY_FOR_REVIEW:'待审阅',FULFILLED:'已交付',BASELINED:'已基线化'}
+const statusLabels:Record<string,string>={SUBMITTED:'已提交',ANALYZING:'需求分析',READY_FOR_REVIEW:'待审阅',FULFILLED:'已交付',BASELINED:'已冻结基线',HANDED_OFF:'交付阶段',CLOSED:'已关闭'}
 export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention,attentionOrder,followAnalysis,followDemandAnalysis,view='home',focusTarget,onCloseFocus,onOpenInvestigation,initialProject=''}:{
  follow:FollowAssignedWork;sessionAvailable:(id:string)=>boolean;openSession:(id:string)=>void;attention:(id:string)=>AttentionPresentation|undefined;attentionOrder:readonly string[];followAnalysis?:FollowSessionWork;followDemandAnalysis?:FollowDemandAnalysis;view?:'home'|'projects';focusTarget?:WorkTarget;onCloseFocus?:()=>void;onOpenInvestigation?:(work:AssignedWork)=>void;initialProject?:string
 }){
@@ -71,7 +71,6 @@ export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention
  }
  return <section aria-label="项目工作空间" className={css.workList}>
   {selectedWork&&followAnalysis?<div data-dataos-carrier="investigation" className={css.workList}>
-   <div className={css.focusLine}>项目 {selectedWork.projectId} / 需求调查</div>
    <DemandAnalysisPanel primary key={JSON.stringify([selectedWork.projectId,selectedWork.demandId,selectedWork.sessionId])} work={selectedWork} follow={followAnalysis} {...(followDemandAnalysis?{followDemand:followDemandAnalysis}:{})} onClose={()=>{if(onCloseFocus)onCloseFocus();else setSelected(undefined)}} {...(selectedWork.sessionId&&sessionAvailable(selectedWork.sessionId)?{onResume:()=>void resume(selectedWork),resumeBusy:!!opening}:{})}/>
   </div>:focusTarget?<div className={css.panel}><p role="status">{frame===undefined?'正在重新核对需求工作权限…':'当前需求授权或执行会话绑定已变化，无法恢复工作区。'}</p><Button size="sm" variant="outline" onClick={onCloseFocus}>返回工作清单</Button></div>:<div className={css.panel} data-dataos-carrier="collection">
    <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,flexWrap:'wrap',marginBottom:16}}><div><h2 style={{margin:0,fontSize:18}}>{view==='projects'?'项目目录':'项目工作'}</h2>{frame?.status==='available'&&<small>{view==='projects'?'选择项目后进入对应工作情境':'当前分配给你的需求 · 数据 BP'}</small>}</div><Button size="sm" variant="outline" disabled={!!opening} onClick={()=>{live.current=undefined;setFrame(undefined);setRefresh(v=>v+1)}}>刷新工作</Button></header>
