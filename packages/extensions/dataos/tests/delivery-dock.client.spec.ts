@@ -9,6 +9,7 @@ describe('domain evidence dock intents',()=>{
   const id=openEvidence(dock,scope,'handoff')
   expect(openEvidence(dock,scope,'handoff')).toBe(id)
   const tab=dock.getSnapshot().state.tabs[id]
+  if(!tab)throw new Error("DockKit did not retain the opened evidence tab")
   expect(evidenceKind(scope,tab)).toBe('handoff')
   expect(evidenceKind({...scope,revision:10},tab)).toBeUndefined()
   expect(evidenceKind({...scope,projectId:'other'},tab)).toBeUndefined()
