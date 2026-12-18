@@ -8,6 +8,7 @@ on:
       - '.github/workflows/dataos-upstream-editor-probe.yml'
       - 'packages/extensions/dataos/src/client/editor-intake.ts'
       - 'packages/extensions/dataos/src/client/contract-view.ts'
+      - 'packages/extensions/dataos/src/delivery-snapshot.ts'
 permissions:
   contents: read
 jobs:
@@ -41,6 +42,10 @@ jobs:
           cp workbench/ux-spike/editor-integration/child.html upstream-editor/dataos-editor-child.html
           mkdir -p upstream-editor/src/dataos-integration
           cp packages/extensions/dataos/src/client/{editor-intake,contract-view}.ts upstream-editor/src/dataos-integration/
+          # The shared wire decoder is a runtime dependency of contract-view.
+          # Preserve its original relative location rather than maintaining a copy.
+          cp packages/extensions/dataos/src/delivery-snapshot.ts upstream-editor/src/delivery-snapshot.ts
+          test -s upstream-editor/src/delivery-snapshot.ts
           cp workbench/requirements/standards/odcs/3.2.0/schema.json upstream-editor/public/dataos-odcs-schema.json
       - name: Exercise actual upstream editor in browser
         working-directory: upstream-editor
