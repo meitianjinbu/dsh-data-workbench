@@ -9,6 +9,7 @@
     "src/client",
     "src/types.ts",
     "src/analysis-snapshot.ts",
+    "src/contract-catalog.ts",
     "src/delivery-snapshot.ts",
     "src/business-questions.ts"
   ],
