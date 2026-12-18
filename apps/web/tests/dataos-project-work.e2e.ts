@@ -48,7 +48,13 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  onTestFinished(()=>scaffold.close())
  const path=join(scaffold.harnessHome,'dataos-browser.sqlite')
  seedFixtureNativeProducts(path)
- const gateway=createSqliteReviewGateway({path,authenticate:actor=>actor===bp?bp:actor===business?business:null,authorizeProductMetadata:authorizeFixtureProductMetadata})
+ const gateway=createSqliteReviewGateway({path,authenticate:actor=>actor===bp?bp:actor===business?business:null,authorizeProductMetadata:authorizeFixtureProductMetadata,
+  // Fixture-only policy callbacks; the Web surface receives persisted evidence, never these grants.
+  authorizeBaseline:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,authorizationId:'web-baseline-fixture'}),
+  authorizeHandoff:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'web-handoff-fixture',ownerRole:'BI_OWNER'}),
+  verifyConsumption:({subjectHash})=>({subjectHash,independent:true,sourcesCurrent:true,evidenceRef:'web-independent-check',keys:['date'],expected:[{date:'2026-12-01',lag:5}],actual:[{date:'2026-12-02',lag:5}],componentResults:[{componentId:'order_metric',status:'PASS'},{componentId:'order_dashboard',status:'PASS'}]}),
+  assessImpact:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,evidenceRef:'web-order-impact',impacts:[{componentId:'order_dashboard',reason:'时效统计窗口不一致'}]})
+ })
  onTestFinished(()=>gateway.close())
  await gateway.submitDemand(business,{demandId,projectId:'local-project',title:'V5 月度续约率需求',commandId:'web-submit',idempotencyKey:'web-submit',intake:{message:'按月分析续约率',sourceRefs:[],attachments:[]}})
  await gateway.advanceDemand(bp,{demandId,next:'ANALYZING',expectedRevision:1,commandId:'web-claim',idempotencyKey:'web-claim'})
@@ -83,7 +89,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  await gateway.submitDemand(business,{demandId:'v5-order-freshness',projectId:'second-project',title:'订单实时链路需求',commandId:'web-order-submit',idempotencyKey:'web-order-submit',intake:{message:'订单实时链路时效',sourceRefs:[],attachments:[]}})
  await gateway.advanceDemand(bp,{demandId:'v5-order-freshness',next:'ANALYZING',expectedRevision:1,commandId:'web-order-claim',idempotencyKey:'web-order-claim'})
  const orderDemand=await gateway.getDemand(bp,{demandId:'v5-order-freshness'})
- await gateway.saveIntentDraft(bp,{demandId:'v5-order-freshness',expectedRevision:orderDemand.revision,commandId:'web-order-intent',idempotencyKey:'web-order-intent',intent:{goal:'监控订单数据到达时效',consumptionRequirements:[{scenario:'实时经营看板'}]}})
+ const orderIntent=await gateway.saveIntentDraft(bp,{demandId:'v5-order-freshness',expectedRevision:orderDemand.revision,commandId:'web-order-intent',idempotencyKey:'web-order-intent',intent:{goal:'监控订单数据到达时效',consumptionRequirements:[{scenario:'实时经营看板'}]}})
  const bothProjects=await gateway.listAssignedWork(bp)
  expect(bothProjects).toMatchObject({status:'available',items:expect.arrayContaining([expect.objectContaining(expectedWork),expect.objectContaining({demandId:'v5-order-freshness',projectId:'second-project'})]),hasMore:false})
  expect(bothProjects.items).toHaveLength(2)
@@ -191,6 +197,40 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    expect(await page.locator('[data-conversation-scroll]:visible').count()).toBe(0)
    expect(await work.getByText('月度客户续约业务目标',{exact:true}).count()).toBe(0)
    await capture('01s-unbound-order-investigation-1440')
+   // Advance the isolated order demand through actual SQLite commands while its
+   // independent work surface is open. Refresh must retrieve the new evidence,
+   // not a client-side simulation or an Agent Session.
+   const orderCommand=(suffix:string)=>({demandId:'v5-order-freshness',commandId:'web-order-'+suffix,idempotencyKey:'web-order-'+suffix})
+   await gateway.saveAgreementDraft(bp,{...orderCommand('draft'),expectedRevision:3,intentRevision:1,intentHash:orderIntent.contentHash,components:[{id:'order_metric',type:'METRIC',action:'REUSE',workScope:'NONE',specification:{name:'订单到达时效'}},{id:'order_dashboard',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{name:'实时订单看板'}}]})
+   await gateway.advanceDemand(bp,{...orderCommand('review'),expectedRevision:4,next:'READY_FOR_REVIEW'})
+   const ready=await gateway.prepareAgreementBaseline(bp,{demandId:'v5-order-freshness',draftRevision:1})
+   const baseline=await gateway.baselineAgreement(bp,{...orderCommand('baseline'),expectedRevision:5,draftRevision:1,subjectHash:ready.subjectHash})
+   await gateway.handoffComponent(bp,{...orderCommand('handoff-dashboard'),expectedRevision:6,agreementHash:baseline.contentHash,componentId:'order_dashboard'})
+   await gateway.handoffComponent(bp,{...orderCommand('handoff-metric'),expectedRevision:7,agreementHash:baseline.contentHash,componentId:'order_metric'})
+   const verification=await gateway.recordConsumptionVerification(bp,{...orderCommand('verify'),expectedRevision:8,agreementHash:baseline.contentHash})
+   expect(verification.consumptionStatus).toBe('FAIL')
+   await gateway.invalidateComponents(bp,{...orderCommand('invalidate'),expectedRevision:9,agreementHash:baseline.contentHash,verificationRevision:verification.revision})
+   await orderAnalysis.getByRole('button',{name:'刷新调查'}).click()
+   const journey=orderAnalysis.getByRole('region',{name:'需求交付链路'})
+   await journey.getByText('1 待修复',{exact:true}).waitFor({timeout:20_000})
+   await journey.getByText('本基线历史未通过',{exact:true}).waitFor()
+   await journey.getByText('未交付',{exact:true}).waitFor()
+   await journey.getByText('order_dashboard',{exact:true}).waitFor()
+   await journey.getByText('BI 看板 · BI 责任角色',{exact:true}).waitFor()
+   expect(await journey.getByText('web-independent-check',{exact:true}).count()).toBe(0)
+   expect(await orderAnalysis.getByRole('button',{name:'进入 AI 协作'}).count()).toBe(0)
+   expect(await page.locator('[data-conversation-scroll]:visible').count()).toBe(0)
+   await capture('01t-unbound-order-delivery-1440')
+   await page.setViewportSize({width:1280,height:720})
+   await expect.poll(async()=>journey.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
+   await capture('01u-unbound-order-delivery-1280')
+   await page.setViewportSize({width:1440,height:900})
+   const evidenceToggle=journey.getByRole('button',{name:'查看交付证据'})
+   await evidenceToggle.click()
+   expect(await journey.getByText('order_dashboard',{exact:true}).count()).toBe(0)
+   await evidenceToggle.click()
+   await journey.getByText('order_dashboard',{exact:true}).waitFor()
+
    await orderAnalysis.getByRole('button',{name:'返回工作清单',exact:true}).click()
    await work.getByText('订单实时链路需求',{exact:true}).waitFor({timeout:20_000})
 
@@ -206,7 +246,11 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await capture('01r-return-project-1440')
    await launcher.click()
    await work.getByText('V5 月度续约率需求',{exact:true}).waitFor({timeout:20_000})
-   await work.getByRole('button',{name:'查看需求调查',exact:true}).click()
+   // Both authorized demands remain independently investigable. Scope the action
+   // by the exact intended work card, not by button order or the Agent binding.
+   expect(await work.getByRole('button',{name:'查看需求调查',exact:true}).count()).toBe(2)
+   const renewalCard=work.getByRole('article').filter({has:page.getByText('V5 月度续约率需求',{exact:true})})
+   await renewalCard.getByRole('button',{name:'查看需求调查',exact:true}).click()
    const analysisHome=work.getByRole('region',{name:'需求分析工作区'})
    await analysisHome.getByText('月度客户续约业务目标',{exact:true}).waitFor({timeout:20_000})
    await analysisHome.getByText('客户与合同统计粒度如何对齐？',{exact:true}).waitFor()

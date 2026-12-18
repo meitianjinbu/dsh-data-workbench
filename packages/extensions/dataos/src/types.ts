@@ -86,6 +86,8 @@ export interface DemandVerificationHistory {
 /** Read-only demand snapshot, distinct from port-specific fulfillment and authorization. */
 export interface DeliveryComponentSummary {
  id:string
+ componentType?:string
+ ownerRole?:string
  state:'NOT_HANDED_OFF'|'HANDED_OFF'|'INVALIDATED'|'REHANDED_OFF'
 }
 export interface DemandDeliverySnapshot {
@@ -108,6 +110,9 @@ export interface ExecutionSnapshot {
 }
 export interface AnalysisSnapshot {
  execution?:ExecutionSnapshot
+ demandStatus?:string
+ deliverySnapshot?:DemandDeliverySnapshot
+ verificationHistory?:DemandVerificationHistory
  demandId:string
  projectId:string
  sessionId:string|null

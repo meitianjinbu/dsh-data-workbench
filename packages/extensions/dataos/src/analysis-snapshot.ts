@@ -1,10 +1,16 @@
 import type {AnalysisSnapshot,AssignedWork} from './types.ts'
+import {decodeDeliverySnapshot,decodeVerificationHistory} from './delivery-snapshot.ts'
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)
 const text=(v:unknown,max=512):v is string=>typeof v==='string'&&!!v.trim()&&v.length<=max
 const rev=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>0
 /** Single projection for wire validation; extra fields are never carried. */
 export function decodeAnalysisSnapshot(v:unknown,work:AssignedWork):AnalysisSnapshot|undefined{
  if(!record(v)||v.demandId!==work.demandId||v.projectId!==work.projectId||v.sessionId!==work.sessionId||v.revision!==work.revision||v.authorized!==false||typeof v.hasMore!=='boolean')return undefined
+ if(v.demandStatus!==undefined&&v.demandStatus!==work.status)return undefined
+ const delivery=decodeDeliverySnapshot(v.deliverySnapshot,work.demandId)
+ const history=decodeVerificationHistory(v.verificationHistory,work.demandId)
+ if(v.deliverySnapshot!==undefined&&(!delivery||delivery.aggregateRevision!==work.revision))return undefined
+ if(v.verificationHistory!==undefined&&!history)return undefined
  let intent:AnalysisSnapshot['intent']=null
  if(v.intent!==null){
   const i=v.intent
@@ -34,5 +40,5 @@ export function decodeAnalysisSnapshot(v:unknown,work:AssignedWork):AnalysisSnap
   if(!record(e)||!(e.agent==='running'||e.agent==='idle'||e.agent==='not-authorized'||e.agent==='unavailable')||!(e.resume==='pending'||e.resume==='empty'||e.resume==='unavailable'))return undefined
   execution={agent:e.agent,resume:e.resume}
  }
- return {...(execution?{execution}:{}),demandId:work.demandId,projectId:work.projectId,sessionId:work.sessionId,revision:work.revision,intent,issues,collaboration,hasMore:v.hasMore,authorized:false}
+ return {...(execution?{execution}:{}),...(v.demandStatus===undefined?{}:{demandStatus:work.status}),...(delivery?{deliverySnapshot:delivery}:{}),...(history?{verificationHistory:history}:{}),demandId:work.demandId,projectId:work.projectId,sessionId:work.sessionId,revision:work.revision,intent,issues,collaboration,hasMore:v.hasMore,authorized:false}
 }

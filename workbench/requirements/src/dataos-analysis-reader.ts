@@ -1,8 +1,10 @@
-import type {HostReviewGateway} from './domain-gateway.ts'
+import type {HostReviewGateway,DemandEvidenceGateway} from './domain-gateway.ts'
 import type {AssignedWork,ExecutionSnapshot,WorkListFrame,WorkSelector} from '../../../packages/extensions/dataos/src/types.ts'
 import {decodeAnalysisSnapshot} from '../../../packages/extensions/dataos/src/analysis-snapshot.ts'
 
-type Gateway=Pick<HostReviewGateway,'listAssignedWork'|'loadDemandState'|'pendingResumeEvents'>
+import {readDemandDeliverySnapshot,readDemandVerificationHistory} from './dataos-demand-evidence.ts'
+
+type Gateway=Pick<HostReviewGateway,'listAssignedWork'|'loadDemandState'|'pendingResumeEvents'>&DemandEvidenceGateway
 /** Only the trusted runtime can inspect its active grant. Never a wire capability. */
 export interface ExecutionReader{
  inspect(context:unknown,work:AssignedWork,signal:AbortSignal):Promise<ExecutionSnapshot['agent']>
@@ -50,13 +52,17 @@ export async function readAnalysisFrame(gateway:Gateway,context:unknown,selector
   })
   const collaboration=raw.collaboration.slice(0,25).map(q=>record(q)?{id:q.id,question:q.question,status:q.status,stale:q.stale,issueIds:q.issueIds}:null)
   const execution=work.sessionId===null?undefined:await executionSnapshot(gateway,context,work,signal,reader)
-  const analysis=decodeAnalysisSnapshot({execution,demandId:work.demandId,projectId:work.projectId,sessionId:work.sessionId,revision:work.revision,intent:projectedIntent,issues,collaboration,hasMore,authorized:false},work)
+  const postBaseline=['BASELINED','HANDED_OFF','FULFILLED','CLOSED'].includes(work.status)
+  const deliverySnapshot=postBaseline?await readDemandDeliverySnapshot(gateway,context,work.demandId,signal,work):undefined
+  const verificationHistory=postBaseline?await readDemandVerificationHistory(gateway,context,work.demandId,signal):undefined
+  if(deliverySnapshot&&deliverySnapshot.aggregateRevision!==work.revision)return unavailable
+  const analysis=decodeAnalysisSnapshot({execution,demandStatus:work.status,deliverySnapshot,verificationHistory,demandId:work.demandId,projectId:work.projectId,sessionId:work.sessionId,revision:work.revision,intent:projectedIntent,issues,collaboration,hasMore,authorized:false},work)
   if(!analysis)return unavailable
   const after=await gateway.listAssignedWork(context,selector)
   signal.throwIfAborted()
   if(after.status!=='available')return unavailable
   const latest=after.items[0]
-  if(after.hasMore||after.items.length!==1||!latest||!matches(latest)||latest.sessionId!==work.sessionId||latest.demandId!==work.demandId||latest.projectId!==work.projectId||latest.revision!==work.revision)return unavailable
+  if(after.hasMore||after.items.length!==1||!latest||!matches(latest)||latest.sessionId!==work.sessionId||latest.demandId!==work.demandId||latest.projectId!==work.projectId||latest.revision!==work.revision||latest.status!==work.status)return unavailable
   return {status:'available',items:[work],hasMore:false,analysis}
  }catch{return unavailable}
 }

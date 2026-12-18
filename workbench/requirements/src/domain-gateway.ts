@@ -88,5 +88,6 @@ export interface DomainReviewGateway {
 
 /** Narrow capabilities used by the native Host, rather than a generic database API. */
 export type PortGateway=Pick<DomainReviewGateway,'resolveDemandProductPort'>
-export type PortEvidenceGateway=PortGateway & Partial<Pick<DomainReviewGateway,'listConsumptionVerifications'|'getDemand'|'getAgreementBaseline'|'getComponentState'>>
+export type DemandEvidenceGateway=Partial<Pick<DomainReviewGateway,'listConsumptionVerifications'|'getDemand'|'getAgreementBaseline'|'getComponentState'>>
+export type PortEvidenceGateway=PortGateway & DemandEvidenceGateway
 export type HostReviewGateway=Pick<DomainReviewGateway,'resolveDemandProductPort'|'getDemand'|'getAgreementBaseline'|'getComponentState'|'listConsumptionVerifications'|'listAssignedWork'|'listContractChangeCandidates'|'getContractChangeCandidate'|'saveContractChangeCandidate'|'loadDemandState'|'close'> & Partial<Pick<DomainReviewGateway,'listBusinessQuestions'|'answerBusinessQuestion'|'commitBusinessQuestionAnswer'|'pendingResumeEvents'>>

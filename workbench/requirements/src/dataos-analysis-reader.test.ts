@@ -79,3 +79,40 @@ describe('domain-first investigation',()=>{
   expect(await readAnalysisFrame(gateway,{},selector,signal)).toEqual({status:'unavailable'})
  })
 })
+
+it('reads real baseline, handoff and failed consumption evidence in the independently navigable demand; does not read across tenant or project',async()=>{
+ const {createSqliteReviewGateway}=await import('./sqlite-gateway.mjs')
+ const owner={tenantId:'t',actorId:'bp',roles:['DATA_BP'],projectIds:['p']}
+ const business={tenantId:'t',actorId:'biz',roles:['BUSINESS'],projectIds:['p']}
+ const gateway=createSqliteReviewGateway({
+  path:':memory:',authenticate:actor=>actor,
+  authorizeBaseline:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,authorizationId:'fixture-baseline'}),
+  authorizeHandoff:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'fixture-handoff',ownerRole:'BI_OWNER'}),
+  verifyConsumption:({subjectHash})=>({subjectHash,independent:true,sourcesCurrent:true,evidenceRef:'fixture-independent',keys:['month'],expected:[{month:'2026-01',rate:0.8}],actual:[{month:'2026-02',rate:0.8}],componentResults:[{componentId:'metric',status:'PASS'},{componentId:'bi',status:'PASS'}]}),
+  assessImpact:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,evidenceRef:'fixture-impact',impacts:[{componentId:'bi',reason:'Wrong month filter'}]})
+ })
+ const command=(suffix:string)=>({demandId:'delivery',commandId:suffix,idempotencyKey:suffix})
+ const scope={demandId:'delivery',projectId:'p'}
+ try{
+  await gateway.submitDemand(business,{...command('submit'),projectId:'p',title:'月度交付',intake:{message:'按月交付',sourceRefs:[],attachments:[]}})
+  await gateway.advanceDemand(owner,{...command('claim'),expectedRevision:1,next:'ANALYZING'})
+  const intent=await gateway.saveIntentDraft(owner,{...command('intent'),expectedRevision:2,intent:{goal:'按月交付',consumptionRequirements:[{scenario:'Dashboard'}]}})
+  await gateway.saveAgreementDraft(owner,{...command('draft'),expectedRevision:3,intentRevision:1,intentHash:intent.contentHash,components:[{id:'metric',type:'METRIC',action:'REUSE',workScope:'NONE',specification:{name:'Renewal'}},{id:'bi',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{name:'Monthly renewal'}}]})
+  await gateway.advanceDemand(owner,{...command('review'),expectedRevision:4,next:'READY_FOR_REVIEW'})
+  const ready=await gateway.prepareAgreementBaseline(owner,{demandId:'delivery',draftRevision:1})
+  const baseline=await gateway.baselineAgreement(owner,{...command('baseline'),expectedRevision:5,draftRevision:1,subjectHash:ready.subjectHash})
+  const before=await readAnalysisFrame(gateway,owner,scope,signal)
+  expect(before).toMatchObject({analysis:{sessionId:null,demandStatus:'BASELINED',deliverySnapshot:{agreementHash:baseline.contentHash,components:[{id:'metric',state:'NOT_HANDED_OFF'},{id:'bi',state:'NOT_HANDED_OFF'}]},verificationHistory:{records:[]}}})
+  await gateway.handoffComponent(owner,{...command('handoff-bi'),expectedRevision:6,agreementHash:baseline.contentHash,componentId:'bi'})
+  await gateway.handoffComponent(owner,{...command('handoff-metric'),expectedRevision:7,agreementHash:baseline.contentHash,componentId:'metric'})
+  const check=await gateway.recordConsumptionVerification(owner,{...command('verify'),expectedRevision:8,agreementHash:baseline.contentHash})
+  expect(check.consumptionStatus).toBe('FAIL')
+  await gateway.invalidateComponents(owner,{...command('invalidate'),expectedRevision:9,agreementHash:baseline.contentHash,verificationRevision:check.revision})
+  const after=await readAnalysisFrame(gateway,owner,scope,signal)
+  expect(after).toMatchObject({analysis:{revision:10,sessionId:null,demandStatus:'HANDED_OFF',deliverySnapshot:{aggregateRevision:10,agreementHash:baseline.contentHash,components:[{id:'bi',state:'INVALIDATED',componentType:'BI_DASHBOARD',ownerRole:'BI_OWNER'},{id:'metric',state:'HANDED_OFF',componentType:'METRIC',ownerRole:'BI_OWNER'}]},verificationHistory:{records:[{revision:check.revision,agreementHash:baseline.contentHash,componentStatus:'PASS',consumptionStatus:'FAIL'}]}}})
+  expect(JSON.stringify(after)).not.toContain('fixture-independent')
+  expect(JSON.stringify(after)).not.toContain('fixture-baseline')
+  expect(await readAnalysisFrame(gateway,{...owner,tenantId:'other'},scope,signal)).toEqual({status:'unavailable'})
+  expect(await readAnalysisFrame(gateway,{...owner,projectIds:[]},scope,signal)).toEqual({status:'unavailable'})
+ }finally{await gateway.close()}
+})

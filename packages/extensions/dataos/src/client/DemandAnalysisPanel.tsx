@@ -6,6 +6,7 @@ import {analysisQuote} from './work-navigation.ts'
 import type {FollowDemandAnalysis} from './authorized-work-stream.ts'
 import {sameWorkBinding,sameDomainSnapshot,verifyAssignedWork} from './assigned-work.ts'
 import css from './Workbench.module.css'
+import {DeliveryJourney} from './DeliveryJourney.tsx'
 
 const issueStatus:Readonly<Record<string,string>>={OPEN:'待调查',INVESTIGATING:'调查中',WAITING_DECISION:'待人工判断',VERIFYING:'验证中',RESOLVED:'已解决',DEFERRED:'已延期',NOT_APPLICABLE:'不适用'}
 const agentStatus:Readonly<Record<NonNullable<AnalysisSnapshot['execution']>['agent'],string>>={running:'AI 执行中',idle:'Agent 已授权 · 空闲','not-authorized':'当前无有效 Agent 授权',unavailable:'Agent 状态不可用'}
@@ -64,6 +65,7 @@ export function DemandAnalysisPanel({work,follow,followDemand,onClose,onResume,i
   <header style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><div><h2 style={{margin:0,fontSize:18}}>需求分析 · {work.title}</h2><small>项目 {work.projectId} / {work.demandId}</small></div><div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}>{onResume&&work.sessionId&&current&&<Button size="sm" variant="primary" disabled={resumeBusy||quoting} onClick={()=>{if(latest.current===current)onResume()}}>{primary?'进入 AI 协作':'返回原生协作会话'}</Button>}<Button size="sm" variant="outline" disabled={quoting||resumeBusy} onClick={()=>{latest.current=undefined;setState(undefined);setRefresh(v=>v+1)}}>刷新调查</Button><Button size="sm" variant="ghost" onClick={onClose}>{primary?'返回工作清单':'关闭调查'}</Button></div></header>
   {current===undefined?<p role="status">正在读取授权调查…</p>:current===null?<p role="status">当前需求调查不可用，请重新确认工作授权。</p>:<>
    <div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}><Tag tone={pendingIssues?'warning':'neutral'}>待处理问题 {pendingIssues}{current.hasMore?'（摘要）':''}</Tag><Tag tone={pendingRequests?'warning':'neutral'}>待答复 {pendingRequests}{current.hasMore?'（摘要）':''}</Tag><small>r{current.revision} · 调查快照</small></div>
+   {primary&&<DeliveryJourney key={current.demandId+':'+current.revision} analysis={current}/>}
    {current.sessionId===null&&<Tag>尚未启动 AI 执行会话</Tag>}
    {current.execution&&<div aria-label="执行状态快照" style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}><Tag tone={current.execution.agent==='not-authorized'?'warning':'neutral'}>{agentStatus[current.execution.agent]}</Tag><Tag tone={current.execution.resume==='pending'?'warning':'neutral'}>{resumeStatus[current.execution.resume]}</Tag></div>}
    <div className={primary?css.investigationGrid:undefined}><div style={{display:'grid',gap:18,minWidth:0}}><section className={primary?css.investigationBlock:undefined} aria-label="业务目标" style={{display:'grid',gap:6}}><strong>业务目标与消费场景</strong>{work.sessionId&&insertQuote&&<Button size="sm" variant="outline" disabled={quoting} onClick={()=>void quote()}>引用需求到 AI 会话</Button>}{current.intent?<><p style={{margin:0}}>{current.intent.goal}</p>{current.intent.scenarios.map((s,i)=><small key={i}>{s}</small>)}</>:<p>尚无意图草稿。</p>}</section>
