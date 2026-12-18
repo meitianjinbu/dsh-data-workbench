@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { Button, Input, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { platformUrl } from './platform-navigation.ts'
-export function NativeWorkspaceTools({openRelations,openBrowser}:{
-  openRelations:(placement:'adjacent'|'float')=>boolean; openBrowser:(url:string)=>boolean
+export function NativeWorkspaceTools({openRelations,openBrowser,presentation}:{
+  openRelations:(placement:'adjacent'|'float')=>boolean; openBrowser:(url:string)=>boolean;presentation?:{fullscreen:boolean;toggle:()=>boolean}
 }) {
   const [expanded,setExpanded]=useState(false)
   const [platform,setPlatform]=useState<'DataWorks'|'Flink'>('DataWorks')
@@ -17,6 +17,7 @@ export function NativeWorkspaceTools({openRelations,openBrowser}:{
   }
   return <div style={{display:'grid',gap:8,marginBottom:12}}>
     <div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}>
+      {presentation&&<Button variant="primary" size="sm" onClick={()=>{setError(presentation.toggle()?'':'无法切换工作区，请重新打开当前工具。')}}>{presentation.fullscreen?'返回 AI 协作':'沉浸工作区'}</Button>}
       <Button variant="outline" size="sm" onClick={()=>{setError(openRelations('adjacent')?'':'无法打开关系工作区，请重新打开契约。')}}>并排查看关系</Button>
       <Button variant="outline" size="sm" onClick={()=>{setError(openRelations('float')?'':'无法打开关系工作区，请重新打开契约。')}}>浮动查看关系</Button>
       <Button variant="outline" size="sm" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>打开专业平台</Button>

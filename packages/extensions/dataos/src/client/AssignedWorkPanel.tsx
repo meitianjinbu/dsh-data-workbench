@@ -6,16 +6,16 @@ import type {AttentionPresentation} from './execution-attention.ts'
 import {DemandAnalysisPanel} from './DemandAnalysisPanel.tsx'
 import type {FollowSessionWork} from './WorkScope.tsx'
 import type {WorkFollower} from './authorized-work-stream.ts'
-import {projectDirectory,workInProject} from './workbench-projection.ts'
+import {projectDirectory,workInProject,exactFocusWork,type WorkTarget} from './workbench-projection.ts'
 import css from './Workbench.module.css'
 export type FollowAssignedWork=WorkFollower
 const statusLabels:Record<string,string>={SUBMITTED:'已提交',ANALYZING:'需求分析',READY_FOR_REVIEW:'待审阅',FULFILLED:'已交付',BASELINED:'已基线化'}
-export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention,attentionOrder,followAnalysis,view='home'}:{
- follow:FollowAssignedWork;sessionAvailable:(id:string)=>boolean;openSession:(id:string)=>void;attention:(id:string)=>AttentionPresentation|undefined;attentionOrder:readonly string[];followAnalysis?:FollowSessionWork;view?:'home'|'projects'
+export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention,attentionOrder,followAnalysis,view='home',focusTarget,onCloseFocus,onOpenInvestigation,initialProject=''}:{
+ follow:FollowAssignedWork;sessionAvailable:(id:string)=>boolean;openSession:(id:string)=>void;attention:(id:string)=>AttentionPresentation|undefined;attentionOrder:readonly string[];followAnalysis?:FollowSessionWork;view?:'home'|'projects';focusTarget?:WorkTarget;onCloseFocus?:()=>void;onOpenInvestigation?:(work:AssignedWork)=>void;initialProject?:string
 }){
  const [frame,setFrame]=useState<WorkListFrame>()
  const [refresh,setRefresh]=useState(0)
- const [project,setProject]=useState('')
+ const [project,setProject]=useState(initialProject)
  const [query,setQuery]=useState('')
  const [error,setError]=useState('')
  const [opening,setOpening]=useState<string>()
@@ -47,7 +47,7 @@ export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention
  const projectMissing=project!==''&&!projects.includes(project)
  const scoped=project?workInProject(frame,project):view==='home'&&frame?.status==='available'?frame.items:[]
  const visible=orderAssignedWork(scoped.filter(item=>!query.trim()||[item.title,item.demandId,item.projectId].some(v=>v.toLowerCase().includes(query.trim().toLowerCase()))),attentionOrder)
- const selectedWork=selected&&visible.find(row=>sameWorkBinding(row,selected))
+ const selectedWork=focusTarget?exactFocusWork(frame,focusTarget):selected&&visible.find(row=>sameWorkBinding(row,selected))
  const presented=visible.map(item=>({item,presentation:item.sessionId&&sessionAvailable(item.sessionId)?attention(item.sessionId):undefined}))
  const urgent=presented.filter(row=>row.presentation?.urgent===true),other=presented.filter(row=>row.presentation?.urgent!==true)
  async function resume(item:AssignedWork){
@@ -72,8 +72,8 @@ export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention
  return <section aria-label="项目工作空间" className={css.workList}>
   {selectedWork&&followAnalysis?<div data-dataos-carrier="investigation" className={css.workList}>
    <div className={css.focusLine}>项目 {selectedWork.projectId} / 需求调查</div>
-   <DemandAnalysisPanel primary key={JSON.stringify([selectedWork.projectId,selectedWork.demandId,selectedWork.sessionId])} work={selectedWork} follow={followAnalysis} onClose={()=>setSelected(undefined)} {...(selectedWork.sessionId&&sessionAvailable(selectedWork.sessionId)?{onResume:()=>void resume(selectedWork),resumeBusy:!!opening}:{})}/>
-  </div>:<div className={css.panel} data-dataos-carrier="collection">
+   <DemandAnalysisPanel primary key={JSON.stringify([selectedWork.projectId,selectedWork.demandId,selectedWork.sessionId])} work={selectedWork} follow={followAnalysis} onClose={()=>{if(onCloseFocus)onCloseFocus();else setSelected(undefined)}} {...(selectedWork.sessionId&&sessionAvailable(selectedWork.sessionId)?{onResume:()=>void resume(selectedWork),resumeBusy:!!opening}:{})}/>
+  </div>:focusTarget?<div className={css.panel}><p role="status">{frame===undefined?'正在重新核对需求工作权限…':'当前需求或会话绑定已变化，无法恢复工作区。'}</p><Button size="sm" variant="outline" onClick={onCloseFocus}>返回工作清单</Button></div>:<div className={css.panel} data-dataos-carrier="collection">
    <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,flexWrap:'wrap',marginBottom:16}}><div><h2 style={{margin:0,fontSize:18}}>{view==='projects'?'项目目录':'项目工作'}</h2>{frame?.status==='available'&&<small>{view==='projects'?'选择项目后进入对应工作情境':'当前分配给你的需求 · 数据 BP'}</small>}</div><Button size="sm" variant="outline" disabled={!!opening} onClick={()=>{live.current=undefined;setFrame(undefined);setRefresh(v=>v+1)}}>刷新工作</Button></header>
    {!frame?<p role="status">正在读取授权项目工作…</p>:frame.status==='unavailable'?<p role="status">项目工作清单不可用。不会从执行会话推断项目归属。</p>:<>
     {view==='projects'&&!project?<><div className={css.projectGrid}>{directory.map(entry=><button type="button" key={entry.projectId} aria-label={'进入项目 '+entry.projectId} className={css.projectCard} onClick={()=>{setProject(entry.projectId);setSelected(undefined);setQuery('')}}><strong>{entry.projectId}</strong><small>{entry.workCount} 项已分配需求</small></button>)}</div>{!directory.length&&<p role="status">当前授权清单没有项目工作。</p>}</>:<>
@@ -83,7 +83,7 @@ export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention
      </div>
      {projectMissing?<p role="status">所选项目当前不在授权清单中。请主动选择其他项目。</p>:visible.length===0?<p role="status">当前授权清单无匹配工作。</p>:<div className={css.workList} style={{marginTop:20}}>{([{name:'需要人工处理',rows:urgent},{name:'其他项目工作',rows:other}] as const).map(group=><section key={group.name} aria-label={group.name} className={css.workGroup}><h3 style={{margin:0,fontSize:14}}>{group.name} · {group.rows.length}</h3>{group.rows.length?group.rows.map(({item,presentation})=><article key={item.demandId} className={css.workCard}>
       <div style={{display:'grid',gap:6,minWidth:0,overflowWrap:'anywhere'}}><strong>{item.title}</strong><small>项目 {item.projectId} · r{item.revision}</small><div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Tag>{statusLabels[item.status]??item.status}</Tag>{presentation&&<Tag tone={presentation.urgent?'warning':'neutral'}>{presentation.label}</Tag>}</div>{presentation?.urgent&&<small>需进入当前协作查看请求和依据。</small>}</div>
-      <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>{followAnalysis&&item.sessionId&&<Button size="sm" variant="primary" disabled={!!opening} onClick={()=>setSelected(item)}>查看需求调查</Button>}{item.sessionId&&sessionAvailable(item.sessionId)?<Button size="sm" variant="outline" disabled={!!opening} onClick={()=>void resume(item)}>{opening===item.demandId?'正在确认授权…':presentation?.action??'继续工作'}</Button>:<small>{item.sessionId?'已绑定会话当前不可用':'尚未绑定执行会话'}</small>}</div>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>{followAnalysis&&item.sessionId&&<Button size="sm" variant="primary" disabled={!!opening} onClick={()=>{if(onOpenInvestigation)onOpenInvestigation(item);else setSelected(item)}}>查看需求调查</Button>}{item.sessionId&&sessionAvailable(item.sessionId)?<Button size="sm" variant="outline" disabled={!!opening} onClick={()=>void resume(item)}>{opening===item.demandId?'正在确认授权…':presentation?.action??'继续工作'}</Button>:<small>{item.sessionId?'已绑定会话当前不可用':'尚未绑定执行会话'}</small>}</div>
      </article>):<small>当前筛选范围无此类已知事项。</small>}</section>)}</div>}
     </>}
     {frame.hasMore&&<small>当前展示前 50 项已分配需求，项目筛选仅作用于此清单。</small>}

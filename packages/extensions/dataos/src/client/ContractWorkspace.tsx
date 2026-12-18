@@ -6,6 +6,7 @@ import { EmbeddedContractEditor } from './EmbeddedContractEditor.tsx'
 import { editorEndpoint } from './editor-endpoint.ts'
 import { lifecycleProjection } from './lifecycle-projection.ts'
 import { LifecyclePanel, lifecycleViews, type LifecycleView } from './LifecyclePanel.tsx'
+import {NativeWorkspaceTools} from './NativeWorkspaceTools.tsx'
 import { DeclaredRelations } from './DeclaredRelations.tsx'
 import { canLocatePublishedField } from './relation-projection.ts'
 import { candidateDiff, inspectContract, type Change, type PortView, type RuleView } from './contract-view.ts'
@@ -32,7 +33,7 @@ function Rules({ items }: { items: RuleView[] }) {
 export function ContractWorkspace({ view, port, validate, revision, save, recover, navigationField, navigationRevision, workspaceTools, focusSuggestion, quoteForAI, listCandidates, workScope, initialSuggestion, tabVisible }: {
   view: PortView; port: PortRequest
   navigationField?: string; navigationRevision: number
-  workspaceTools?: ReactNode
+  workspaceTools?: Parameters<typeof NativeWorkspaceTools>[0]
   workScope?: ReactNode
   focusSuggestion?: WorkSuggestion
   initialSuggestion?: WorkSuggestion
@@ -244,7 +245,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
       <Button size="sm" disabled={editLocked || !!fieldEdit || !history.past.length} onClick={()=>stepEdit('undo')}>撤销</Button><Button size="sm" disabled={editLocked || !!fieldEdit || !history.future.length} onClick={()=>stepEdit('redo')}>重做</Button>
       <Button size="sm" variant="primary" disabled={fieldEdit!==undefined} onClick={()=>select('review')}>审阅候选</Button>
     </div>
-    {workspaceTools}
+    {workspaceTools&&<NativeWorkspaceTools {...workspaceTools} openRelations={placement=>{const opened=workspaceTools.openRelations(placement);if(opened&&placement==='adjacent'&&section==='relations')select('structure');return opened}}/>}
     {quoteForAI&&<div style={{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap',marginBottom:8}}><Button size="sm" variant="outline" onClick={()=>quoteObject()}>引用契约到 AI 会话</Button>{safeFocusedField&&canNavigate(safeFocusedField)&&<Button size="sm" variant="outline" onClick={()=>quoteObject(safeFocusedField)}>引用当前字段到 AI 会话</Button>}{quoteStatus&&<small role="status">{quoteStatus}</small>}</div>}
     {workSuggestion&&<div role="status" style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBottom:12}}><span>{unsaved?'保留当前草稿，收到工作区定位建议：':'AI 调查定位建议：'}{workSuggestion.pointer??(workSuggestion.section==='review'?'候选审阅':workSuggestion.section==='relations'?'声明关系':labels[workSuggestion.section])}</span><Button size="sm" disabled={!!fieldEdit||checking||editLocked||(workSuggestion.pointer!==undefined&&!canNavigate(workSuggestion.pointer))} onClick={acceptWorkSuggestion}>查看建议位置</Button><Button size="sm" variant="ghost" onClick={dismissWorkSuggestion}>忽略</Button></div>}
     {(section==='overview'||section==='verification'||section==='evolution'||section==='consumption')&&<LifecyclePanel section={section} state={lifecycle} onDesign={()=>select('structure')} onReview={()=>select('review')} onVerification={()=>select('verification')}/>}

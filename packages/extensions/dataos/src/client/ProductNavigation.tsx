@@ -10,6 +10,7 @@ import css from './Workbench.module.css'
 
 export const homePanel='dataos-my-work' as MainPanelId
 export const projectsPanel='dataos-projects' as MainPanelId
+export const focusPanel='dataos-work-focus' as MainPanelId
 
 function useNavigationRoster(enabled:boolean,follow:WorkFollower){
  const [frame,setFrame]=useState<WorkListFrame>()
@@ -55,6 +56,7 @@ export function ProductNavigation({collapsed,drawer,usePanelInfo,selectPanel,tog
    {!compact&&<span className={css.navLabel}>个人空间</span>}
    {entry(homePanel,'我的工作','home')}
    {audience==='bp'&&<>{!compact&&<span className={css.navLabel}>项目空间</span>}{entry(projectsPanel,'项目交付','project')}</>}
+   {audience==='bp'&&active===focusPanel&&<div className={css.currentAI} aria-label="当前需求调查"><Mark kind="project"/>{!compact&&'当前需求调查'}</div>}
    {audience==='bp'&&active===null&&<div className={css.currentAI} aria-label="当前 AI 协作"><Mark kind="ai"/>{!compact&&'当前 AI 协作'}</div>}
   </nav>
   {!compact&&<div className={css.navFoot}><span className={css.roleDot}/>{audience==='business'?'业务协作':audience==='bp'?'数据 BP':audience==='checking'?'确认工作权限…':'工作权限不可用'}</div>}

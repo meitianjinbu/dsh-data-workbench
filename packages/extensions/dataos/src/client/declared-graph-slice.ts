@@ -28,3 +28,10 @@ export function declaredTrace(graph:RelationGraph,selected:string|undefined){
  walk(selected,'up');walk(selected,'down')
  return {nodes,edges}
 }
+
+/** Keep only the selected declaration's actual ancestor/descendant path. */
+export function declaredTraceSlice(graph:RelationGraph,selected:string|undefined):RelationGraph{
+ if(!selected||!graph.nodes.some(node=>node.id===selected))return graph
+ const trace=declaredTrace(graph,selected)
+ return {nodes:graph.nodes.filter(node=>trace.nodes.has(node.id)),edges:graph.edges.filter(edge=>trace.edges.has(edge.id))}
+}

@@ -7,13 +7,15 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-browser/client'
 import { DeclaredRelations } from './DeclaredRelations.tsx'
-import { NativeWorkspaceTools } from './NativeWorkspaceTools.tsx'
 import { ProductPortToolView } from './ProductPortToolView.tsx'
 import { DemandAnalysisPanel } from './DemandAnalysisPanel.tsx'
 import { MyWork } from './MyWork.tsx'
-import { ProductNavigation,ProductLeading,homePanel,projectsPanel } from './ProductNavigation.tsx'
+import { ProductNavigation,ProductLeading,homePanel,projectsPanel,focusPanel } from './ProductNavigation.tsx'
 import type {SubmitBusinessAnswer} from './BusinessQuestionPanel.tsx'
 import { DecisionWorkContext,WorkHeader,WorkScopeLine,useSessionWork,type FollowSessionWork } from './WorkScope.tsx'
+import {workTarget,exactFocusWork,type WorkTarget} from './workbench-projection.ts'
+import type {AssignedWork} from '../types.ts'
+import type {WorkFollower} from './authorized-work-stream.ts'
 import { matchesWorkDemand } from './assigned-work.ts'
 import { createAuthorizedWorkFollower,createBusinessQuestionFollower } from './authorized-work-stream.ts'
 import type { PortResultReference } from './port-result-reference.ts'
@@ -48,7 +50,7 @@ type Revision = (port: PortRequest, signal: AbortSignal) => Promise<CandidateRev
 type Save = (request: SaveCandidateRequest, signal: AbortSignal) => Promise<SaveCandidateResult>
 type Validate = (request: CandidateRequest, signal: AbortSignal) => Promise<CandidateResult>
 function PortBody({ useTabInfo, useResource, sessionId, inputActions, validate, revision, save, recover, listCandidates, followSessionWork, sidebar, relationsOnly }: PropsRuntime<'sidebar.right.pane.tab'> & { validate: Validate; revision: Revision; save: Save; recover: Recover; listCandidates:ListCandidates; followSessionWork:FollowSessionWork; sidebar: Context['sidebarRight']; relationsOnly: boolean }) {
-  const { tab, panel } = useTabInfo()
+  const { tab, panel, sidebar:presentation } = useTabInfo()
   const work=useSessionWork(tab.visible?sessionId:undefined,followSessionWork)
   const state = useResource<'dataos-port'>(tab.contentId)
   const frame = state.status === 'live' && state.value?.status === 'available' ? state.value : undefined
@@ -91,7 +93,7 @@ function PortBody({ useTabInfo, useResource, sessionId, inputActions, validate, 
     if(!quote)return false
     try{return inputActions.insertQuote(quote)}catch{return false}
   }
-  return <ContractWorkspace tabVisible={tab.visible} {...(initialSuggestion===undefined?{}:{initialSuggestion})} {...(focusSuggestion===undefined?{}:{focusSuggestion})} {...(matchesWorkDemand(work,sessionId,port.demandId)?{quoteForAI}:{})} workScope={<WorkScopeLine work={work} sessionId={sessionId} demandId={port.demandId}/>} listCandidates={signal=>listCandidates({port,baseHash:view.contractRef.contentHash},signal)} workspaceTools={<NativeWorkspaceTools openRelations={placement=>liveAction(()=>{if(placement==='float'){sidebar.openResourceIn(sessionId,address,{kind:relationsKind,destination:'float'});return}sidebar.openResourceIn(sessionId,address,{kind:relationsKind,paneId:panel.id,preferNewPane:true})})} openBrowser={url=>liveAction(()=>tab.actions.openTab('browser',{preferNewPane:true,params:{url}}))}/>} {...(navigationField === undefined ? {} : { navigationField })} navigationRevision={tab.navigation.revision} key={JSON.stringify([sessionId,address,verified.view.contractRef.contentHash])} view={view} port={port} revision={signal => revision(port, signal)} save={save} recover={(id, signal) => recover({ port, id, baseHash: view.contractRef.contentHash }, signal)} validate={(documentJson, signal) => validate({ port, baseHash: view.contractRef.contentHash, documentJson }, signal)} />
+  return <ContractWorkspace tabVisible={tab.visible} {...(initialSuggestion===undefined?{}:{initialSuggestion})} {...(focusSuggestion===undefined?{}:{focusSuggestion})} {...(matchesWorkDemand(work,sessionId,port.demandId)?{quoteForAI}:{})} workScope={<WorkScopeLine work={work} sessionId={sessionId} demandId={port.demandId}/>} listCandidates={signal=>listCandidates({port,baseHash:view.contractRef.contentHash},signal)} workspaceTools={{openRelations:placement=>liveAction(()=>{if(placement==='float'){sidebar.openResourceIn(sessionId,address,{kind:relationsKind,destination:'float'});return}sidebar.openResourceIn(sessionId,address,{kind:relationsKind,paneId:panel.id,preferNewPane:true})}),openBrowser:url=>liveAction(()=>tab.actions.openTab('browser',{preferNewPane:true,params:{url}})),...(!panel.isFloating?{presentation:{fullscreen:presentation.fullscreen,toggle:()=>liveAction(()=>{if(presentation.fullscreen)sidebar.exitFullscreen();else sidebar.enterFullscreen()})}}:{})}} {...(navigationField === undefined ? {} : { navigationField })} navigationRevision={tab.navigation.revision} key={JSON.stringify([sessionId,address,verified.view.contractRef.contentHash])} view={view} port={port} revision={signal => revision(port, signal)} save={save} recover={(id, signal) => recover({ port, id, baseHash: view.contractRef.contentHash }, signal)} validate={(documentJson, signal) => validate({ port, baseHash: view.contractRef.contentHash, documentJson }, signal)} />
 }
 /** Mount this optional package's generated Remote before registering any feature.
  * The native gateway owns transport, contribution lifetime and cancellation.
@@ -112,7 +114,6 @@ function registerWorkspace(ctx: Context): void {
   }
   const followSessionWork:FollowSessionWork=(sessionId,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'session',sessionId},generation))(signal,onCarrierLost)
   const followAnalysis:FollowSessionWork=(sessionId,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'analysis',sessionId},generation))(signal,onCarrierLost)
-  ctx.slots.inject('conversation.session.header.actions',()=>ctx.slots.register({name:'conversation.session.header.actions',id:'dataos-work-scope',order:10,inject:()=>({followSessionWork,openAnalysis:(sessionId:PropsRuntime<'conversation.session.header.actions'>['sessionId'])=>{ctx.sidebarRight.openTabIn(sessionId,analysisKind)}})},WorkHeader))
   ctx.effect(() => ctx.resources.register(portProvider(ctx.remote.dataos)), 'dataos: native port provider')
   ctx.effect(()=>ctx.sidebarRightTabs.register({id:analysisId,kind:analysisKind,title:()=> '需求调查'}),'dataos: native demand analysis tab')
   function AnalysisBody({useTabInfo,sessionId,inputActions}:PropsRuntime<'sidebar.right.pane.tab'>){
@@ -125,15 +126,41 @@ function registerWorkspace(ctx: Context): void {
   ctx.effect(()=>ctx.slots.inject('sidebar.right.pane.tab',()=>ctx.slots.register({name:'sidebar.right.pane.tab',key:analysisId},AnalysisBody)),'dataos: native demand analysis body')
   ctx.inject(['layout','uiWorkspace','uiSession.sessionStatus','slots'],(scope:Context)=>{
     scope.slots.inject('conversation.decision.context',()=>scope.slots.register({name:'conversation.decision.context',id:'dataos-decision-scope',order:10,inject:()=>({followSessionWork})},DecisionWorkContext))
+    // Only the navigation intent is retained within this plugin scope. The focus panel
+    // reads a new exact-session lease; it never restores a cached domain record.
+    type FocusRoute={target:WorkTarget;origin:'home'|'projects';follow:WorkFollower}
+    let focusRoute:FocusRoute|undefined
+    let returnProject:string|undefined
+    function showFocus(work:AssignedWork,origin?:FocusRoute['origin']){
+      const target=workTarget(work)
+      if(!target)return
+      const previous=focusRoute
+      const same=previous!==undefined&&previous.target.projectId===target.projectId&&previous.target.demandId===target.demandId&&previous.target.sessionId===target.sessionId
+      const follow:WorkFollower=async function*(signal,lost){
+        for await(const frame of followSessionWork(target.sessionId,signal,lost)){
+          if(!exactFocusWork(frame,target)){yield {status:'unavailable'};return}
+          yield frame
+        }
+      }
+      focusRoute={target,origin:origin??(same&&previous?previous.origin:'home'),follow}
+      scope.layout.selectPanel(focusPanel)
+    }
+    function closeFocus(){
+      const route=focusRoute
+      returnProject=route?.origin==='projects'?route.target.projectId:undefined
+      scope.layout.selectPanel(route?.origin==='projects'?projectsPanel:homePanel)
+    }
+    scope.slots.inject('conversation.session.header.actions',()=>scope.slots.register({name:'conversation.session.header.actions',id:'dataos-work-scope',order:10,inject:()=>({followSessionWork,returnToWork:(work:AssignedWork)=>showFocus(work),openAnalysis:(sessionId:PropsRuntime<'conversation.session.header.actions'>['sessionId'])=>{scope.sidebarRight.openTabIn(sessionId,analysisKind)}})},WorkHeader))
     const workProps=()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),followAssignedWork,followAnalysis,followBusinessQuestions,submitBusinessAnswer})
     scope.slots.inject('main',()=>{
-      const dispose=scope.slots.register({name:'main',key:homePanel,inject:()=>({...workProps(),view:'home' as const})},MyWork)
+      const dispose=scope.slots.register({name:'main',key:homePanel,inject:()=>({...workProps(),view:'home' as const,openInvestigation:(work:AssignedWork)=>showFocus(work,'home')})},MyWork)
       // DataOS owns the initial product entry; native Session navigation remains explicit.
       scope.layout.selectPanel(homePanel)
       return dispose
     })
-    scope.slots.inject('main',()=>scope.slots.register({name:'main',key:projectsPanel,inject:()=>({...workProps(),view:'projects' as const})},MyWork))
-    scope.slots.inject('sidebar',()=>scope.slots.register({name:'sidebar',priority:-100,inject:()=>({selectPanel:(panel:typeof homePanel)=>scope.layout.selectPanel(panel),toggleSidebar:()=>scope.layout.toggleSidebar(),followAssignedWork,followBusinessQuestions})},ProductNavigation))
+    scope.slots.inject('main',()=>scope.slots.register({name:'main',key:projectsPanel,inject:()=>({...workProps(),view:'projects' as const,initialProject:returnProject??'',openInvestigation:(work:AssignedWork)=>showFocus(work,'projects')})},MyWork))
+    scope.slots.inject('main',()=>scope.slots.register({name:'main',key:focusPanel,inject:()=>({...workProps(),view:'focus' as const,followAssignedWork:focusRoute?.follow??followAssignedWork,...(focusRoute?{focusTarget:focusRoute.target}:{}),closeFocus})},MyWork))
+    scope.slots.inject('sidebar',()=>scope.slots.register({name:'sidebar',priority:-100,inject:()=>({selectPanel:(panel:typeof homePanel)=>{returnProject=undefined;scope.layout.selectPanel(panel)},toggleSidebar:()=>scope.layout.toggleSidebar(),followAssignedWork,followBusinessQuestions})},ProductNavigation))
     scope.slots.inject('shell.leading',()=>scope.slots.register({name:'shell.leading',priority:-100,inject:()=>({toggleSidebar:()=>scope.layout.toggleSidebar()})},ProductLeading))
   })
   ctx.slots.inject('tool.call.toolview',()=>ctx.slots.register({

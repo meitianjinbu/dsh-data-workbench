@@ -11,10 +11,12 @@ import type {FollowSessionWork} from './WorkScope.tsx'
 import {BusinessQuestionPanel,useBusinessQuestions,type SubmitBusinessAnswer} from './BusinessQuestionPanel.tsx'
 import type {BusinessQuestionFollower} from './authorized-work-stream.ts'
 import {attentionPresentation,executionAttention} from './execution-attention.ts'
+import type {AssignedWork} from '../types.ts'
+import type {WorkTarget} from './workbench-projection.ts'
 import css from './Workbench.module.css'
 
-export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,followAssignedWork,followAnalysis,followBusinessQuestions,submitBusinessAnswer,view='home'}:PropsRuntime<'main'>&{
- openSession:Context['uiWorkspace']['openSession'];followAssignedWork:FollowAssignedWork;followAnalysis:FollowSessionWork;followBusinessQuestions:BusinessQuestionFollower;submitBusinessAnswer:SubmitBusinessAnswer;view?:'home'|'projects'
+export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,followAssignedWork,followAnalysis,followBusinessQuestions,submitBusinessAnswer,view='home',focusTarget,closeFocus,openInvestigation,initialProject}:PropsRuntime<'main'>&{
+ openSession:Context['uiWorkspace']['openSession'];followAssignedWork:FollowAssignedWork;followAnalysis:FollowSessionWork;followBusinessQuestions:BusinessQuestionFollower;submitBusinessAnswer:SubmitBusinessAnswer;view?:'home'|'projects'|'focus';focusTarget?:WorkTarget;closeFocus?:()=>void;openInvestigation?:(work:AssignedWork)=>void;initialProject?:string
 }){
  const inbox=useBusinessQuestions(followBusinessQuestions)
  const sessions=useSessions(s=>s)
@@ -23,14 +25,15 @@ export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,f
  const rows=useMemo(()=>executionAttention(sessions.ids.flatMap(id=>{const row=sessions.byId[id];return row?[row]:[]}),statuses,new Set(workspaces.archivedSessionIds)),[sessions,statuses,workspaces.archivedSessionIds])
  const ready=sessions.phase==='ready'&&workspaces.phase==='ready'
  const business=inbox.seen||inbox.state.status==='available'
- const heading=business||view==='home'?'我的工作':'项目交付'
- return <main aria-label="DataOS 我的工作" className={css.main} data-dataos-shell="workspace">
+ const heading=business||view==='home'?'我的工作':view==='focus'?'需求调查':'项目交付'
+ return <main aria-label={'DataOS '+heading} className={css.main} data-dataos-shell="workspace">
   <header className={css.top}><span>{business||view==='home'?'个人空间':'项目空间'} / {heading}</span></header>
   <div className={css.body}>
    <div className={css.workHeader}><h1 className={css.heading}>{heading}</h1></div>
    {!inbox.seen&&inbox.state.status==='loading'?<div className={css.panel}><p role="status">正在确认工作权限…</p><Button variant="outline" onClick={inbox.refresh}>重新读取</Button></div>:
     business?<div className={css.panel}><BusinessQuestionPanel inbox={inbox} submit={submitBusinessAnswer}/></div>:
-    <AssignedWorkPanel key={view} view={view} follow={followAssignedWork} followAnalysis={followAnalysis} attentionOrder={ready?rows.map(row=>row.id):[]} sessionAvailable={id=>ready&&rows.some(row=>row.id===id)} attention={id=>{const row=rows.find(row=>row.id===id);return ready&&row?attentionPresentation(row.id,row.attention,statuses.get(row.id)):undefined}} openSession={id=>{const row=rows.find(row=>row.id===id);if(row)openSession(row.id)}}/>}
+    view==='focus'&&!focusTarget?<div className={css.panel}><p role="status">未选择授权需求。</p><Button onClick={closeFocus}>返回工作清单</Button></div>:
+    <AssignedWorkPanel key={view} view={view==='projects'?'projects':'home'} {...(focusTarget===undefined?{}:{focusTarget})} {...(closeFocus===undefined?{}:{onCloseFocus:closeFocus})} {...(openInvestigation===undefined?{}:{onOpenInvestigation:openInvestigation})} {...(initialProject===undefined?{}:{initialProject})} follow={followAssignedWork} followAnalysis={followAnalysis} attentionOrder={ready?rows.map(row=>row.id):[]} sessionAvailable={id=>ready&&rows.some(row=>row.id===id)} attention={id=>{const row=rows.find(row=>row.id===id);return ready&&row?attentionPresentation(row.id,row.attention,statuses.get(row.id)):undefined}} openSession={id=>{const row=rows.find(row=>row.id===id);if(row)openSession(row.id)}}/>}
   </div>
  </main>
 }
