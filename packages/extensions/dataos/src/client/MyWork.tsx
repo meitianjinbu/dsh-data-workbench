@@ -13,10 +13,11 @@ import type {BusinessQuestionFollower,FollowDemandAnalysis} from './authorized-w
 import {attentionPresentation,executionAttention} from './execution-attention.ts'
 import type {AssignedWork} from '../types.ts'
 import type {WorkbenchNavigation} from './workbench-navigation.ts'
+import type {RenderProjectContracts} from './DemandAnalysisPanel.tsx'
 import css from './Workbench.module.css'
 
-export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,followAssignedWork,followAnalysis,followDemandAnalysis,followBusinessQuestions,submitBusinessAnswer,view='home',navigation,closeFocus,openInvestigation}:PropsRuntime<'main'>&{
- openSession:Context['uiWorkspace']['openSession'];followAssignedWork:FollowAssignedWork;followAnalysis:FollowSessionWork;followDemandAnalysis?:FollowDemandAnalysis;followBusinessQuestions:BusinessQuestionFollower;submitBusinessAnswer:SubmitBusinessAnswer;view?:'home'|'projects'|'focus';navigation:WorkbenchNavigation;closeFocus?:()=>void;openInvestigation?:(work:AssignedWork)=>void
+export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,followAssignedWork,followAnalysis,followDemandAnalysis,followBusinessQuestions,submitBusinessAnswer,view='home',navigation,closeFocus,openInvestigation,renderContracts}:PropsRuntime<'main'>&{
+ openSession:Context['uiWorkspace']['openSession'];followAssignedWork:FollowAssignedWork;followAnalysis:FollowSessionWork;followDemandAnalysis?:FollowDemandAnalysis;followBusinessQuestions:BusinessQuestionFollower;submitBusinessAnswer:SubmitBusinessAnswer;view?:'home'|'projects'|'focus';navigation:WorkbenchNavigation;closeFocus?:()=>void;openInvestigation?:(work:AssignedWork)=>void;renderContracts?:RenderProjectContracts
 }){
  const intent=useSyncExternalStore(navigation.subscribe,navigation.getSnapshot,navigation.getSnapshot)
  const focusTarget=view==='focus'?intent.focus?.target:undefined
@@ -37,7 +38,7 @@ export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,f
    {!inbox.seen&&inbox.state.status==='loading'?<div className={css.panel}><p role="status">正在确认工作权限…</p><Button variant="outline" onClick={inbox.refresh}>重新读取</Button></div>:
     business?<div className={css.panel}><BusinessQuestionPanel inbox={inbox} submit={submitBusinessAnswer}/></div>:
     view==='focus'&&!focusTarget?<div className={css.panel}><p role="status">未选择授权需求。</p><Button onClick={closeFocus}>返回工作清单</Button></div>:
-    <AssignedWorkPanel key={view+':'+intent.revision} view={view==='projects'?'projects':'home'} {...(focusTarget===undefined?{}:{focusTarget})} {...(closeFocus===undefined?{}:{onCloseFocus:closeFocus})} {...(openInvestigation===undefined?{}:{onOpenInvestigation:openInvestigation})} {...(initialProject===undefined?{}:{initialProject})} follow={selectedFollow} followAnalysis={followAnalysis} {...(followDemandAnalysis?{followDemandAnalysis}:{})} attentionOrder={ready?rows.map(row=>row.id):[]} sessionAvailable={id=>ready&&rows.some(row=>row.id===id)} attention={id=>{const row=rows.find(row=>row.id===id);return ready&&row?attentionPresentation(row.id,row.attention,statuses.get(row.id)):undefined}} openSession={id=>{const row=rows.find(row=>row.id===id);if(row)openSession(row.id)}}/>}
+    <AssignedWorkPanel {...(renderContracts?{renderContracts}:{})} key={view+':'+intent.revision} view={view==='projects'?'projects':'home'} {...(focusTarget===undefined?{}:{focusTarget})} {...(closeFocus===undefined?{}:{onCloseFocus:closeFocus})} {...(openInvestigation===undefined?{}:{onOpenInvestigation:openInvestigation})} {...(initialProject===undefined?{}:{initialProject})} follow={selectedFollow} followAnalysis={followAnalysis} {...(followDemandAnalysis?{followDemandAnalysis}:{})} attentionOrder={ready?rows.map(row=>row.id):[]} sessionAvailable={id=>ready&&rows.some(row=>row.id===id)} attention={id=>{const row=rows.find(row=>row.id===id);return ready&&row?attentionPresentation(row.id,row.attention,statuses.get(row.id)):undefined}} openSession={id=>{const row=rows.find(row=>row.id===id);if(row)openSession(row.id)}}/>}
   </div>
  </main>
 }

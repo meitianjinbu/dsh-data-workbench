@@ -1,5 +1,5 @@
 import type { RemoteStream, RemoteStreamItem, RemoteStreamOptions } from '@deepseek-ai/dsh-api-gateway/client'
-import type { WorkListFrame, BusinessQuestionFrame, DemandScope } from '../types.ts'
+import type { WorkListFrame, BusinessQuestionFrame, DemandScope, PortFrame } from '../types.ts'
 import { verifyAssignedWork } from './assigned-work.ts'
 import {decodeBusinessQuestions} from '../business-questions.ts'
 
@@ -48,4 +48,13 @@ export function createAuthorizedWorkFollower(create:CreateStream<WorkListFrame>,
 }
 export function createBusinessQuestionFollower(create:CreateStream<BusinessQuestionFrame>,open:(signal:AbortSignal)=>AsyncIterable<BusinessQuestionFrame>):BusinessQuestionFollower{
  return createAuthorizedFollower(create,open,decodeBusinessQuestions,{status:'unavailable'},'DataOS business questions')
+}
+
+export function createAuthorizedPortFollower(create:CreateStream<PortFrame>,open:(signal:AbortSignal)=>AsyncIterable<PortFrame>):Follower<PortFrame>{
+ return createAuthorizedFollower(create,open,v=>{
+  if(!v||typeof v!=='object'||!('status' in v))return undefined
+  if(v.status==='unavailable')return {status:'unavailable'}
+  if(v.status==='available'&&'viewJson' in v&&typeof v.viewJson==='string')return {status:'available',viewJson:v.viewJson}
+  return undefined
+ },{status:'unavailable'},'DataOS authorized contract')
 }

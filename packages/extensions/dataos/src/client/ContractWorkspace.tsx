@@ -30,7 +30,7 @@ const diffLabels = {codeLabel:'差异',wrapLabel:'自动换行',unwrapLabel:'取
 function Rules({ items }: { items: RuleView[] }) {
   return items.length ? <ul>{items.map(item => <li key={item.pointer}><code>{item.pointer}</code><JsonTree data={{rule:item.rule}} label="规则内容" labels={treeLabels}/></li>)}</ul> : <p>未声明相关规则</p>
 }
-export function ContractWorkspace({ view, port, validate, revision, save, recover, navigationField, navigationRevision, workspaceTools, focusSuggestion, quoteForAI, listCandidates, workScope, initialSuggestion, tabVisible }: {
+export function ContractWorkspace({ view, port, validate, revision, save, recover, navigationField, navigationRevision, workspaceTools, focusSuggestion, quoteForAI, listCandidates, workScope, initialSuggestion, tabVisible, onLeaveState }: {
   view: PortView; port: PortRequest
   navigationField?: string; navigationRevision: number
   workspaceTools?: Parameters<typeof NativeWorkspaceTools>[0]
@@ -38,6 +38,7 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   focusSuggestion?: WorkSuggestion
   initialSuggestion?: WorkSuggestion
   tabVisible: boolean
+  onLeaveState?: (blocked:boolean,pending:boolean)=>void
   quoteForAI?: (pointer?:string)=>boolean
   listCandidates?: (signal:AbortSignal)=>Promise<CandidateListResult>
   validate: (json: string, signal: AbortSignal) => Promise<CandidateResult>
@@ -163,6 +164,9 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   const workState=candidateWorkspaceState(history,checkpoint)
   const unsaved=workState.kind==='editing'
   const lifecycle=lifecycleProjection(view,workState,validation)
+  const leavingBlocked=unsaved||editLocked||checking||!!fieldEdit||!!editorSession
+  const leavingPending=saving||recovering||checking
+  useEffect(()=>{onLeaveState?.(leavingBlocked,leavingPending)},[onLeaveState,leavingBlocked,leavingPending])
   const workingLabel={baseline:'发布基线',saved:'已保存项目候选',editing:'未保存候选修改'}[workState.kind]
   const activeLifecycle=lifecycleOf(section)
   const configuredEditor=editorEndpoint(view.editorUrl,window.location.origin)

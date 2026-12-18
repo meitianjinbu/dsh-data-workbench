@@ -1,6 +1,6 @@
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {Button,Tag} from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type {AssignedWork,AnalysisSnapshot} from '../types.ts'
+import type {AssignedWork,AnalysisSnapshot,ContractCatalog} from '../types.ts'
 import type {FollowSessionWork} from './WorkScope.tsx'
 import {analysisQuote} from './work-navigation.ts'
 import type {FollowDemandAnalysis} from './authorized-work-stream.ts'
@@ -8,14 +8,16 @@ import {sameWorkBinding,sameDomainSnapshot,verifyAssignedWork} from './assigned-
 import css from './Workbench.module.css'
 import {DeliveryJourney} from './DeliveryJourney.tsx'
 
+export type RenderProjectContracts=(catalog:ContractCatalog,onClose:()=>void)=>ReactNode
 const issueStatus:Readonly<Record<string,string>>={OPEN:'待调查',INVESTIGATING:'调查中',WAITING_DECISION:'待人工判断',VERIFYING:'验证中',RESOLVED:'已解决',DEFERRED:'已延期',NOT_APPLICABLE:'不适用'}
 const agentStatus:Readonly<Record<NonNullable<AnalysisSnapshot['execution']>['agent'],string>>={running:'AI 执行中',idle:'Agent 已授权 · 空闲','not-authorized':'当前无有效 Agent 授权',unavailable:'Agent 状态不可用'}
 const resumeStatus:Readonly<Record<NonNullable<AnalysisSnapshot['execution']>['resume'],string>>={pending:'存在待恢复事件',empty:'无待恢复事件',unavailable:'待恢复状态不可用'}
 const collaborationStatus:Readonly<Record<string,string>>={OPEN:'待答复',ANSWERED:'已答复',CANCELLED:'已取消'}
 /** No approval surface. An exact authorized snapshot is discarded on carrier loss. */
-export function DemandAnalysisPanel({work,follow,followDemand,onClose,onResume,insertQuote,resumeBusy=false,primary=false}:{work:AssignedWork;follow:FollowSessionWork;followDemand?:FollowDemandAnalysis;onClose:()=>void;onResume?:()=>void;insertQuote?:(text:string)=>boolean;resumeBusy?:boolean;primary?:boolean}){
+export function DemandAnalysisPanel({work,follow,followDemand,onClose,onResume,insertQuote,resumeBusy=false,primary=false,renderContracts}:{work:AssignedWork;follow:FollowSessionWork;followDemand?:FollowDemandAnalysis;onClose:()=>void;onResume?:()=>void;insertQuote?:(text:string)=>boolean;resumeBusy?:boolean;primary?:boolean;renderContracts?:RenderProjectContracts}){
  const [state,setState]=useState<{binding:string;value:AnalysisSnapshot|null}>()
  const [refresh,setRefresh]=useState(0)
+ const [studio,setStudio]=useState(false)
  const [quoting,setQuoting]=useState(false)
  const [quoteStatus,setQuoteStatus]=useState('')
  const quoteController=useRef<AbortController|undefined>(undefined)
@@ -41,6 +43,7 @@ export function DemandAnalysisPanel({work,follow,followDemand,onClose,onResume,i
   return()=>{controller.abort();quoteController.current?.abort();latest.current=undefined}
  },[binding,follow,followDemand,work])
  const current=state?.binding===binding?state.value:undefined
+ useEffect(()=>{if(!current)setStudio(false)},[current===undefined||current===null])
  const pendingIssues=current?.issues.filter(i=>!i.stale&&!['RESOLVED','DEFERRED','NOT_APPLICABLE'].includes(i.status)).length??0
  const pendingRequests=current?.collaboration.filter(q=>!q.stale&&q.status==='OPEN').length??0
  async function quote(issueId?:string){
@@ -61,8 +64,9 @@ export function DemandAnalysisPanel({work,follow,followDemand,onClose,onResume,i
   }catch{if(!controller.signal.aborted)setQuoteStatus('调查授权核对失败，未引用。')}
   finally{controller.abort();if(quoteController.current===controller){quoteController.current=undefined;setQuoting(false)}}
  }
+ if(primary&&studio&&current?.contractCatalog&&renderContracts)return renderContracts(current.contractCatalog,()=>setStudio(false))
  return <section aria-label="需求分析工作区" className={primary?css.investigation:undefined} style={{display:'grid',gap:14,border:primary?'1px solid #e1e7ef':'1px solid var(--dsw-alias-border-l2)',padding:primary?24:16,borderRadius:10,overflowWrap:'anywhere'}}>
-  <header style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><div><h2 style={{margin:0,fontSize:18}}>需求分析 · {work.title}</h2><small>项目 {work.projectId} / {work.demandId}</small></div><div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}>{onResume&&work.sessionId&&current&&<Button size="sm" variant="primary" disabled={resumeBusy||quoting} onClick={()=>{if(latest.current===current)onResume()}}>{primary?'进入 AI 协作':'返回原生协作会话'}</Button>}<Button size="sm" variant="outline" disabled={quoting||resumeBusy} onClick={()=>{latest.current=undefined;setState(undefined);setRefresh(v=>v+1)}}>刷新调查</Button><Button size="sm" variant="ghost" onClick={onClose}>{primary?'返回工作清单':'关闭调查'}</Button></div></header>
+  <header style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><div><h2 style={{margin:0,fontSize:18}}>需求分析 · {work.title}</h2><small>项目 {work.projectId} / {work.demandId}</small></div><div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}>{onResume&&work.sessionId&&current&&<Button size="sm" variant="primary" disabled={resumeBusy||quoting} onClick={()=>{if(latest.current===current)onResume()}}>{primary?'进入 AI 协作':'返回原生协作会话'}</Button>}{primary&&renderContracts&&current?.contractCatalog?.status==='available'&&<Button size="sm" variant="outline" onClick={()=>{if(latest.current===current)setStudio(true)}}>查看可复用契约</Button>}<Button size="sm" variant="outline" disabled={quoting||resumeBusy} onClick={()=>{latest.current=undefined;setState(undefined);setRefresh(v=>v+1)}}>刷新调查</Button><Button size="sm" variant="ghost" onClick={onClose}>{primary?'返回工作清单':'关闭调查'}</Button></div></header>
   {current===undefined?<p role="status">正在读取授权调查…</p>:current===null?<p role="status">当前需求调查不可用，请重新确认工作授权。</p>:<>
    <div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}><Tag tone={pendingIssues?'warning':'neutral'}>待处理问题 {pendingIssues}{current.hasMore?'（摘要）':''}</Tag><Tag tone={pendingRequests?'warning':'neutral'}>待答复 {pendingRequests}{current.hasMore?'（摘要）':''}</Tag><small>r{current.revision} · 调查快照</small></div>
    {primary&&<DeliveryJourney key={current.demandId+':'+current.revision} analysis={current}/>}

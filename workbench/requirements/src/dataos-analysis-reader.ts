@@ -1,10 +1,11 @@
 import type {HostReviewGateway,DemandEvidenceGateway} from './domain-gateway.ts'
-import type {AssignedWork,ExecutionSnapshot,WorkListFrame,WorkSelector} from '../../../packages/extensions/dataos/src/types.ts'
+import type {AssignedWork,ContractCatalog,ExecutionSnapshot,WorkListFrame,WorkSelector} from '../../../packages/extensions/dataos/src/types.ts'
+import {contractCatalogLimit,decodeContractCatalog} from '../../../packages/extensions/dataos/src/contract-catalog.ts'
 import {decodeAnalysisSnapshot} from '../../../packages/extensions/dataos/src/analysis-snapshot.ts'
 
 import {readDemandDeliverySnapshot,readDemandVerificationHistory} from './dataos-demand-evidence.ts'
 
-type Gateway=Pick<HostReviewGateway,'listAssignedWork'|'loadDemandState'|'pendingResumeEvents'>&DemandEvidenceGateway
+type Gateway=Pick<HostReviewGateway,'listAssignedWork'|'loadDemandState'|'pendingResumeEvents'|'discoverDemandProducts'>&DemandEvidenceGateway
 /** Only the trusted runtime can inspect its active grant. Never a wire capability. */
 export interface ExecutionReader{
  inspect(context:unknown,work:AssignedWork,signal:AbortSignal):Promise<ExecutionSnapshot['agent']>
@@ -27,6 +28,27 @@ async function executionSnapshot(gateway:Gateway,context:unknown,work:AssignedWo
 }
 const unavailable:WorkListFrame={status:'unavailable'}
 function record(v:unknown):v is Record<string,unknown>{return !!v&&typeof v==='object'&&!Array.isArray(v)}
+async function readContractCatalog(gateway:Gateway,context:unknown,work:AssignedWork,signal:AbortSignal):Promise<ContractCatalog|undefined>{
+ if(!gateway.discoverDemandProducts)return undefined
+ const scope={projectId:work.projectId,demandId:work.demandId,authorized:false as const}
+ const denied:ContractCatalog={...scope,status:'unavailable'}
+ try{
+  const raw=await gateway.discoverDemandProducts(context,{demandId:work.demandId,limit:21})
+  signal.throwIfAborted()
+  if(!Array.isArray(raw)||raw.length>21)return denied
+  const items:unknown[]=[]
+  let hasMore=raw.length>20
+  for(const product of raw.slice(0,20)){
+   if(!record(product)||product.authorized!==false||product.dataAccessGranted!==false||!Array.isArray(product.outputPorts))return denied
+   for(const o of product.outputPorts){
+    if(!record(o))return denied
+    if(items.length>=contractCatalogLimit){hasMore=true;break}
+    items.push({name:product.name,port:{demandId:work.demandId,productRef:product.productRef,releaseHash:product.releaseHash,portId:o.portId},contractRef:o.contractRef})
+   }
+  }
+  return decodeContractCatalog({...scope,status:'available',items,hasMore},work)??denied
+ }catch{return denied}
+}
 export async function readAnalysisFrame(gateway:Gateway,context:unknown,selector:WorkSelector,signal:AbortSignal,reader?:ExecutionReader):Promise<WorkListFrame>{
  try{
   signal.throwIfAborted()
@@ -56,7 +78,8 @@ export async function readAnalysisFrame(gateway:Gateway,context:unknown,selector
   const deliverySnapshot=postBaseline?await readDemandDeliverySnapshot(gateway,context,work.demandId,signal,work):undefined
   const verificationHistory=postBaseline?await readDemandVerificationHistory(gateway,context,work.demandId,signal):undefined
   if(deliverySnapshot&&deliverySnapshot.aggregateRevision!==work.revision)return unavailable
-  const analysis=decodeAnalysisSnapshot({execution,demandStatus:work.status,deliverySnapshot,verificationHistory,demandId:work.demandId,projectId:work.projectId,sessionId:work.sessionId,revision:work.revision,intent:projectedIntent,issues,collaboration,hasMore,authorized:false},work)
+  const contractCatalog=await readContractCatalog(gateway,context,work,signal)
+  const analysis=decodeAnalysisSnapshot({contractCatalog,execution,demandStatus:work.status,deliverySnapshot,verificationHistory,demandId:work.demandId,projectId:work.projectId,sessionId:work.sessionId,revision:work.revision,intent:projectedIntent,issues,collaboration,hasMore,authorized:false},work)
   if(!analysis)return unavailable
   const after=await gateway.listAssignedWork(context,selector)
   signal.throwIfAborted()

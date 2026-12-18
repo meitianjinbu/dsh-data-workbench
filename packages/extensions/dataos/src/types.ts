@@ -108,7 +108,10 @@ export interface ExecutionSnapshot {
  agent:'running'|'idle'|'not-authorized'|'unavailable'
  resume:'pending'|'empty'|'unavailable'
 }
+export interface ContractCatalogItem {name:string;port:PortRequest;contractRef:{kind:'DataContract';id:string;version:string;contentHash:string}}
+export type ContractCatalog = {projectId:string;demandId:string;authorized:false}&({status:'available';items:ContractCatalogItem[];hasMore:boolean}|{status:'unavailable'})
 export interface AnalysisSnapshot {
+ contractCatalog?:ContractCatalog
  execution?:ExecutionSnapshot
  demandStatus?:string
  deliverySnapshot?:DemandDeliverySnapshot

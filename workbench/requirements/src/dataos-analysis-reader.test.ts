@@ -1,5 +1,6 @@
 import {describe,it,expect,vi} from 'vitest'
 import {readAnalysisFrame} from './dataos-analysis-reader.ts'
+import {decodeContractCatalog} from '../../../packages/extensions/dataos/src/contract-catalog.ts'
 const work={demandId:'d',projectId:'p',sessionId:'s',revision:4,status:'ANALYZING',title:'Renewal'}
 const raw={demand:{demandId:'d',projectId:'p',revision:4},intent:{goal:'Monthly review',revision:1,consumptionRequirements:[{scenario:'Dashboard'}]},issues:[{id:'scope',question:'Which grain?',status:'OPEN',stale:false,evidence:[{evidenceId:'e',sourceId:'contracts',revision:1,outcome:'FAIL',locator:'private-locator'}]}],collaboration:[{id:'q',question:'Which scope?',status:'OPEN',stale:false,issueIds:['scope'],response:'private-response'}],authorized:false}
 const signal=new AbortController().signal
@@ -115,4 +116,30 @@ it('reads real baseline, handoff and failed consumption evidence in the independ
   expect(await readAnalysisFrame(gateway,{...owner,tenantId:'other'},scope,signal)).toEqual({status:'unavailable'})
   expect(await readAnalysisFrame(gateway,{...owner,projectIds:[]},scope,signal)).toEqual({status:'unavailable'})
  }finally{await gateway.close()}
+})
+
+describe('project contract catalog',()=>{
+const work={demandId:'d',projectId:'p',title:'Demand',sessionId:null,revision:1,status:'ANALYZING'}
+const hash='a'.repeat(64)
+const product={productRef:{kind:'DataProduct',domainId:'domain',id:'renewal',version:'1.0.0',contentHash:hash},name:'Renewal',releaseHash:hash,outputPorts:[{portId:'monthly',contractRef:{kind:'DataContract',id:'renewal-contract',version:'1.0.0',contentHash:hash}}],authorized:false,dataAccessGranted:false,privateField:'secret'}
+const signal=new AbortController().signal
+ it('discovers only after exact work authorization and strips private metadata',async()=>{
+  const discoverDemandProducts=vi.fn(async()=>[product])
+  const gateway={listAssignedWork:vi.fn(async()=>({status:'available' as const,items:[work],hasMore:false})),loadDemandState:vi.fn(async()=>({demand:work,authorized:false,intent:null,issues:[],collaboration:[]})) as never,discoverDemandProducts}
+  expect(await readAnalysisFrame(gateway,{}, {projectId:'foreign',demandId:'d'},signal)).toEqual({status:'unavailable'})
+  expect(discoverDemandProducts).not.toHaveBeenCalled()
+  const frame=await readAnalysisFrame(gateway,{}, {projectId:'p',demandId:'d'},signal)
+  expect(discoverDemandProducts).toHaveBeenCalledWith({}, {demandId:'d',limit:21})
+  expect(frame).toMatchObject({analysis:{contractCatalog:{status:'available',items:[{name:'Renewal',port:{demandId:'d',portId:'monthly',releaseHash:hash}}],hasMore:false,authorized:false}}})
+  expect(JSON.stringify(frame)).not.toContain('secret')
+ })
+ it('rejects a forged scope or authority and duplicate port identity',()=>{
+  const item={name:'Renewal',port:{productRef:product.productRef,releaseHash:hash,demandId:'d',portId:'monthly'},contractRef:product.outputPorts[0]!.contractRef}
+  const catalog={status:'available',demandId:'d',projectId:'p',items:[item],hasMore:false,authorized:false}
+  expect(decodeContractCatalog(catalog,work)).toEqual(catalog)
+  expect(decodeContractCatalog({...catalog,projectId:'other'},work)).toBeUndefined()
+  expect(decodeContractCatalog({...catalog,authorized:true},work)).toBeUndefined()
+  expect(decodeContractCatalog({...catalog,items:[item,item]},work)).toBeUndefined()
+  expect(decodeContractCatalog({...catalog,items:[{...item,port:{...item.port,demandId:'other'}}]},work)).toBeUndefined()
+ })
 })

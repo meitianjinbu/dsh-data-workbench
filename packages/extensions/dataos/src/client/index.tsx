@@ -18,7 +18,7 @@ import {createWorkbenchNavigation} from './workbench-navigation.ts'
 import type {AssignedWork} from '../types.ts'
 import type {WorkFollower,FollowDemandAnalysis} from './authorized-work-stream.ts'
 import { matchesWorkDemand } from './assigned-work.ts'
-import { createAuthorizedWorkFollower,createBusinessQuestionFollower } from './authorized-work-stream.ts'
+import { createAuthorizedWorkFollower,createBusinessQuestionFollower,createAuthorizedPortFollower } from './authorized-work-stream.ts'
 import type { PortResultReference } from './port-result-reference.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -29,6 +29,8 @@ import { parsePortAddress } from './address.ts'
 import { portProvider } from './provider.ts'
 import { decodePortView, type PortView } from './contract-view.ts'
 import { resolveFieldNavigation, type FieldNavigationParams } from './edit-history.ts'
+import {ProjectContractStudio,type ProjectContractTools} from './ProjectContractStudio.tsx'
+import type {RenderProjectContracts} from './DemandAnalysisPanel.tsx'
 import { ContractWorkspace } from './ContractWorkspace.tsx'
 
 declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
@@ -116,6 +118,27 @@ function registerWorkspace(ctx: Context): void {
   const followSessionWork:FollowSessionWork=(sessionId,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'session',sessionId},generation))(signal,onCarrierLost)
   const followAnalysis:FollowSessionWork=(sessionId,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'analysis',sessionId},generation))(signal,onCarrierLost)
   const followDemandAnalysis:FollowDemandAnalysis=(scope,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'demand-analysis',projectId:scope.projectId,demandId:scope.demandId},generation))(signal,onCarrierLost)
+  const validate: Validate = async (request, signal) => {
+    const result = await ctx.remote.dataos.validateCandidate(request, signal)
+    return result.ok ? result.value : { status: 'unavailable', authorized: false }
+  }
+  const revision: Revision = async (request, signal) => {
+    const result = await ctx.remote.dataos.candidateRevision(request, signal)
+    return result.ok ? result.value : { status: 'unavailable' }
+  }
+  const save: Save = async (request, signal) => {
+    const result = await ctx.remote.dataos.saveCandidate(request, signal)
+    return result.ok ? result.value : { status: 'unavailable', authorized: false }
+  }
+  const listCandidates:ListCandidates=async(request,signal)=>{
+    const result=await ctx.remote.dataos.listCandidates(request,signal)
+    return result.ok?result.value:{status:'unavailable',authorized:false}
+  }
+  const recover: Recover = async (request, signal) => {
+    const result = await ctx.remote.dataos.recoverCandidate(request, signal)
+    return result.ok ? result.value : { status: 'unavailable' }
+  }
+  const contractTools:ProjectContractTools={validate,revision,save,recover,listCandidates,follow:(port,signal,lost)=>createAuthorizedPortFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followPort(port,generation))(signal,lost)}
   ctx.effect(() => ctx.resources.register(portProvider(ctx.remote.dataos)), 'dataos: native port provider')
   ctx.effect(()=>ctx.sidebarRightTabs.register({id:analysisId,kind:analysisKind,title:()=> '需求调查'}),'dataos: native demand analysis tab')
   function AnalysisBody({useTabInfo,sessionId,inputActions}:PropsRuntime<'sidebar.right.pane.tab'>){
@@ -131,7 +154,11 @@ function registerWorkspace(ctx: Context): void {
     // Only the navigation intent is retained within this plugin scope. The focus panel
     // reads a new exact-demand lease; it never restores a cached domain record.
     const navigation=createWorkbenchNavigation()
+    let leaveGuard:(()=>boolean)|undefined
+    const registerLeaveGuard=(guard:()=>boolean)=>{leaveGuard=guard;return()=>{if(leaveGuard===guard)leaveGuard=undefined}}
+    const renderContracts:RenderProjectContracts=(catalog,onClose)=><ProjectContractStudio catalog={catalog} tools={contractTools} onClose={onClose} registerLeaveGuard={registerLeaveGuard}/>
     function showFocus(work:AssignedWork,origin?:'home'|'projects'){
+      if(leaveGuard&&!leaveGuard())return
       const target=workTarget(work)
       const follow:WorkFollower=async function*(signal,lost){
         for await(const frame of followDemandAnalysis({projectId:target.projectId,demandId:target.demandId},signal,lost)){
@@ -147,7 +174,7 @@ function registerWorkspace(ctx: Context): void {
       scope.layout.selectPanel(origin==='projects'?projectsPanel:homePanel)
     }
     scope.slots.inject('conversation.session.header.actions',()=>scope.slots.register({name:'conversation.session.header.actions',id:'dataos-work-scope',order:10,inject:()=>({followSessionWork,returnToWork:(work:AssignedWork)=>showFocus(work),openAnalysis:(sessionId:PropsRuntime<'conversation.session.header.actions'>['sessionId'])=>{scope.sidebarRight.openTabIn(sessionId,analysisKind)}})},WorkHeader))
-    const workProps=()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),followAssignedWork,followAnalysis,followDemandAnalysis,followBusinessQuestions,submitBusinessAnswer,navigation})
+    const workProps=()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),followAssignedWork,followAnalysis,followDemandAnalysis,followBusinessQuestions,submitBusinessAnswer,navigation,renderContracts})
     scope.slots.inject('main',()=>{
       const dispose=scope.slots.register({name:'main',key:homePanel,inject:()=>({...workProps(),view:'home' as const,openInvestigation:(work:AssignedWork)=>showFocus(work,'home')})},MyWork)
       // DataOS owns the initial product entry; native Session navigation remains explicit.
@@ -156,7 +183,7 @@ function registerWorkspace(ctx: Context): void {
     })
     scope.slots.inject('main',()=>scope.slots.register({name:'main',key:projectsPanel,inject:()=>({...workProps(),view:'projects' as const,openInvestigation:(work:AssignedWork)=>showFocus(work,'projects')})},MyWork))
     scope.slots.inject('main',()=>scope.slots.register({name:'main',key:focusPanel,inject:()=>({...workProps(),view:'focus' as const,closeFocus})},MyWork))
-    scope.slots.inject('sidebar',()=>scope.slots.register({name:'sidebar',priority:-100,inject:()=>({selectPanel:(panel:typeof homePanel)=>{navigation.global();scope.layout.selectPanel(panel)},toggleSidebar:()=>scope.layout.toggleSidebar(),followAssignedWork,followBusinessQuestions})},ProductNavigation))
+    scope.slots.inject('sidebar',()=>scope.slots.register({name:'sidebar',priority:-100,inject:()=>({selectPanel:(panel:typeof homePanel)=>{if(leaveGuard&&!leaveGuard())return;navigation.global();scope.layout.selectPanel(panel)},toggleSidebar:()=>scope.layout.toggleSidebar(),followAssignedWork,followBusinessQuestions})},ProductNavigation))
     scope.slots.inject('shell.leading',()=>scope.slots.register({name:'shell.leading',priority:-100,inject:()=>({toggleSidebar:()=>scope.layout.toggleSidebar()})},ProductLeading))
   })
   ctx.slots.inject('tool.call.toolview',()=>ctx.slots.register({
@@ -180,26 +207,6 @@ function registerWorkspace(ctx: Context): void {
     canOpen:address=>parsePortAddress(address)!==undefined,
     title:address=>{const request=parsePortAddress(address);return request?'关系 / '+request.productRef.id+' / '+request.portId:'DataOS 关系'}
   }), 'dataos: native published relations tab')
-  const validate: Validate = async (request, signal) => {
-    const result = await ctx.remote.dataos.validateCandidate(request, signal)
-    return result.ok ? result.value : { status: 'unavailable', authorized: false }
-  }
-  const revision: Revision = async (request, signal) => {
-    const result = await ctx.remote.dataos.candidateRevision(request, signal)
-    return result.ok ? result.value : { status: 'unavailable' }
-  }
-  const save: Save = async (request, signal) => {
-    const result = await ctx.remote.dataos.saveCandidate(request, signal)
-    return result.ok ? result.value : { status: 'unavailable', authorized: false }
-  }
-  const listCandidates:ListCandidates=async(request,signal)=>{
-    const result=await ctx.remote.dataos.listCandidates(request,signal)
-    return result.ok?result.value:{status:'unavailable',authorized:false}
-  }
-  const recover: Recover = async (request, signal) => {
-    const result = await ctx.remote.dataos.recoverCandidate(request, signal)
-    return result.ok ? result.value : { status: 'unavailable' }
-  }
   function Body(props: PropsRuntime<'sidebar.right.pane.tab'>) { return <PortBody {...props} validate={validate} revision={revision} save={save} recover={recover} listCandidates={listCandidates} followSessionWork={followSessionWork} sidebar={ctx.sidebarRight} relationsOnly={false}/> }
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab', key: id,

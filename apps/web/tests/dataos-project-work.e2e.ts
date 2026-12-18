@@ -291,6 +291,29 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    // must be usable before scrolling the list or the details.
    await expect.poll(async()=>{const r=await resumeAnalysis.boundingBox(),v=page.viewportSize();return !!r&&!!v&&r.y>=0&&r.y+r.height<=v.height&&r.x>=0&&r.x+r.width<=v.width},{timeout:20_000}).toBe(true)
    await capture('01c2-native-demand-analysis-home-action')
+   // Independent project Contract Studio: select the real authorized published port,
+   // inspect structured fields, recover an existing candidate and guard dirty exit.
+   await analysisHome.getByRole('button',{name:'查看可复用契约',exact:true}).click()
+   const projectStudio=work.getByRole('region',{name:'项目契约工作区'})
+   await projectStudio.waitFor({timeout:20_000})
+   await projectStudio.getByRole('button').filter({hasText:'monthly'}).click()
+   const projectContract=projectStudio.getByRole('region',{name:'授权端口契约'})
+   await projectContract.waitFor({timeout:20_000})
+   expect(await page.locator('[data-conversation-scroll]:visible').count()).toBe(0)
+   await capture('01x-project-contract-studio-1440')
+   await projectContract.getByRole('button',{name:'版本演进',exact:true}).click()
+   await projectContract.getByRole('button',{name:'恢复并审阅',exact:true}).click({timeout:20_000})
+   await expect.poll(async()=>nativeDocumentHash(JSON.parse(await projectContract.getByLabel('候选 JSON').inputValue())),{timeout:20_000}).toBe(candidateHash)
+   const projectDraft=projectContract.getByLabel('候选 JSON')
+   await projectDraft.fill(JSON.stringify({...JSON.parse(await projectDraft.inputValue()),description:{purpose:'unsaved project edit'}}))
+   await projectContract.getByText('未保存候选修改',{exact:true}).first().waitFor()
+   page.once('dialog',dialog=>dialog.dismiss())
+   await projectStudio.getByRole('button',{name:'返回需求调查',exact:true}).click()
+   expect(await projectDraft.inputValue()).toContain('unsaved project edit')
+   page.once('dialog',dialog=>dialog.accept())
+   await projectStudio.getByRole('button',{name:'返回需求调查',exact:true}).click()
+   await analysisHome.getByText('月度客户续约业务目标',{exact:true}).waitFor()
+   expect(await page.locator('[data-conversation-scroll]:visible').count()).toBe(0)
    await resumeAnalysis.click()
    // Native settled Turns fold their process by default. Exercise the same
    // disclosure path as the shipped seeded-history/tool-details E2Es; never

@@ -62,3 +62,21 @@ it('reads an exact unbound demand domain and does not expose session actions',as
  expect(ui.queryByRole('button',{name:'引用需求到 AI 会话'})).toBeNull()
  expect(follow).not.toHaveBeenCalled()
 })
+
+it('opens a project-scoped contract carrier independently of Session, and withdraws it with the parent lease',async()=>{
+ const hash='a'.repeat(64),unbound={...work,sessionId:null}
+ const catalog={status:'available',demandId:'d',projectId:'p',items:[{name:'Renewal product',port:{demandId:'d',portId:'monthly',releaseHash:hash,productRef:{kind:'DataProduct',domainId:'domain',id:'renewal',version:'1',contentHash:hash}},contractRef:{kind:'DataContract',id:'contract',version:'1',contentHash:hash}}],hasMore:false,authorized:false} as const
+ const value={...frame,items:[unbound],analysis:{...frame.analysis,sessionId:null,contractCatalog:{...catalog,items:[...catalog.items]}}} satisfies WorkListFrame
+ let lost=()=>{}
+ const followDemand=async function*(_scope:unknown,signal:AbortSignal,onCarrierLost:()=>void){lost=onCarrierLost;yield value;await new Promise<void>(r=>signal.addEventListener('abort',()=>r(),{once:true}))}
+ const ui=render(<DemandAnalysisPanel primary work={unbound} follow={async function*(){yield frame}} followDemand={followDemand} onClose={()=>{}} renderContracts={(c,close)=><section aria-label="project contract"><p>{c.projectId}/{c.demandId}</p><button onClick={close}>Return</button></section>}/>)
+ await ui.findByRole('button',{name:'查看可复用契约'})
+ fireEvent.click(ui.getByRole('button',{name:'查看可复用契约'}))
+ expect(ui.getByRole('region',{name:'project contract'})).toBeTruthy()
+ expect(ui.queryByText('Monthly review')).toBeNull()
+ fireEvent.click(ui.getByRole('button',{name:'Return'}))
+ await ui.findByText('Monthly review')
+ fireEvent.click(ui.getByRole('button',{name:'查看可复用契约'}))
+ await act(async()=>lost())
+ expect(ui.queryByRole('region',{name:'project contract'})).toBeNull()
+})
