@@ -23,6 +23,11 @@ export function sameWorkBinding(a:AssignedWork,b:AssignedWork):boolean{
  return a.projectId===b.projectId&&a.demandId===b.demandId&&a.sessionId!==null&&a.sessionId===b.sessionId
 }
 
+/** Domain read can match an explicitly unbound work; executing still requires a real session. */
+export function sameDomainSnapshot(a:AssignedWork,b:AssignedWork):boolean{
+ return a.projectId===b.projectId&&a.demandId===b.demandId&&a.sessionId===b.sessionId
+}
+
 /** Exact session lookup is deliberately independent of the bounded My Work roster. */
 export function verifySessionWork(value:unknown,sessionId:string):AssignedWork|undefined{
  const frame=verifyAssignedWork(value)

@@ -50,3 +50,13 @@ describe('authorized project work attention order',()=>{
   expect(orderAssignedWork(input,[])).toEqual(input)
  })
 })
+
+it('validates unbound domain snapshots but rejects invented execution state',()=>{
+ const unbound={...item,sessionId:null}
+ const analysis={demandId:item.demandId,projectId:item.projectId,sessionId:null,revision:item.revision,intent:null,issues:[],collaboration:[],hasMore:false,authorized:false}
+ const value={...frame,items:[unbound],analysis}
+ expect(verifyAssignedWork(value)?.analysis).toEqual(analysis)
+ expect(verifyAssignedWork({...value,analysis:{...analysis,sessionId:'s1'}})).toBeUndefined()
+ expect(verifyAssignedWork({...value,analysis:{...analysis,execution:{agent:'idle',resume:'empty'}}})).toBeUndefined()
+ expect(verifyAssignedWork({...value,analysis:{...analysis,projectId:'foreign'}})).toBeUndefined()
+})

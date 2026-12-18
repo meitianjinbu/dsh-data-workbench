@@ -13,9 +13,10 @@ import { MyWork } from './MyWork.tsx'
 import { ProductNavigation,ProductLeading,homePanel,projectsPanel,focusPanel } from './ProductNavigation.tsx'
 import type {SubmitBusinessAnswer} from './BusinessQuestionPanel.tsx'
 import { DecisionWorkContext,WorkHeader,WorkScopeLine,useSessionWork,type FollowSessionWork } from './WorkScope.tsx'
-import {workTarget,exactFocusWork,type WorkTarget} from './workbench-projection.ts'
+import {workTarget,exactFocusWork} from './workbench-projection.ts'
+import {createWorkbenchNavigation} from './workbench-navigation.ts'
 import type {AssignedWork} from '../types.ts'
-import type {WorkFollower} from './authorized-work-stream.ts'
+import type {WorkFollower,FollowDemandAnalysis} from './authorized-work-stream.ts'
 import { matchesWorkDemand } from './assigned-work.ts'
 import { createAuthorizedWorkFollower,createBusinessQuestionFollower } from './authorized-work-stream.ts'
 import type { PortResultReference } from './port-result-reference.ts'
@@ -114,6 +115,7 @@ function registerWorkspace(ctx: Context): void {
   }
   const followSessionWork:FollowSessionWork=(sessionId,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'session',sessionId},generation))(signal,onCarrierLost)
   const followAnalysis:FollowSessionWork=(sessionId,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'analysis',sessionId},generation))(signal,onCarrierLost)
+  const followDemandAnalysis:FollowDemandAnalysis=(scope,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'demand-analysis',projectId:scope.projectId,demandId:scope.demandId},generation))(signal,onCarrierLost)
   ctx.effect(() => ctx.resources.register(portProvider(ctx.remote.dataos)), 'dataos: native port provider')
   ctx.effect(()=>ctx.sidebarRightTabs.register({id:analysisId,kind:analysisKind,title:()=> '需求调查'}),'dataos: native demand analysis tab')
   function AnalysisBody({useTabInfo,sessionId,inputActions}:PropsRuntime<'sidebar.right.pane.tab'>){
@@ -127,40 +129,34 @@ function registerWorkspace(ctx: Context): void {
   ctx.inject(['layout','uiWorkspace','uiSession.sessionStatus','slots'],(scope:Context)=>{
     scope.slots.inject('conversation.decision.context',()=>scope.slots.register({name:'conversation.decision.context',id:'dataos-decision-scope',order:10,inject:()=>({followSessionWork})},DecisionWorkContext))
     // Only the navigation intent is retained within this plugin scope. The focus panel
-    // reads a new exact-session lease; it never restores a cached domain record.
-    type FocusRoute={target:WorkTarget;origin:'home'|'projects';follow:WorkFollower}
-    let focusRoute:FocusRoute|undefined
-    let returnProject:string|undefined
-    function showFocus(work:AssignedWork,origin?:FocusRoute['origin']){
+    // reads a new exact-demand lease; it never restores a cached domain record.
+    const navigation=createWorkbenchNavigation()
+    function showFocus(work:AssignedWork,origin?:'home'|'projects'){
       const target=workTarget(work)
-      if(!target)return
-      const previous=focusRoute
-      const same=previous!==undefined&&previous.target.projectId===target.projectId&&previous.target.demandId===target.demandId&&previous.target.sessionId===target.sessionId
       const follow:WorkFollower=async function*(signal,lost){
-        for await(const frame of followSessionWork(target.sessionId,signal,lost)){
+        for await(const frame of followDemandAnalysis({projectId:target.projectId,demandId:target.demandId},signal,lost)){
           if(!exactFocusWork(frame,target)){yield {status:'unavailable'};return}
           yield frame
         }
       }
-      focusRoute={target,origin:origin??(same&&previous?previous.origin:'home'),follow}
+      navigation.focus(target,follow,origin)
       scope.layout.selectPanel(focusPanel)
     }
     function closeFocus(){
-      const route=focusRoute
-      returnProject=route?.origin==='projects'?route.target.projectId:undefined
-      scope.layout.selectPanel(route?.origin==='projects'?projectsPanel:homePanel)
+      const origin=navigation.closeFocus()
+      scope.layout.selectPanel(origin==='projects'?projectsPanel:homePanel)
     }
     scope.slots.inject('conversation.session.header.actions',()=>scope.slots.register({name:'conversation.session.header.actions',id:'dataos-work-scope',order:10,inject:()=>({followSessionWork,returnToWork:(work:AssignedWork)=>showFocus(work),openAnalysis:(sessionId:PropsRuntime<'conversation.session.header.actions'>['sessionId'])=>{scope.sidebarRight.openTabIn(sessionId,analysisKind)}})},WorkHeader))
-    const workProps=()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),followAssignedWork,followAnalysis,followBusinessQuestions,submitBusinessAnswer})
+    const workProps=()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),followAssignedWork,followAnalysis,followDemandAnalysis,followBusinessQuestions,submitBusinessAnswer,navigation})
     scope.slots.inject('main',()=>{
       const dispose=scope.slots.register({name:'main',key:homePanel,inject:()=>({...workProps(),view:'home' as const,openInvestigation:(work:AssignedWork)=>showFocus(work,'home')})},MyWork)
       // DataOS owns the initial product entry; native Session navigation remains explicit.
       scope.layout.selectPanel(homePanel)
       return dispose
     })
-    scope.slots.inject('main',()=>scope.slots.register({name:'main',key:projectsPanel,inject:()=>({...workProps(),view:'projects' as const,initialProject:returnProject??'',openInvestigation:(work:AssignedWork)=>showFocus(work,'projects')})},MyWork))
-    scope.slots.inject('main',()=>scope.slots.register({name:'main',key:focusPanel,inject:()=>({...workProps(),view:'focus' as const,followAssignedWork:focusRoute?.follow??followAssignedWork,...(focusRoute?{focusTarget:focusRoute.target}:{}),closeFocus})},MyWork))
-    scope.slots.inject('sidebar',()=>scope.slots.register({name:'sidebar',priority:-100,inject:()=>({selectPanel:(panel:typeof homePanel)=>{returnProject=undefined;scope.layout.selectPanel(panel)},toggleSidebar:()=>scope.layout.toggleSidebar(),followAssignedWork,followBusinessQuestions})},ProductNavigation))
+    scope.slots.inject('main',()=>scope.slots.register({name:'main',key:projectsPanel,inject:()=>({...workProps(),view:'projects' as const,openInvestigation:(work:AssignedWork)=>showFocus(work,'projects')})},MyWork))
+    scope.slots.inject('main',()=>scope.slots.register({name:'main',key:focusPanel,inject:()=>({...workProps(),view:'focus' as const,closeFocus})},MyWork))
+    scope.slots.inject('sidebar',()=>scope.slots.register({name:'sidebar',priority:-100,inject:()=>({selectPanel:(panel:typeof homePanel)=>{navigation.global();scope.layout.selectPanel(panel)},toggleSidebar:()=>scope.layout.toggleSidebar(),followAssignedWork,followBusinessQuestions})},ProductNavigation))
     scope.slots.inject('shell.leading',()=>scope.slots.register({name:'shell.leading',priority:-100,inject:()=>({toggleSidebar:()=>scope.layout.toggleSidebar()})},ProductLeading))
   })
   ctx.slots.inject('tool.call.toolview',()=>ctx.slots.register({

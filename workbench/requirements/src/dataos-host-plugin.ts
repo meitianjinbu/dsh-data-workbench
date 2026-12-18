@@ -62,7 +62,7 @@ export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(c
   ctx.provide('dataosHostAuthority', authority)
   ctx.provide('dataosAuthority', {
     lease: peer => authority.lease(peer),
-    readAnalysis:(context,signal,sessionId)=>readAnalysisFrame(gateway,context,sessionId,signal,composition.executionReader),
+    readAnalysis:(context,signal,selector)=>readAnalysisFrame(gateway,context,selector,signal,composition.executionReader),
     listBusinessQuestions:async(context,signal):Promise<BusinessQuestionFrame>=>{
       const unavailable:BusinessQuestionFrame={status:'unavailable'}
       try{

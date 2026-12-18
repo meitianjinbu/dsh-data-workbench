@@ -45,3 +45,20 @@ it('reauthorizes an exact selected issue before inserting a draft reference; ref
  await ui.findByText('调查已变化或授权不可用，未引用。请刷新后重试。')
  expect(insert).toHaveBeenCalledTimes(1)
 })
+
+it('reads an exact unbound demand domain and does not expose session actions',async()=>{
+ const unbound={...work,sessionId:null}
+ const domainFrame={...frame,items:[unbound],analysis:{...frame.analysis,sessionId:null}} satisfies WorkListFrame
+ const follow=vi.fn(async function*(){yield frame})
+ const followDemand=vi.fn(async function*(scope:{projectId:string;demandId:string},signal:AbortSignal){
+  expect(scope).toEqual({projectId:'p',demandId:'d'})
+  yield domainFrame
+  await new Promise<void>(r=>signal.addEventListener('abort',()=>r(),{once:true}))
+ })
+ const ui=render(<DemandAnalysisPanel work={unbound} follow={follow} followDemand={followDemand} onClose={vi.fn()} onResume={vi.fn()} insertQuote={vi.fn()} primary/>)
+ await ui.findByText('Monthly review')
+ expect(ui.getByText('尚未启动 AI 执行会话')).toBeTruthy()
+ expect(ui.queryByRole('button',{name:'进入 AI 协作'})).toBeNull()
+ expect(ui.queryByRole('button',{name:'引用需求到 AI 会话'})).toBeNull()
+ expect(follow).not.toHaveBeenCalled()
+})

@@ -19,9 +19,9 @@ export function workInProject(frame:WorkListFrame|undefined,projectId:string):As
 }
 
 /** An intent to restore one work binding. No title, status or authorization is cached. */
-export type WorkTarget={projectId:string;demandId:string;sessionId:string}
-export function workTarget(row:AssignedWork):WorkTarget|undefined{
- return row.sessionId===null?undefined:{projectId:row.projectId,demandId:row.demandId,sessionId:row.sessionId}
+export type WorkTarget={projectId:string;demandId:string;sessionId:string|null}
+export function workTarget(row:AssignedWork):WorkTarget{
+ return {projectId:row.projectId,demandId:row.demandId,sessionId:row.sessionId}
 }
 export function resolveWorkTarget(frame:WorkListFrame|undefined,target:WorkTarget|undefined):AssignedWork|undefined{
  return frame?.status==='available'&&target?frame.items.find(row=>row.projectId===target.projectId&&row.demandId===target.demandId&&row.sessionId===target.sessionId):undefined

@@ -1034,8 +1034,11 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         }
         return {demandId:id,sessionId,projectId:d.projectId}
       })},
-      listAssignedWork(p,sessionId){return transaction(()=>{
+      listAssignedWork(p,selector){return transaction(()=>{
+        const sessionId=typeof selector==='string'?selector:undefined
+        const scope=selector!==undefined&&typeof selector!=='string'?selector:undefined
         if(sessionId!==undefined&&(!text(sessionId)||sessionId.length>256))fail('INVALID_INPUT')
+        if(scope!==undefined&&(!scope||typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).length!==2||!text(scope.projectId)||scope.projectId.length>512||!text(scope.demandId)||scope.demandId.length>512))fail('INVALID_INPUT')
         if(!p.roles.includes('DATA_BP')||!Array.isArray(p.projectIds)||!p.projectIds.every(text))fail('FORBIDDEN')
         if(!p.projectIds.length)return {status:'available',items:[],hasMore:false}
         const rows=db.prepare(`SELECT d.demand_id,b.session_id,b.actor_id,b.project_id
@@ -1043,7 +1046,8 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           WHERE d.tenant_id=? AND json_extract(d.document,'$.bpId')=?
           AND json_extract(d.document,'$.projectId') IN (SELECT value FROM json_each(?))
           AND (? IS NULL OR b.session_id=?)
-          ORDER BY CASE WHEN json_extract(d.document,'$.status')='FULFILLED' THEN 1 ELSE 0 END,d.demand_id LIMIT 51`).all(p.tenantId,p.actorId,JSON.stringify(p.projectIds),sessionId??null,sessionId??null)
+          AND (? IS NULL OR d.demand_id=?) AND (? IS NULL OR json_extract(d.document,'$.projectId')=?)
+          ORDER BY CASE WHEN json_extract(d.document,'$.status')='FULFILLED' THEN 1 ELSE 0 END,d.demand_id LIMIT 51`).all(p.tenantId,p.actorId,JSON.stringify(p.projectIds),sessionId??null,sessionId??null,scope?.demandId??null,scope?.demandId??null,scope?.projectId??null,scope?.projectId??null)
         const items=rows.slice(0,50).map(row=>{
           const d=domain.get(p,row.demand_id)
           if(d.bpId!==p.actorId||!text(d.projectId)||!text(d.title))fail('FORBIDDEN')

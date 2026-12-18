@@ -41,7 +41,9 @@ export type CandidateListResult =
 
 /** Assigned demand is a domain work reference, not a DSH session. */
 export interface AssignedWork {demandId:string;projectId:string;title:string;status:string;revision:number;sessionId:string|null}
-export type WorkListRequest = {scope:'assigned'}|{scope:'session'|'analysis';sessionId:string}
+export interface DemandScope {projectId:string;demandId:string}
+export type WorkSelector=string|DemandScope
+export type WorkListRequest = {scope:'assigned'}|{scope:'session'|'analysis';sessionId:string}|({scope:'demand-analysis'}&DemandScope)
 export type WorkListFrame = {status:'available';items:AssignedWork[];hasMore:boolean;analysis?:AnalysisSnapshot}|{status:'unavailable'}
 
 /** Recipient-only question, not an approval or a professional investigation projection. */
@@ -57,7 +59,7 @@ export interface DataOSRemoteAuthority {
   listAssignedWork?(context:object,signal:AbortSignal,sessionId?:string):Promise<WorkListFrame>
   listBusinessQuestions?(context:object,signal:AbortSignal):Promise<BusinessQuestionFrame>
   answerBusinessQuestion?(context:object,request:BusinessAnswerRequest,signal:AbortSignal):Promise<BusinessAnswerResult>
-  readAnalysis?(context:object,signal:AbortSignal,sessionId:string):Promise<WorkListFrame>
+  readAnalysis?(context:object,signal:AbortSignal,selector:WorkSelector):Promise<WorkListFrame>
   listCandidates?(context:object,request:CandidateListRequest,signal:AbortSignal):Promise<CandidateListResult>
   recoverCandidate(context: object, request: CandidateRecoveryRequest, signal: AbortSignal): Promise<CandidateRecoveryResult>
   candidateRevision(context: object, request: PortRequest, signal: AbortSignal): Promise<CandidateRevisionResult>
@@ -108,7 +110,7 @@ export interface AnalysisSnapshot {
  execution?:ExecutionSnapshot
  demandId:string
  projectId:string
- sessionId:string
+ sessionId:string|null
  revision:number
  intent:{goal:string;scenarios:string[];revision:number}|null
  issues:{id:string;question:string;status:string;stale:boolean;evidence:{evidenceId:string;sourceId:string;revision:number;outcome:'PASS'|'FAIL'}[];hasMoreEvidence:boolean}[]

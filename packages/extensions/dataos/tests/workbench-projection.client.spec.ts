@@ -25,7 +25,11 @@ describe('DataOS workbench projection: UX-D03/04 and AUD-A01/02/04',()=>{
   expect(resolveWorkTarget(frame,{...target!,sessionId:'s2'})).toBeUndefined()
   expect(resolveWorkTarget({status:'unavailable'},target)).toBeUndefined()
   expect(resolveWorkTarget({status:'available',items:[other],hasMore:false},target)).toBeUndefined()
-  expect(workTarget({...row,sessionId:null})).toBeUndefined()
+  const unbound={...row,sessionId:null}
+  const domainTarget=workTarget(unbound)
+  expect(domainTarget).toEqual({projectId:'sales',demandId:'renewal',sessionId:null})
+  expect(exactFocusWork({status:'available',items:[unbound],hasMore:false},domainTarget)).toEqual(unbound)
+  expect(exactFocusWork({status:'available',items:[row],hasMore:false},domainTarget)).toBeUndefined()
   expect(exactFocusWork(frame,target)).toBeUndefined()
   expect(exactFocusWork({status:'available',items:[row],hasMore:true},target)).toBeUndefined()
   expect(exactFocusWork({status:'available',items:[row],hasMore:false},target)).toEqual(row)

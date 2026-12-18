@@ -1,5 +1,5 @@
 import type { RemoteStream, RemoteStreamItem, RemoteStreamOptions } from '@deepseek-ai/dsh-api-gateway/client'
-import type { WorkListFrame, BusinessQuestionFrame } from '../types.ts'
+import type { WorkListFrame, BusinessQuestionFrame, DemandScope } from '../types.ts'
 import { verifyAssignedWork } from './assigned-work.ts'
 import {decodeBusinessQuestions} from '../business-questions.ts'
 
@@ -7,6 +7,7 @@ type WorkStream<F> = AsyncIterable<Pick<RemoteStreamItem<F>, 'value' | 'signal' 
 type CreateStream<F> = (options: RemoteStreamOptions<F>) => WorkStream<F>
 type Follower<F> = (signal: AbortSignal, onCarrierLost: () => void) => AsyncIterable<F>
 export type WorkFollower=Follower<WorkListFrame>
+export type FollowDemandAnalysis=(scope:DemandScope,signal:AbortSignal,onCarrierLost:()=>void)=>AsyncIterable<WorkListFrame>
 export type BusinessQuestionFollower=Follower<BusinessQuestionFrame>
 
 /** Follow authorized snapshots with native DSH carrier recovery. A carrier loss withdraws

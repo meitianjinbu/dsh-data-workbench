@@ -1,5 +1,5 @@
 import type {HostReviewGateway} from './domain-gateway.ts'
-import type {AssignedWork,ExecutionSnapshot,WorkListFrame} from '../../../packages/extensions/dataos/src/types.ts'
+import type {AssignedWork,ExecutionSnapshot,WorkListFrame,WorkSelector} from '../../../packages/extensions/dataos/src/types.ts'
 import {decodeAnalysisSnapshot} from '../../../packages/extensions/dataos/src/analysis-snapshot.ts'
 
 type Gateway=Pick<HostReviewGateway,'listAssignedWork'|'loadDemandState'|'pendingResumeEvents'>
@@ -25,14 +25,15 @@ async function executionSnapshot(gateway:Gateway,context:unknown,work:AssignedWo
 }
 const unavailable:WorkListFrame={status:'unavailable'}
 function record(v:unknown):v is Record<string,unknown>{return !!v&&typeof v==='object'&&!Array.isArray(v)}
-export async function readAnalysisFrame(gateway:Gateway,context:unknown,sessionId:string,signal:AbortSignal,reader?:ExecutionReader):Promise<WorkListFrame>{
+export async function readAnalysisFrame(gateway:Gateway,context:unknown,selector:WorkSelector,signal:AbortSignal,reader?:ExecutionReader):Promise<WorkListFrame>{
  try{
   signal.throwIfAborted()
-  const roster=await gateway.listAssignedWork(context,sessionId)
+  const matches=(row:AssignedWork)=>typeof selector==='string'?row.sessionId===selector:row.projectId===selector.projectId&&row.demandId===selector.demandId
+  const roster=await gateway.listAssignedWork(context,selector)
   signal.throwIfAborted()
   if(roster.status!=='available'||roster.hasMore||roster.items.length!==1)return unavailable
   const work=roster.items[0]
-  if(!work||work.sessionId!==sessionId)return unavailable
+  if(!work||!matches(work))return unavailable
   const raw:unknown=await gateway.loadDemandState(context,{demandId:work.demandId})
   signal.throwIfAborted()
   if(!record(raw)||raw.authorized!==false||!record(raw.demand)||raw.demand.demandId!==work.demandId||raw.demand.projectId!==work.projectId||raw.demand.revision!==work.revision||!Array.isArray(raw.issues)||!Array.isArray(raw.collaboration))return unavailable
@@ -48,14 +49,14 @@ export async function readAnalysisFrame(gateway:Gateway,context:unknown,sessionI
    return {id:i.id,question:i.question,status:i.status,stale:i.stale,evidence:evidence.slice(0,20),hasMoreEvidence:evidence.length>20}
   })
   const collaboration=raw.collaboration.slice(0,25).map(q=>record(q)?{id:q.id,question:q.question,status:q.status,stale:q.stale,issueIds:q.issueIds}:null)
-  const execution=await executionSnapshot(gateway,context,work,signal,reader)
-  const analysis=decodeAnalysisSnapshot({execution,demandId:work.demandId,projectId:work.projectId,sessionId,revision:work.revision,intent:projectedIntent,issues,collaboration,hasMore,authorized:false},work)
+  const execution=work.sessionId===null?undefined:await executionSnapshot(gateway,context,work,signal,reader)
+  const analysis=decodeAnalysisSnapshot({execution,demandId:work.demandId,projectId:work.projectId,sessionId:work.sessionId,revision:work.revision,intent:projectedIntent,issues,collaboration,hasMore,authorized:false},work)
   if(!analysis)return unavailable
-  const after=await gateway.listAssignedWork(context,sessionId)
+  const after=await gateway.listAssignedWork(context,selector)
   signal.throwIfAborted()
   if(after.status!=='available')return unavailable
   const latest=after.items[0]
-  if(after.hasMore||after.items.length!==1||!latest||latest.sessionId!==sessionId||latest.demandId!==work.demandId||latest.projectId!==work.projectId||latest.revision!==work.revision)return unavailable
+  if(after.hasMore||after.items.length!==1||!latest||!matches(latest)||latest.sessionId!==work.sessionId||latest.demandId!==work.demandId||latest.projectId!==work.projectId||latest.revision!==work.revision)return unavailable
   return {status:'available',items:[work],hasMore:false,analysis}
  }catch{return unavailable}
 }

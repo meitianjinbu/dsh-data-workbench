@@ -49,3 +49,33 @@ describe('authorized demand investigation projection',()=>{
   expect(await readAnalysisFrame({listAssignedWork,loadDemandState:loadDemandState as never},{},'s',signal)).toEqual({status:'unavailable'})
  })
 })
+
+describe('domain-first investigation',()=>{
+ const selector={demandId:'d',projectId:'p'}
+ const unattached={...work,sessionId:null}
+ it('allows authorized demand inspection before an Agent Session exists',async()=>{
+  const listAssignedWork=vi.fn(async()=>({status:'available' as const,items:[unattached],hasMore:false}))
+  const loadDemandState=vi.fn(async()=>raw)
+  const inspect=vi.fn(async()=> 'idle' as const)
+  const pendingResumeEvents=vi.fn(async()=>[])
+  const frame=await readAnalysisFrame({listAssignedWork,loadDemandState:loadDemandState as never,pendingResumeEvents:pendingResumeEvents as never},{},selector,signal,{inspect})
+  expect(frame).toMatchObject({status:'available',items:[unattached],analysis:{demandId:'d',projectId:'p',sessionId:null,revision:4}})
+  expect((frame as any).analysis.execution).toBeUndefined()
+  expect(listAssignedWork).toHaveBeenNthCalledWith(1,{},selector)
+  expect(listAssignedWork).toHaveBeenNthCalledWith(2,{},selector)
+  expect(inspect).not.toHaveBeenCalled()
+  expect(pendingResumeEvents).not.toHaveBeenCalled()
+ })
+ it('denies wrong project/demand before accessing state; rejects changed binding or lease after read',async()=>{
+  const listAssignedWork=vi.fn(async()=>({status:'available' as const,items:[unattached],hasMore:false}))
+  const loadDemandState=vi.fn(async()=>raw)
+  const gateway={listAssignedWork,loadDemandState:loadDemandState as never}
+  expect(await readAnalysisFrame(gateway,{}, {...selector,projectId:'foreign'},signal)).toEqual({status:'unavailable'})
+  expect(await readAnalysisFrame(gateway,{}, {...selector,demandId:'foreign'},signal)).toEqual({status:'unavailable'})
+  expect(loadDemandState).not.toHaveBeenCalled()
+  listAssignedWork.mockResolvedValueOnce({status:'available',items:[unattached],hasMore:false}).mockResolvedValueOnce({status:'available',items:[{...unattached,sessionId:'new-session'}] as never,hasMore:false})
+  expect(await readAnalysisFrame(gateway,{},selector,signal)).toEqual({status:'unavailable'})
+  listAssignedWork.mockResolvedValueOnce({status:'available',items:[unattached],hasMore:false}).mockResolvedValueOnce({status:'available',items:[],hasMore:false})
+  expect(await readAnalysisFrame(gateway,{},selector,signal)).toEqual({status:'unavailable'})
+ })
+})
