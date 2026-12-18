@@ -17,6 +17,7 @@ const sessionSeed=fileURLToPath(new URL('../../../snapshots/web/seeded-history/s
 const demandId='v5-browser-demand'
 const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project','second-project']}
 const business={tenantId:'local-fixture',actorId:'local-business',roles:['BUSINESS'],projectIds:['local-project','second-project']}
+const professional={tenantId:'local-fixture',actorId:'local-bi-owner',roles:['BI_OWNER'],projectIds:['second-project']}
 const isRecord=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 
 /** Adapt one recorded closed turn, not a fabricated browser data provider. The exact tool
@@ -51,7 +52,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  const gateway=createSqliteReviewGateway({path,authenticate:actor=>actor===bp?bp:actor===business?business:null,authorizeProductMetadata:authorizeFixtureProductMetadata,
   // Fixture-only policy callbacks; the Web surface receives persisted evidence, never these grants.
   authorizeBaseline:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,authorizationId:'web-baseline-fixture'}),
-  authorizeHandoff:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'web-handoff-fixture',ownerRole:'BI_OWNER'}),
+  authorizeHandoff:({principal,subjectHash,subject})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'web-handoff-fixture',ownerRole:'BI_OWNER',...(isRecord(subject)&&isRecord(subject.component)&&subject.component.id==='order_dashboard'?{recipient:{tenantId:professional.tenantId,projectId:'second-project',actorId:professional.actorId,role:'BI_OWNER'}}:{})}),
   verifyConsumption:({subjectHash})=>({subjectHash,independent:true,sourcesCurrent:true,evidenceRef:'web-independent-check',keys:['date'],expected:[{date:'2026-12-01',lag:5}],actual:[{date:'2026-12-02',lag:5}],componentResults:[{componentId:'order_metric',status:'PASS'},{componentId:'order_dashboard',status:'PASS'}]}),
   assessImpact:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,evidenceRef:'web-order-impact',impacts:[{componentId:'order_dashboard',reason:'时效统计窗口不一致'}]})
  })
@@ -102,6 +103,9 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  // Native Token admission is still mandatory: the upgrade hook receives only
  // an admitted Peer. Never grant every owner Peer or trust a wire actor ID.
  const fixtureMarker=randomUUID()
+ const professionalMarker=randomUUID()
+ const professionalBindings=new Map<GatewayPeer,()=>void>()
+ let professionalRevoked=false
  const fixtureCookie='dataos_e2e_context'
  const expiresAt=Date.now()+300_000
  const bindings=new Map<GatewayPeer,()=>void>()
@@ -110,6 +114,8 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
   fixtureRevoked=true
   for(const dispose of bindings.values())dispose()
   bindings.clear()
+  for(const dispose of professionalBindings.values())dispose()
+  professionalBindings.clear()
  }
  const off=scaffold.ctx.on('webserver/index-inject',(_table,peer)=>{
   pagePeer=peer
@@ -118,6 +124,12 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
   if(request.url?.split('?')[0]==='/api/remote.mux'&&peer){
    const matches=(request.headers.cookie??'').split(';').map(part=>part.trim())
     .filter(part=>part.startsWith(fixtureCookie+'='))
+   if(!professionalRevoked&&!peer.signal.aborted&&Date.now()<expiresAt&&matches.length===1&&matches[0]===fixtureCookie+'='+professionalMarker){
+    if(!professionalBindings.has(peer)){
+     professionalBindings.set(peer,authority.bind(peer,professional,expiresAt))
+     peer.signal.addEventListener('abort',()=>professionalBindings.delete(peer),{once:true})
+    }
+   }
    if(!fixtureRevoked&&!peer.signal.aborted&&Date.now()<expiresAt&&
       matches.length===1&&matches[0]===fixtureCookie+'='+fixtureMarker){
     muxPeer=peer
@@ -221,6 +233,35 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    expect(await orderAnalysis.getByRole('button',{name:'进入 AI 协作'}).count()).toBe(0)
    expect(await page.locator('[data-conversation-scroll]:visible').count()).toBe(0)
    await capture('01t-unbound-order-delivery-1440')
+   // The real recipient has a separate authenticated peer, not a client role switch.
+   const recipientPage=await newEnglishPage(browser)
+   try{
+    await recipientPage.context().addCookies([{name:fixtureCookie,value:professionalMarker,url:new URL(scaffold.baseUrl).origin,httpOnly:true,sameSite:'Strict'}])
+    await recipientPage.setViewportSize({width:1440,height:900})
+    await recipientPage.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
+    const recipientWork=recipientPage.getByRole('region',{name:'专业交付工作'})
+    await recipientWork.getByRole('button',{name:/order_dashboard/u}).waitFor({timeout:30_000})
+    expect(await recipientWork.getByText('order_metric',{exact:true}).count()).toBe(0)
+    expect(await recipientPage.getByText('V5 月度续约率需求',{exact:true}).count()).toBe(0)
+    expect(await recipientPage.getByRole('button',{name:'项目交付',exact:true}).count()).toBe(0)
+    await recipientWork.getByRole('button',{name:/order_dashboard/u}).click()
+    const recipientDesk=recipientWork.getByRole('region',{name:'组件交付工作区'})
+    await recipientDesk.getByText('交接已失效 · 需修复并重新验收。以下保留原交接规格供核查。',{exact:true}).waitFor()
+    await recipientDesk.getByRole('button',{name:'查看交接证据',exact:true}).click()
+    await recipientDesk.getByRole('tab',{name:/交接证据/u}).waitFor()
+    await recipientDesk.getByText('交接依据',{exact:true}).waitFor()
+    expect(await recipientPage.locator('[data-conversation-scroll]:visible').count()).toBe(0)
+    const dir=process.env.DATAOS_WEB_EVIDENCE_DIR
+    if(dir)await recipientPage.screenshot({path:join(dir,'01zb-recipient-component-work-1440.png')})
+    professionalRevoked=true
+    for(const dispose of professionalBindings.values())dispose()
+    professionalBindings.clear()
+    await recipientWork.getByText('专业交付权限不可用。',{exact:true}).waitFor({timeout:20_000})
+    expect(await recipientDesk.count()).toBe(0)
+    expect(await recipientWork.getByText('order_dashboard',{exact:true}).count()).toBe(0)
+    if(dir)await recipientPage.screenshot({path:join(dir,'01zc-recipient-withdrawn-1440.png')})
+   }finally{await recipientPage.close()}
+
    await page.setViewportSize({width:1280,height:720})
    await expect.poll(async()=>journey.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
    await capture('01u-unbound-order-delivery-1280')

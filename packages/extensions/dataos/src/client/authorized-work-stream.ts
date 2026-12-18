@@ -1,11 +1,13 @@
 import type { RemoteStream, RemoteStreamItem, RemoteStreamOptions } from '@deepseek-ai/dsh-api-gateway/client'
-import type { WorkListFrame, BusinessQuestionFrame, DemandScope, PortFrame } from '../types.ts'
+import type { WorkListFrame, ProfessionalWorkFrame, BusinessQuestionFrame, DemandScope, PortFrame } from '../types.ts'
 import { verifyAssignedWork } from './assigned-work.ts'
+import {decodeProfessionalWork} from '../professional-work.ts'
 import {decodeBusinessQuestions} from '../business-questions.ts'
 
 type WorkStream<F> = AsyncIterable<Pick<RemoteStreamItem<F>, 'value' | 'signal' | 'accept'>> & Pick<RemoteStream<F>, 'dispose'>
 type CreateStream<F> = (options: RemoteStreamOptions<F>) => WorkStream<F>
 type Follower<F> = (signal: AbortSignal, onCarrierLost: () => void) => AsyncIterable<F>
+export type ProfessionalWorkFollower=Follower<ProfessionalWorkFrame>
 export type WorkFollower=Follower<WorkListFrame>
 export type FollowDemandAnalysis=(scope:DemandScope,signal:AbortSignal,onCarrierLost:()=>void)=>AsyncIterable<WorkListFrame>
 export type BusinessQuestionFollower=Follower<BusinessQuestionFrame>
@@ -57,4 +59,8 @@ export function createAuthorizedPortFollower(create:CreateStream<PortFrame>,open
   if(v.status==='available'&&'viewJson' in v&&typeof v.viewJson==='string')return {status:'available',viewJson:v.viewJson}
   return undefined
  },{status:'unavailable'},'DataOS authorized contract')
+}
+
+export function createProfessionalWorkFollower(create:CreateStream<ProfessionalWorkFrame>,open:(signal:AbortSignal)=>AsyncIterable<ProfessionalWorkFrame>):ProfessionalWorkFollower{
+ return createAuthorizedFollower(create,open,decodeProfessionalWork,{status:'unavailable'},'DataOS recipient component work')
 }

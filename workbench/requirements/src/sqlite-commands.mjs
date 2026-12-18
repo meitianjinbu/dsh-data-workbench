@@ -1306,6 +1306,13 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
             if(typeof authorize!=='function')fail('CAPABILITY_UNAVAILABLE')
             const proof=authorize(structuredClone({principal:p,subject,subjectHash}))
             if(!proof||proof.subjectHash!==subjectHash||proof.actorId!==p.actorId||proof.dependenciesReady!==true||proof.sourcesCurrent!==true||!text(proof.authorizationId)||!text(proof.ownerRole))fail('FORBIDDEN')
+            // Optional recipient is supplied by the trusted handoff policy, never
+            // by the command. Legacy role-only handoffs confer no recipient access.
+            const recipient=proof.recipient
+            if(recipient!==undefined&&(!recipient||typeof recipient!=='object'||Array.isArray(recipient)||
+              recipient.tenantId!==d.tenantId||recipient.projectId!==d.projectId||
+              recipient.role!==proof.ownerRole||!text(recipient.actorId)||recipient.actorId.length>512||
+              Object.keys(recipient).length!==4))fail('FORBIDDEN')
             let developmentInput
             if(baseline.formalAgreement){
               try{
@@ -1316,7 +1323,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
                 }
               }catch{fail('INVALID_DEVELOPMENT_CONTEXT')}
             }
-            const doc={...subject,subjectHash,authorizationId:proof.authorizationId,ownerRole:proof.ownerRole,packages:subject.packages.map(x=>({...x,authorized:true})),...(developmentInput?{developmentInput}:{}),authorized:true,status:'HANDED_OFF'}
+            const doc={...subject,subjectHash,authorizationId:proof.authorizationId,ownerRole:proof.ownerRole,...(recipient===undefined?{}:{recipient:structuredClone(recipient)}),packages:subject.packages.map(x=>({...x,authorized:true})),...(developmentInput?{developmentInput}:{}),authorized:true,status:'HANDED_OFF'}
             db.prepare('INSERT INTO component_handoff VALUES(?,?,?,?)').run(d.tenantId,d.demandId,component.id,JSON.stringify(doc))
             const count=db.prepare('SELECT count(*) AS n FROM component_handoff WHERE tenant_id=? AND demand_id=?').get(d.tenantId,d.demandId).n
             event({...d,status:count===baseline.components.length?'HANDED_OFF':d.status},'component.handed_off',r,{componentId:component.id,agreementHash:row.content_hash,authorizationId:proof.authorizationId})
@@ -1324,6 +1331,38 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           })
         })
       },
+      // Do not widen the assigned-BP demand reader. This projection is
+      // independently scoped to one immutable component handoff and recipient.
+      listProfessionalWork(p){return transaction(()=>{
+        if(!Array.isArray(p.projectIds)||!p.projectIds.every(text)||!p.projectIds.length)return {status:'unavailable'}
+        const rows=db.prepare(`SELECT h.document AS handoff,d.document AS demand,b.content_hash,
+          (SELECT max(i.verification_revision) FROM component_invalidation i
+           WHERE i.tenant_id=h.tenant_id AND i.demand_id=h.demand_id AND i.component_id=h.component_id) AS invalidation_revision
+          FROM component_handoff h JOIN demand d USING(tenant_id,demand_id)
+          JOIN agreement_baseline b USING(tenant_id,demand_id)
+          WHERE h.tenant_id=? AND json_extract(h.document,'$.recipient.tenantId')=h.tenant_id
+          AND json_extract(h.document,'$.recipient.actorId')=?
+          AND json_extract(h.document,'$.recipient.role') IN (SELECT value FROM json_each(?))
+          AND json_extract(h.document,'$.recipient.role')=json_extract(h.document,'$.ownerRole')
+          AND json_extract(d.document,'$.projectId') IN (SELECT value FROM json_each(?))
+          AND json_extract(h.document,'$.recipient.projectId')=json_extract(d.document,'$.projectId')
+          ORDER BY h.demand_id,h.component_id LIMIT 51`).all(p.tenantId,p.actorId,JSON.stringify(p.roles),JSON.stringify(p.projectIds))
+        if(!rows.length)return {status:'unavailable'}
+        const items=rows.slice(0,50).map(row=>{
+          const h=JSON.parse(row.handoff),d=JSON.parse(row.demand)
+          if(h.agreementHash!==row.content_hash||h.projectId!==d.projectId||h.demandId!==d.demandId||h.authorized!==true)fail('FORBIDDEN')
+          const repair=row.invalidation_revision!==null&&db.prepare('SELECT 1 FROM component_rehandoff WHERE tenant_id=? AND demand_id=? AND component_id=? AND verification_revision=?').get(p.tenantId,d.demandId,h.component.id,row.invalidation_revision)
+          const state=row.invalidation_revision===null?'HANDED_OFF':repair?'REHANDED_OFF':'INVALIDATED'
+          const specificationJson=JSON.stringify(h.component.specification)
+          const developmentInputJson=h.developmentInput===undefined?null:JSON.stringify(h.developmentInput)
+          if(specificationJson.length>32_768||(developmentInputJson?.length??0)>65_536)fail('CAPABILITY_UNAVAILABLE')
+          return {projectId:d.projectId,demandId:d.demandId,title:d.title,aggregateRevision:d.revision,
+            agreementHash:h.agreementHash,subjectHash:h.subjectHash,componentId:h.component.id,componentType:h.component.type,
+            workScope:h.component.workScope,action:h.component.action,ownerRole:h.ownerRole,state,
+            specificationJson,developmentInputJson,dependencyIds:h.component.dependsOn??[],authorized:false}
+        })
+        return {status:'available',items,hasMore:rows.length>50}
+      })},
       listComponentHandoffs(p,id){
         const d=domain.get(p,id)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')

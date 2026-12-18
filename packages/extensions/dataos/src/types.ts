@@ -53,9 +53,20 @@ export interface BusinessQuestionListRequest {scope:'business'}
 export interface BusinessAnswerRequest {requestId:string;subjectRevision:number;subjectHash:string;answer:string;commandId:string;idempotencyKey:string}
 export type BusinessAnswerResult = {status:'ANSWERED';requestId:string;authorized:false}|{status:'unavailable';authorized:false}
 
+/** Exact recipient projection; the handoff is read-only, not execution permission. */
+export interface ProfessionalWorkItem {
+ projectId:string;demandId:string;title:string;aggregateRevision:number;agreementHash:string;subjectHash:string
+ componentId:string;componentType:string;workScope:string;action:string;ownerRole:string
+ state:'HANDED_OFF'|'INVALIDATED'|'REHANDED_OFF'
+ specificationJson:string;developmentInputJson:string|null;dependencyIds:string[];authorized:false
+}
+export type ProfessionalWorkFrame={status:'available';items:ProfessionalWorkItem[];hasMore:boolean}|{status:'unavailable'}
+export interface ProfessionalWorkRequest {scope:'professional'}
+
 /** Host composition only; credentials never cross the wire. */
 export interface DataOSRemoteAuthority {
   lease(peer: PeerScope): { context: object; signal: AbortSignal } | undefined
+  listProfessionalWork?(context:object,signal:AbortSignal):Promise<ProfessionalWorkFrame>
   listAssignedWork?(context:object,signal:AbortSignal,sessionId?:string):Promise<WorkListFrame>
   listBusinessQuestions?(context:object,signal:AbortSignal):Promise<BusinessQuestionFrame>
   answerBusinessQuestion?(context:object,request:BusinessAnswerRequest,signal:AbortSignal):Promise<BusinessAnswerResult>

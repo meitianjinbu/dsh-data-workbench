@@ -18,7 +18,7 @@ import {createWorkbenchNavigation} from './workbench-navigation.ts'
 import type {AssignedWork} from '../types.ts'
 import type {WorkFollower,FollowDemandAnalysis} from './authorized-work-stream.ts'
 import { matchesWorkDemand } from './assigned-work.ts'
-import { createAuthorizedWorkFollower,createBusinessQuestionFollower,createAuthorizedPortFollower } from './authorized-work-stream.ts'
+import { createAuthorizedWorkFollower,createBusinessQuestionFollower,createAuthorizedPortFollower,createProfessionalWorkFollower } from './authorized-work-stream.ts'
 import type { PortResultReference } from './port-result-reference.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -110,6 +110,7 @@ export async function apply(ctx: Context): Promise<void> {
 
 function registerWorkspace(ctx: Context): void {
   const followAssignedWork=createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),signal=>ctx.remote.dataos.followAssignedWork({scope:'assigned'},signal))
+  const followProfessionalWork=createProfessionalWorkFollower(options=>ctx.remote.$stream(options),signal=>ctx.remote.dataos.followProfessionalWork({scope:'professional'},signal))
   const followBusinessQuestions=createBusinessQuestionFollower(options=>ctx.remote.$stream(options),signal=>ctx.remote.dataos.followBusinessQuestions({scope:'business'},signal))
   const submitBusinessAnswer:SubmitBusinessAnswer=async(request,signal)=>{
     const result=await ctx.remote.dataos.answerBusinessQuestion(request,signal)
@@ -174,7 +175,7 @@ function registerWorkspace(ctx: Context): void {
       scope.layout.selectPanel(origin==='projects'?projectsPanel:homePanel)
     }
     scope.slots.inject('conversation.session.header.actions',()=>scope.slots.register({name:'conversation.session.header.actions',id:'dataos-work-scope',order:10,inject:()=>({followSessionWork,returnToWork:(work:AssignedWork)=>showFocus(work),openAnalysis:(sessionId:PropsRuntime<'conversation.session.header.actions'>['sessionId'])=>{scope.sidebarRight.openTabIn(sessionId,analysisKind)}})},WorkHeader))
-    const workProps=()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),followAssignedWork,followAnalysis,followDemandAnalysis,followBusinessQuestions,submitBusinessAnswer,navigation,renderContracts})
+    const workProps=()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),followAssignedWork,followAnalysis,followDemandAnalysis,followBusinessQuestions,followProfessionalWork,submitBusinessAnswer,navigation,renderContracts})
     scope.slots.inject('main',()=>{
       const dispose=scope.slots.register({name:'main',key:homePanel,inject:()=>({...workProps(),view:'home' as const,openInvestigation:(work:AssignedWork)=>showFocus(work,'home')})},MyWork)
       // DataOS owns the initial product entry; native Session navigation remains explicit.
@@ -183,7 +184,7 @@ function registerWorkspace(ctx: Context): void {
     })
     scope.slots.inject('main',()=>scope.slots.register({name:'main',key:projectsPanel,inject:()=>({...workProps(),view:'projects' as const,openInvestigation:(work:AssignedWork)=>showFocus(work,'projects')})},MyWork))
     scope.slots.inject('main',()=>scope.slots.register({name:'main',key:focusPanel,inject:()=>({...workProps(),view:'focus' as const,closeFocus})},MyWork))
-    scope.slots.inject('sidebar',()=>scope.slots.register({name:'sidebar',priority:-100,inject:()=>({selectPanel:(panel:typeof homePanel)=>{if(leaveGuard&&!leaveGuard())return;navigation.global();scope.layout.selectPanel(panel)},toggleSidebar:()=>scope.layout.toggleSidebar(),followAssignedWork,followBusinessQuestions})},ProductNavigation))
+    scope.slots.inject('sidebar',()=>scope.slots.register({name:'sidebar',priority:-100,inject:()=>({selectPanel:(panel:typeof homePanel)=>{if(leaveGuard&&!leaveGuard())return;navigation.global();scope.layout.selectPanel(panel)},toggleSidebar:()=>scope.layout.toggleSidebar(),followAssignedWork,followBusinessQuestions,followProfessionalWork})},ProductNavigation))
     scope.slots.inject('shell.leading',()=>scope.slots.register({name:'shell.leading',priority:-100,inject:()=>({toggleSidebar:()=>scope.layout.toggleSidebar()})},ProductLeading))
   })
   ctx.slots.inject('tool.call.toolview',()=>ctx.slots.register({

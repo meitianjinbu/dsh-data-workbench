@@ -245,3 +245,37 @@ test('assigned work projection preserves project isolation and actual session bi
   await assert.rejects(()=>gateway.listAssignedWork(business),e=>e.code==='FORBIDDEN');
  }finally{gateway.close();rmSync(dir,{recursive:true,force:true})}
 });
+
+test('component work is visible only to the exact authorized recipient and current project/role',async()=>{
+ const path=':memory:',business={tenantId:'a',actorId:'requester',roles:['BUSINESS'],projectIds:['p1','p2']};
+ const recipient={tenantId:'a',actorId:'dev-1',roles:['DATA_DEVELOPER'],projectIds:['p1']};
+ const g=createSqliteReviewGateway({path,authenticate:x=>x,authorizeBaseline:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,authorizationId:'baseline'}),authorizeHandoff:({principal,subjectHash,subject})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'handoff',ownerRole:'DATA_DEVELOPER',...(subject.component.id==='assigned'?{recipient:{tenantId:'a',projectId:subject.projectId,actorId:'dev-1',role:'DATA_DEVELOPER'}}:{})})});
+ try{
+  for(const [demandId,projectId] of [['assigned-demand','p1'],['other-project','p2']]){
+   const cmd=s=>({demandId,commandId:demandId+s,idempotencyKey:demandId+s});
+   await g.submitDemand(business,{...cmd('submit'),projectId,title:'Order delivery',intake:{message:'Order duty',sourceRefs:[],attachments:[]}});
+   await g.advanceDemand(bp,{...cmd('advance'),expectedRevision:1,next:'ANALYZING'});
+   const intent=await g.saveIntentDraft(bp,{...cmd('intent'),expectedRevision:2,intent:{goal:'Order delivery',consumptionRequirements:[{scenario:'Order review'}]}});
+   await g.saveAgreementDraft(bp,{...cmd('draft'),expectedRevision:3,intentRevision:1,intentHash:intent.contentHash,components:['assigned','role-only'].map(id=>({id,type:'DATASET',action:'CREATE',workScope:'DEVELOPMENT',specification:{name:id}}))});
+   await g.advanceDemand(bp,{...cmd('review'),expectedRevision:4,next:'READY_FOR_REVIEW'});
+   const ready=await g.prepareAgreementBaseline(bp,{demandId,draftRevision:1});
+   const baseline=await g.baselineAgreement(bp,{...cmd('baseline'),expectedRevision:5,draftRevision:1,subjectHash:ready.subjectHash});
+   const h=await g.handoffComponent(bp,{...cmd('assigned'),expectedRevision:6,agreementHash:baseline.contentHash,componentId:'assigned'});
+   assert.deepEqual(h.recipient,{tenantId:'a',projectId,actorId:'dev-1',role:'DATA_DEVELOPER'});
+   await g.handoffComponent(bp,{...cmd('old'),expectedRevision:7,agreementHash:baseline.contentHash,componentId:'role-only'});
+  }
+  const frame=await g.listProfessionalWork(recipient);
+  assert.equal(frame.status,'available');
+  assert.equal(frame.items.length,1);
+  const item=frame.items[0];
+  assert.deepEqual([item.projectId,item.demandId,item.componentId,item.ownerRole,item.state],['p1','assigned-demand','assigned','DATA_DEVELOPER','HANDED_OFF']);
+  assert.equal(item.specificationJson,JSON.stringify({name:'assigned'}));
+  assert.equal(item.authorized,false);
+  assert.ok(!('recipient' in item));
+  for(const p of [{...recipient,actorId:'dev-2'},{...recipient,tenantId:'b'},{...recipient,roles:['BUSINESS']},{...recipient,projectIds:[]}]){
+   assert.deepEqual(await g.listProfessionalWork(p),{status:'unavailable'});
+  }
+  assert.equal((await g.listProfessionalWork({...recipient,projectIds:['p2']})).items[0].projectId,'p2');
+  await assert.rejects(()=>g.listComponentHandoffs(recipient,{demandId:'assigned-demand'}),e=>e.code==='FORBIDDEN');
+ }finally{g.close()}
+});

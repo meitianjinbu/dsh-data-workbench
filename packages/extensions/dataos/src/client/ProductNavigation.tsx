@@ -3,9 +3,10 @@ import type {MainPanelId} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {PropsRuntime} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {WorkListFrame} from '../types.ts'
 import {useBusinessQuestions} from './BusinessQuestionPanel.tsx'
-import type {BusinessQuestionFollower,WorkFollower} from './authorized-work-stream.ts'
+import type {BusinessQuestionFollower,WorkFollower,ProfessionalWorkFollower} from './authorized-work-stream.ts'
 import {verifyAssignedWork} from './assigned-work.ts'
 import {workbenchAudience} from './workbench-projection.ts'
+import {professionalRole,useProfessionalWork} from './ProfessionalWork.tsx'
 import css from './Workbench.module.css'
 
 export const homePanel='dataos-my-work' as MainPanelId
@@ -40,11 +41,14 @@ function Mark({kind}:{kind:'home'|'project'|'ai'|'menu'}){
  </svg>
 }
 type NavActions={selectPanel:(id:MainPanelId)=>void;toggleSidebar:()=>void}
-type NavProps=PropsRuntime<'sidebar'>&NavActions&{followAssignedWork:WorkFollower;followBusinessQuestions:BusinessQuestionFollower}
-export function ProductNavigation({collapsed,drawer,usePanelInfo,selectPanel,toggleSidebar,followAssignedWork,followBusinessQuestions}:NavProps){
+type NavProps=PropsRuntime<'sidebar'>&NavActions&{followAssignedWork:WorkFollower;followBusinessQuestions:BusinessQuestionFollower;followProfessionalWork:ProfessionalWorkFollower}
+export function ProductNavigation({collapsed,drawer,usePanelInfo,selectPanel,toggleSidebar,followAssignedWork,followBusinessQuestions,followProfessionalWork}:NavProps){
  const active=usePanelInfo(info=>info.activePanelId)
  const inbox=useBusinessQuestions(followBusinessQuestions)
  const roster=useNavigationRoster(!inbox.seen&&inbox.state.status==='unavailable',followAssignedWork)
+ const professional=useProfessionalWork(followProfessionalWork,!inbox.seen&&inbox.state.status==='unavailable')
+ const recipientRoles=professional.frame?.status==='available'?[...new Set(professional.frame.items.map(item=>item.ownerRole))]:[]
+ const recipientLabel=recipientRoles.length===1?professionalRole(recipientRoles[0]!):'专业协作'
  const audience=workbenchAudience(inbox.state.status,inbox.seen,roster)
  const compact=collapsed&&!drawer
  function entry(id:MainPanelId,label:string,kind:'home'|'project'){
@@ -59,7 +63,7 @@ export function ProductNavigation({collapsed,drawer,usePanelInfo,selectPanel,tog
    {audience==='bp'&&active===focusPanel&&<div className={css.currentAI} aria-label="当前需求调查"><Mark kind="project"/>{!compact&&'当前需求调查'}</div>}
    {audience==='bp'&&active===null&&<div className={css.currentAI} aria-label="当前 AI 协作"><Mark kind="ai"/>{!compact&&'当前 AI 协作'}</div>}
   </nav>
-  {!compact&&<div className={css.navFoot}><span className={css.roleDot}/>{audience==='business'?'业务协作':audience==='bp'?'数据 BP':audience==='checking'?'确认工作权限…':'工作权限不可用'}</div>}
+  {!compact&&<div className={css.navFoot}><span className={css.roleDot}/>{audience==='business'?'业务协作':recipientRoles.length?recipientLabel:audience==='bp'?'数据 BP':audience==='checking'?'确认工作权限…':'工作权限不可用'}</div>}
  </aside>
 }
 export function ProductLeading({toggleSidebar}:PropsRuntime<'shell.leading'>&Pick<NavActions,'toggleSidebar'>){

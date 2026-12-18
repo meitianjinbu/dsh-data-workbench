@@ -100,6 +100,9 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       requestFields(request,['demandId','sessionId'])
       return store.bindDemandSession(await identity(context,'DATA_BP'),request.demandId,request.sessionId)
     },
+    async listProfessionalWork(context){
+      return store.listProfessionalWork(await identity(context))
+    },
     async listAssignedWork(context,selector){
       return store.listAssignedWork(await identity(context,'DATA_BP'),selector)
     },

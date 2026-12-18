@@ -9,8 +9,9 @@ import { nativeDocumentHash } from './native-contracts.mjs'
 import { readAnalysisFrame, type ExecutionReader } from './dataos-analysis-reader.ts'
 import { readPortFrame, readPortBaselineFrame } from './dataos-port-reader.ts'
 import DataOSRemote from './dataos-remote.ts'
+import {decodeProfessionalWork} from '../../../packages/extensions/dataos/src/professional-work.ts'
 import {decodeBusinessQuestions,decodeBusinessAnswerRequest,decodeBusinessAnswer} from '../../../packages/extensions/dataos/src/business-questions.ts'
-import type {CandidateListResult,WorkListFrame,BusinessQuestionFrame,BusinessAnswerResult} from '../../../packages/extensions/dataos/src/types.ts'
+import type {CandidateListResult,ProfessionalWorkFrame,WorkListFrame,BusinessQuestionFrame,BusinessAnswerResult} from '../../../packages/extensions/dataos/src/types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { dataosHostAuthority: DataOSAuthority }
@@ -97,6 +98,17 @@ export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(c
         if(!authority.principalForContext(context)?.roles.includes('BUSINESS'))return unavailable
         return receipt
       }catch{return unavailable}
+    },
+    listProfessionalWork:async(context,signal):Promise<ProfessionalWorkFrame>=>{
+      try{
+        signal.throwIfAborted()
+        if(!gateway.listProfessionalWork||!authority.principalForContext(context))return {status:'unavailable'}
+        const frame=decodeProfessionalWork(await gateway.listProfessionalWork(context))
+        signal.throwIfAborted()
+        const principal=authority.principalForContext(context)
+        if(!principal||frame?.status!=='available'||!frame.items.every(item=>principal.projectIds?.includes(item.projectId)&&principal.roles.includes(item.ownerRole)))return {status:'unavailable'}
+        return frame
+      }catch{return {status:'unavailable'}}
     },
     listAssignedWork:async(context,signal,sessionId):Promise<WorkListFrame>=>{
       try{
