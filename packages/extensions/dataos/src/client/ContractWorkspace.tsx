@@ -30,7 +30,7 @@ const diffLabels = {codeLabel:'差异',wrapLabel:'自动换行',unwrapLabel:'取
 function Rules({ items }: { items: RuleView[] }) {
   return items.length ? <ul>{items.map(item => <li key={item.pointer}><code>{item.pointer}</code><JsonTree data={{rule:item.rule}} label="规则内容" labels={treeLabels}/></li>)}</ul> : <p>未声明相关规则</p>
 }
-export function ContractWorkspace({ view, port, validate, revision, save, recover, navigationField, navigationRevision, workspaceTools, focusSuggestion, quoteForAI, listCandidates, workScope, initialSuggestion, tabVisible, onLeaveState }: {
+export function ContractWorkspace({ view, port, validate, revision, save, recover, navigationField, navigationRevision, workspaceTools, focusSuggestion, quoteForAI, listCandidates, workScope, initialSuggestion, tabVisible, onLeaveState, projectDockViews, onLifecycleState }: {
   view: PortView; port: PortRequest
   navigationField?: string; navigationRevision: number
   workspaceTools?: Parameters<typeof NativeWorkspaceTools>[0]
@@ -39,6 +39,8 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   initialSuggestion?: WorkSuggestion
   tabVisible: boolean
   onLeaveState?: (blocked:boolean,pending:boolean)=>void
+  projectDockViews?: {open:(kind:'relations'|'evidence')=>void}
+  onLifecycleState?: (state:ReturnType<typeof lifecycleProjection>)=>void
   quoteForAI?: (pointer?:string)=>boolean
   listCandidates?: (signal:AbortSignal)=>Promise<CandidateListResult>
   validate: (json: string, signal: AbortSignal) => Promise<CandidateResult>
@@ -161,14 +163,19 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   const [accepted, setAccepted] = useState(false)
   const [error, setError] = useState('')
   const editLocked = saving || recovering || command.current !== undefined
-  const workState=candidateWorkspaceState(history,checkpoint)
+  const workState=useMemo(()=>candidateWorkspaceState(history,checkpoint),[history,checkpoint])
   const unsaved=workState.kind==='editing'
-  const lifecycle=lifecycleProjection(view,workState,validation)
+  const lifecycle=useMemo(()=>lifecycleProjection(view,workState,validation),[view,workState,validation])
+  useEffect(()=>{onLifecycleState?.(lifecycle)},[onLifecycleState,lifecycle])
   const leavingBlocked=unsaved||editLocked||checking||!!fieldEdit||!!editorSession
   const leavingPending=saving||recovering||checking
   useEffect(()=>{onLeaveState?.(leavingBlocked,leavingPending)},[onLeaveState,leavingBlocked,leavingPending])
   const workingLabel={baseline:'发布基线',saved:'已保存项目候选',editing:'未保存候选修改'}[workState.kind]
   const activeLifecycle=lifecycleOf(section)
+  function openLifecycle(target:LifecycleView){
+    if(projectDockViews&&(target==='relations'||target==='verification')){projectDockViews.open(target==='relations'?'relations':'evidence');return}
+    if(target!==activeLifecycle||section==='review')select(target==='design'?'structure':target)
+  }
   const configuredEditor=editorEndpoint(view.editorUrl,window.location.origin)
   function changeDraft(next: string) {
     if (editLocked) return
@@ -241,18 +248,18 @@ export function ContractWorkspace({ view, port, validate, revision, save, recove
   const visible = fields.filter(x => [x.name, x.object, String(x.field.description ?? '')].some(s => s.toLowerCase().includes(filter.toLowerCase())))
   return <section aria-label="授权端口契约" style={{ overflow: 'auto', padding: 12, height: '100%' }}>
     {workScope}
-    <header style={{display:'grid',gap:8,marginBottom:12}}><div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}><Tag tone="neutral">Contract Studio</Tag><Tag tone={unsaved?'warning':'neutral'}>{workingLabel}</Tag></div><h2 style={{margin:0}}>{view.productName} / {view.port.id}</h2><div>{view.contractRef.id} · {view.contractRef.version}</div><small>已发布元数据 · 不授予数据访问权限</small></header>
-    <nav aria-label="契约生命周期视图" style={{display:'flex',gap:4,flexWrap:'wrap',marginBottom:12}}>{lifecycleViews.map(item=><Button key={item.id} size="sm" variant={activeLifecycle===item.id?'outline':'ghost'} aria-pressed={activeLifecycle===item.id} disabled={!!fieldEdit&&activeLifecycle!==item.id} onClick={()=>{if(item.id!==activeLifecycle||section==='review')select(item.id==='design'?'structure':item.id)}}>{item.label}</Button>)}</nav>
+    <header style={{display:'grid',gap:8,marginBottom:12}}><div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>{!projectDockViews&&<Tag tone="neutral">Contract Studio</Tag>}<Tag tone={unsaved?'warning':'neutral'}>{workingLabel}</Tag></div><h2 style={{margin:0}}>{view.productName} / {view.port.id}</h2><div>{view.contractRef.id} · {view.contractRef.version}</div><small>已发布元数据 · 不授予数据访问权限</small></header>
+    <nav aria-label="契约生命周期视图" style={{display:'flex',gap:4,flexWrap:'wrap',marginBottom:12}}>{lifecycleViews.map(item=><Button key={item.id} size="sm" variant={activeLifecycle===item.id?'outline':'ghost'} aria-pressed={activeLifecycle===item.id} disabled={!!fieldEdit&&activeLifecycle!==item.id} onClick={()=>openLifecycle(item.id)}>{item.label}</Button>)}</nav>
     {activeLifecycle==='design'&&<nav aria-label="契约设计视图" style={{display:'flex',gap:4,flexWrap:'wrap',marginBottom:10}}>{(Object.keys(labels) as DesignSection[]).map(key=><Button size="sm" variant={section===key?'outline':'ghost'} key={key} aria-pressed={section===key} disabled={!!fieldEdit&&section!==key} onClick={()=>select(key)}>{labels[key]}</Button>)}</nav>}
     <div aria-label="编辑工作流" style={{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap',marginBottom:12}}>
-      <Tag tone="neutral">{fields.length} 字段</Tag><Tag tone="neutral">{quality.length} 质量规则</Tag><Tag tone="neutral">{sla.length} SLA</Tag>
+      {(!projectDockViews||section!=='overview')&&<><Tag tone="neutral">{fields.length} 字段</Tag><Tag tone="neutral">{quality.length} 质量规则</Tag><Tag tone="neutral">{sla.length} SLA</Tag></>}
       <Button size="sm" disabled={editLocked || !!fieldEdit || !history.past.length} onClick={()=>stepEdit('undo')}>撤销</Button><Button size="sm" disabled={editLocked || !!fieldEdit || !history.future.length} onClick={()=>stepEdit('redo')}>重做</Button>
       <Button size="sm" variant="primary" disabled={fieldEdit!==undefined} onClick={()=>select('review')}>审阅候选</Button>
     </div>
     {workspaceTools&&<NativeWorkspaceTools {...workspaceTools} openRelations={placement=>{const opened=workspaceTools.openRelations(placement);if(opened&&placement==='adjacent'&&section==='relations')select('structure');return opened}}/>}
     {quoteForAI&&<div style={{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap',marginBottom:8}}><Button size="sm" variant="outline" onClick={()=>quoteObject()}>引用契约到 AI 会话</Button>{safeFocusedField&&canNavigate(safeFocusedField)&&<Button size="sm" variant="outline" onClick={()=>quoteObject(safeFocusedField)}>引用当前字段到 AI 会话</Button>}{quoteStatus&&<small role="status">{quoteStatus}</small>}</div>}
-    {workSuggestion&&<div role="status" style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBottom:12}}><span>{unsaved?'保留当前草稿，收到工作区定位建议：':'AI 调查定位建议：'}{workSuggestion.pointer??(workSuggestion.section==='review'?'候选审阅':workSuggestion.section==='relations'?'声明关系':labels[workSuggestion.section])}</span><Button size="sm" disabled={!!fieldEdit||checking||editLocked||(workSuggestion.pointer!==undefined&&!canNavigate(workSuggestion.pointer))} onClick={acceptWorkSuggestion}>查看建议位置</Button><Button size="sm" variant="ghost" onClick={dismissWorkSuggestion}>忽略</Button></div>}
-    {(section==='overview'||section==='verification'||section==='evolution'||section==='consumption')&&<LifecyclePanel section={section} state={lifecycle} onDesign={()=>select('structure')} onReview={()=>select('review')} onVerification={()=>select('verification')}/>}
+    {workSuggestion&&<div role="status" style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBottom:12}}><span>{unsaved?'保留当前草稿，收到工作区定位建议：':projectDockViews?'工作区定位建议：':'AI 调查定位建议：'}{workSuggestion.pointer??(workSuggestion.section==='review'?'候选审阅':workSuggestion.section==='relations'?'声明关系':labels[workSuggestion.section])}</span><Button size="sm" disabled={!!fieldEdit||checking||editLocked||(workSuggestion.pointer!==undefined&&!canNavigate(workSuggestion.pointer))} onClick={acceptWorkSuggestion}>查看建议位置</Button><Button size="sm" variant="ghost" onClick={dismissWorkSuggestion}>忽略</Button></div>}
+    {(section==='overview'||section==='verification'||section==='evolution'||section==='consumption')&&<LifecyclePanel section={section} state={lifecycle} onDesign={()=>select('structure')} onReview={()=>select('review')} onVerification={()=>openLifecycle('verification')}/>}
     {listCandidates&&(section==='evolution'||section==='review')&&<CandidateHistory port={port} baseHash={view.contractRef.contentHash} load={listCandidates} blocked={unsaved||editLocked||checking||!!fieldEdit} refreshKey={checkpoint?.id??''} onRestore={candidate=>{void restoreCandidate(candidate)}}/>}
     {section==='evolution'&&saveError&&<p role="alert">{saveError}</p>}
     {section==='review'&&<div style={{marginBottom:8}}><Button size="sm" variant="ghost" onClick={()=>select('evolution')}>返回版本演进</Button></div>}

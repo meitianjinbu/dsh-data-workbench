@@ -99,3 +99,18 @@
 .studioEmpty{margin:80px auto 0;text-align:center;color:#68778c;padding:12px}.studioEmpty strong{color:#182337}
 .projectStudio>small{padding:0 16px 12px;color:#9a4b0d}
 @media(max-width:850px){.studioGrid{grid-template-columns:minmax(0,1fr)}.studioCatalog{border-right:0;border-bottom:1px solid #e1e7ef}.studioDocument{height:650px}}
+
+/* Product-owned contract DockKit workspace. Native tab bodies remain mounted
+   through rearrangement; the port lease is the sole content lifetime. */
+.studioHeaderActions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end}
+.studioGrid[data-catalog=closed]{grid-template-columns:minmax(0,1fr)}
+.studioDocument{height:clamp(580px,73vh,820px);overflow:hidden}
+.studioDock{height:100%;min-height:0;min-width:0;display:flex;flex-direction:column;gap:5px}
+.studioDockToolbar{flex:none;display:flex;gap:5px;align-items:center;flex-wrap:wrap;padding:0 10px 5px}
+.studioDockToolbar small{margin-left:auto;color:#68778c;font-size:12px}
+.studioDockSurface{display:flex;flex:1 1 auto;min-height:0;min-width:0;position:relative;border-top:1px solid #e1e7ef}
+.studioDockEditor{height:100%;min-height:0;min-width:0;overflow:hidden}
+.studioDockEditor>section{box-sizing:border-box}
+.studioDockDetail{display:flex;flex-direction:column;min-height:0;min-width:0;height:100%;box-sizing:border-box;overflow:auto;padding:12px}
+.studioDockDetail>section{min-width:0}
+@media(max-width:850px){.studioDocument{height:680px}}

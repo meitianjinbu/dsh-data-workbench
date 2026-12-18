@@ -3,7 +3,7 @@ import {Button} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {CandidateListRequest,CandidateListResult,CandidateRecoveryRequest,CandidateRecoveryResult,CandidateRequest,CandidateResult,CandidateRevisionResult,ContractCatalog,PortFrame,PortRequest,SaveCandidateRequest,SaveCandidateResult} from '../types.ts'
 import {catalogKey} from '../contract-catalog.ts'
 import {decodePortView,type PortView} from './contract-view.ts'
-import {ContractWorkspace} from './ContractWorkspace.tsx'
+import {ProjectContractDock} from './ProjectContractDock.tsx'
 import css from './Workbench.module.css'
 export interface ProjectContractTools{
  follow:(port:PortRequest,signal:AbortSignal,lost:()=>void)=>AsyncIterable<PortFrame>
@@ -17,6 +17,7 @@ export interface ProjectContractTools{
 export function ProjectContractStudio({catalog,tools,onClose,registerLeaveGuard}:{catalog:ContractCatalog;tools:ProjectContractTools;onClose:()=>void;registerLeaveGuard?:(guard:()=>boolean)=>()=>void}){
  const [selection,setSelection]=useState<string>()
  const [query,setQuery]=useState('')
+ const [catalogOpen,setCatalogOpen]=useState(true)
  const [state,setState]=useState<{key:string;view:PortView|null}>()
  const blocked=useRef(false)
  const [busy,setBusy]=useState(false)
@@ -25,7 +26,8 @@ export function ProjectContractStudio({catalog,tools,onClose,registerLeaveGuard}
  const captureLeaveState=useCallback((value:boolean,inFlight:boolean)=>{blocked.current=value;pending.current=inFlight;setBusy(value);setOperation(inFlight)},[])
  const items=catalog.status==='available'?catalog.items:[]
  const selected=items.find(i=>catalogKey(i)===selection)
- const key=selected?catalogKey(selected):undefined
+ const selectedKey=selected?catalogKey(selected):undefined
+ const key=selectedKey===undefined?undefined:JSON.stringify([catalog.projectId,catalog.demandId,selectedKey])
  // JSON is a stable exact identity, independent of repeated authorized snapshots.
  const request=useMemo(()=>selected?.port,[key])
  const expected=useMemo(()=>selected?.contractRef,[key])
@@ -64,16 +66,16 @@ export function ProjectContractStudio({catalog,tools,onClose,registerLeaveGuard}
  const visible=items.filter(item=>[item.name,item.port.productRef.id,item.port.portId,item.contractRef.id].some(x=>x.toLowerCase().includes(query.trim().toLowerCase())))
  const view=state?.key===key?state?.view:undefined
  return <section className={css.projectStudio} aria-label="项目契约工作区" data-dataos-carrier="contract-studio">
-  <header className={css.studioHeader}><div><h2>契约工作室</h2><small>{catalog.projectId} / {catalog.demandId}</small></div><Button variant="outline" size="sm" disabled={operation} onClick={()=>{if(canLeave())onClose()}}>返回需求调查</Button></header>
-  <div className={css.studioGrid}>
-   <aside aria-label="可复用契约目录" className={css.studioCatalog}>
+  <header className={css.studioHeader}><div><h2>契约工作室</h2><small>{catalog.projectId} / {catalog.demandId}</small></div><div className={css.studioHeaderActions}><Button variant="ghost" size="sm" aria-expanded={catalogOpen} onClick={()=>setCatalogOpen(v=>!v)}>{catalogOpen?'隐藏契约目录':'显示契约目录'}</Button><Button variant="outline" size="sm" disabled={operation} onClick={()=>{if(canLeave())onClose()}}>返回需求调查</Button></div></header>
+  <div className={css.studioGrid} data-catalog={catalogOpen?'open':'closed'}>
+   {catalogOpen&&<aside aria-label="可复用契约目录" className={css.studioCatalog}>
     <h3>可复用契约</h3>
     <input aria-label="筛选可复用契约" placeholder="搜索产品、端口" value={query} onChange={e=>setQuery(e.target.value)}/>
-    {catalog.status==='unavailable'?<p role="status">契约目录不可用。</p>:!visible.length?<p role="status">没有匹配的授权契约。</p>:visible.map(item=><button key={catalogKey(item)} type="button" disabled={operation} aria-pressed={catalogKey(item)===key} className={css.studioPort} onClick={()=>{if(catalogKey(item)!==key&&canLeave()){setState(undefined);setSelection(catalogKey(item))}}}><strong>{item.name}</strong><span>{item.port.portId} · {item.contractRef.version}</span><small>{item.port.productRef.domainId}</small></button>)}
+    {catalog.status==='unavailable'?<p role="status">契约目录不可用。</p>:!visible.length?<p role="status">没有匹配的授权契约。</p>:visible.map(item=><button key={catalogKey(item)} type="button" disabled={operation} aria-pressed={catalogKey(item)===selectedKey} className={css.studioPort} onClick={()=>{if(catalogKey(item)!==selectedKey&&canLeave()){setState(undefined);setSelection(catalogKey(item))}}}><strong>{item.name}</strong><span>{item.port.portId} · {item.contractRef.version}</span><small>{item.port.productRef.domainId}</small></button>)}
     {catalog.status==='available'&&catalog.hasMore&&<small>仅显示前 40 个授权端口。</small>}
-   </aside>
+   </aside>}
    <div className={css.studioDocument} aria-label="契约详情">
-    {!selected?<div className={css.studioEmpty}><strong>选择一个已发布端口</strong><p>查看契约结构、依赖、质量与版本候选。</p></div>:view===undefined?<p role="status">正在读取并验证授权契约…</p>:!view?<p role="status">当前契约授权或完整性不可用。</p>:<ContractWorkspace key={key} view={view} port={selected.port} tabVisible navigationRevision={0}
+    {!selected?<div className={css.studioEmpty}><strong>选择一个已发布端口</strong><p>查看契约结构、依赖、质量与版本候选。</p></div>:view===undefined?<p role="status">正在读取并验证授权契约…</p>:!view?<p role="status">当前契约授权或完整性不可用。</p>:<ProjectContractDock key={key} scope={key!} view={view} port={selected.port}
       onLeaveState={captureLeaveState} revision={signal=>tools.revision(selected.port,signal)}
       validate={(documentJson,signal)=>tools.validate({port:selected.port,baseHash:view.contractRef.contentHash,documentJson},signal)}
       save={tools.save} recover={(id,signal)=>tools.recover({port:selected.port,id,baseHash:view.contractRef.contentHash},signal)}
