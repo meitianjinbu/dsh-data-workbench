@@ -23,3 +23,12 @@ it('uses exact handoff context and only declared dependencies; dependency refere
  expect(withInput.nodes.find(n=>n.kind==='developmentInput')?.pointer).toBe('input')
  expect(withInput.nodes.every(n=>!n.label.includes('foreign'))).toBe(true)
 })
+it('cannot expose an input from a superseded baseline or a different delivery target in the graph',()=>{
+ const json=JSON.stringify(input)
+ const previous={...item,agreementHash:'c'.repeat(64),developmentInputJson:json}
+ const differentTarget={...item,workScope:'BI' as const,developmentInputJson:json}
+ for(const current of [previous,differentTarget]){
+  expect(decodeBoundDevelopmentInput(current)).toBeUndefined()
+  expect(projectProfessionalRelations(current).nodes.some(n=>n.kind==='developmentInput'||n.pointer==='input')).toBe(false)
+ }
+})

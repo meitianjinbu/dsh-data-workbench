@@ -117,3 +117,14 @@ it('only focuses the selected registered panel and an old release cannot end a r
  first?.();expect(panels.releaseMainPanelFocus).not.toHaveBeenCalled()
  second?.();expect(panels.releaseMainPanelFocus).toHaveBeenCalledOnce()
 })
+
+it('disposal releases the active focus lease exactly once',()=>{
+ const panel='panel-a' as MainPanelId
+ const panels=fakePanels()
+ const service=new LayoutController(panels,()=>true,createSnapshotStore({activePanelId:panel}))
+ const release=service.focusMainPanel(panel)
+ expect(release).toBeTypeOf('function')
+ service.dispose()
+ release?.()
+ expect(panels.releaseMainPanelFocus).toHaveBeenCalledExactlyOnceWith(panel)
+})
