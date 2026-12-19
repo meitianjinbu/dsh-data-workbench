@@ -21,3 +21,13 @@ it('accepts exact deployment HTTPS platform launch targets and rejects gateway o
  expect(decodeProfessionalWork(next,false)).toBeUndefined()
  for(const platformTargets of [[{...platforms[0],url:'http://platform.test/'}],[{...platforms[0],url:'https://u:p@platform.test/'}],[{...platforms[0],url:'https://platform.test/?token=secret'}],[{...platforms[0],url:'https://platform.test/#secret'}],[{...platforms[0],platform:'ARBITRARY'}],[platforms[0],platforms[0]],[{...platforms[0],owner:'fake'}]])expect(decodeProfessionalWork({...frame,items:[{...item,platformTargets}]})).toBeUndefined()
 })
+
+it('limits native platform entries to trusted developer and operations responsibility roles',()=>{
+ const target={id:'flink',platform:'FLINK',label:'Flink 运维',url:'https://platform.test/operations'}
+ const ops={...item,ownerRole:'DATA_OPS',platformTargets:[target]}
+ expect(decodeProfessionalWork({...frame,items:[ops]})).toMatchObject({items:[ops]})
+ for(const ownerRole of ['BI_OWNER','DATA_BP','BUSINESS','DATA_OWNER']) {
+  expect(decodeProfessionalWork({...frame,items:[{...ops,ownerRole}]})).toBeUndefined()
+  expect(decodeProfessionalWork({...frame,items:[{...item,ownerRole}]})).toMatchObject({items:[{...item,ownerRole}]})
+ }
+})

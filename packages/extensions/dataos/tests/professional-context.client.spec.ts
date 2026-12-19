@@ -1,6 +1,6 @@
 import {expect,it} from 'vitest'
 import type {ProfessionalWorkItem} from '../src/types.ts'
-import {decodeBoundDevelopmentInput,projectProfessionalRelations} from '../src/client/professional-context.ts'
+import {decodeBoundDevelopmentInput,projectProfessionalRelations,projectOperationsReadiness} from '../src/client/professional-context.ts'
 const item:ProfessionalWorkItem={projectId:'p1',demandId:'d1',title:'订单到达时效',aggregateRevision:8,agreementHash:'a'.repeat(64),subjectHash:'b'.repeat(64),componentId:'metric',componentType:'METRIC',workScope:'DATA',action:'CREATE',ownerRole:'DATA_DEVELOPER',state:'HANDED_OFF',specificationJson:'{"type":"METRIC","semanticRef":"sem","grain":"day","calculation":"lag","exceptions":"null"}',developmentInputJson:null,dependencyIds:['source','source'],authorized:false}
 const ref=(kind:string,id:string)=>({kind,id,revision:1})
 const handoffId=JSON.stringify([item.demandId,item.agreementHash,item.componentId])
@@ -31,4 +31,14 @@ it('cannot expose an input from a superseded baseline or a different delivery ta
   expect(decodeBoundDevelopmentInput(current)).toBeUndefined()
   expect(projectProfessionalRelations(current).nodes.some(n=>n.kind==='developmentInput'||n.pointer==='input')).toBe(false)
  }
+})
+it('projects operation obligations by phase without treating an authorized handoff or evidence reference as verification',()=>{
+ const operation={...input.obligations[0],id:'operate',requiredBefore:'OPERATE',ownerRole:'DATA_OPS'}
+ const ops={...item,ownerRole:'DATA_OPS',developmentInputJson:JSON.stringify({...input,obligations:[input.obligations[0],operation]})}
+ expect(projectOperationsReadiness(ops)).toMatchObject({status:'requirements-unverified',handoffState:'HANDED_OFF',inputRevision:1,required:[operation],prerequisites:[input.obligations[0]]})
+ expect(projectOperationsReadiness({...ops,state:'INVALIDATED'})).toMatchObject({status:'requirements-unverified',handoffState:'INVALIDATED'})
+ expect(projectOperationsReadiness({...ops,developmentInputJson:JSON.stringify(input)})).toMatchObject({status:'no-declared-operate-obligation',required:[]})
+ expect(projectOperationsReadiness({...ops,agreementHash:'c'.repeat(64)})).toEqual({status:'input-unavailable',handoffState:'HANDED_OFF'})
+ expect(projectOperationsReadiness({...ops,ownerRole:'DATA_DEVELOPER'})).toBeUndefined()
+ expect(projectProfessionalRelations(ops).nodes.find(n=>n.kind==='developmentInput')?.label).toBe('运维输入 · r1')
 })

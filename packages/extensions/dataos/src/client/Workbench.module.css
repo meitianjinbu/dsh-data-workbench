@@ -183,3 +183,18 @@
 .inputTable{border-collapse:collapse;width:100%;font-size:12px;overflow-wrap:anywhere}
 .inputTable th,.inputTable td{border-bottom:1px solid #e1e7ef;padding:7px 9px;text-align:left;vertical-align:top}
 .inputTable th{background:#f5f7fa;color:#526479}
+.opsReadiness{display:grid;gap:16px;min-width:0}
+.opsReadiness>header,.opsObligation>header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.opsReadiness>header>div{display:grid;gap:3px}
+.opsReadiness>header strong{font-size:17px}
+.opsSummary{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));border:1px solid #e1e7ef;border-radius:8px;background:#f5f7fa;overflow:hidden}
+.opsSummary>div{padding:12px;display:grid;gap:5px;min-width:0}
+.opsSummary>div+div{border-left:1px solid #e1e7ef}
+.opsSummary strong{font-size:15px;overflow-wrap:anywhere}
+.opsSection{display:grid;gap:8px;min-width:0}
+.opsSection h3{margin:0;font-size:14px}
+.opsSection p{margin:0;color:#526479}
+.opsObligations{display:grid;gap:8px}
+.opsObligation{border:1px solid #e1e7ef;border-radius:8px;padding:12px;min-width:0}
+.opsObligation dd{overflow-wrap:anywhere}
+.opsBoundary{margin:0;color:#526479;font-size:12px}

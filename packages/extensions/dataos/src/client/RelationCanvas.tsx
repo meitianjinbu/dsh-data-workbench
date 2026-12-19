@@ -6,7 +6,7 @@ import {Button,Tag} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {declaredTrace,declaredTraceSlice,type RelationGraph} from './declared-graph-slice.ts'
 import type {RelationNode} from './relation-projection.ts'
 
-const names:Record<RelationNode['kind'],string>={product:'数据产品',port:'消费端口',contract:'数据契约',field:'字段',demand:'需求',baseline:'交付基线',component:'交付组件',dependency:'声明依赖',developmentInput:'研发输入'}
+const names:Record<RelationNode['kind'],string>={product:'数据产品',port:'消费端口',contract:'数据契约',field:'字段',demand:'需求',baseline:'交付基线',component:'交付组件',dependency:'声明依赖',developmentInput:'交付输入'}
 type CanvasNode=Node<{object:RelationNode;highlighted:boolean;direction:RelationDirection;incoming:boolean;outgoing:boolean},'declared'>
 const nodeWidth=relationNodeWidth,nodeHeight=relationNodeHeight
 const nodeAccent:Record<RelationNode['kind'],string>={product:'#315cd5',port:'#117c65',contract:'#8253b0',field:'#68778c',demand:'#315cd5',baseline:'#8253b0',component:'#117c65',dependency:'#68778c',developmentInput:'#227ba9'}
@@ -27,7 +27,7 @@ function initial(graph:RelationGraph,direction:RelationDirection){
   return {id:object.id,type:'declared' as const,data:{object,highlighted:true,direction,incoming:targets.has(object.id),outgoing:sources.has(object.id)},position:direction==='RIGHT'?{x:rank*270,y:lane*96}:{x:lane*246,y:rank*130},width:nodeWidth,height:nodeHeight,draggable:false,connectable:false,ariaLabel:names[object.kind]+' '+object.label}
  })
 }
-const professionalEdges:Record<string,string>={SCOPES:'归属',HANDS_OFF:'交接',DEPENDS_ON:'声明依赖',HAS_INPUT:'研发输入'}
+const professionalEdges:Record<string,string>={SCOPES:'归属',HANDS_OFF:'交接',DEPENDS_ON:'声明依赖',HAS_INPUT:'交付输入'}
 export function RelationCanvas({graph,canLocate,onLocate,workspace=false,professional=false}:{
  graph:RelationGraph;canLocate:(pointer:string)=>boolean;onLocate:(pointer:string)=>void;workspace?:boolean;professional?:boolean
 }){

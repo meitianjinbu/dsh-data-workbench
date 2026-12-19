@@ -21,6 +21,7 @@ const business={tenantId:'local-fixture',actorId:'local-business',roles:['BUSINE
 const orderFormal=orderFormalFixture(bp.tenantId,'v5-order-freshness')
 const professional={tenantId:'local-fixture',actorId:'local-bi-owner',roles:['BI_OWNER'],projectIds:['second-project']}
 const developer={tenantId:'local-fixture',actorId:'local-developer',roles:['DATA_DEVELOPER'],projectIds:['second-project']}
+const operator={tenantId:'local-fixture',actorId:'local-operator',roles:['DATA_OPS'],projectIds:['second-project']}
 const isRecord=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 
 /** Adapt one recorded closed turn, not a fabricated browser data provider. The exact tool
@@ -55,8 +56,13 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  const gateway=createSqliteReviewGateway({path,authenticate:actor=>actor===bp?bp:actor===business?business:null,authorizeProductMetadata:authorizeFixtureProductMetadata,
   // Fixture-only policy callbacks; the Web surface receives persisted evidence, never these grants.
   authorizeBaseline:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,referencesResolved:true,authorizationId:'web-baseline-fixture'}),
-  authorizeHandoff:({principal,subjectHash,subject})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'web-handoff-fixture',developmentContext:orderFormal.developmentContext(isRecord(subject)&&isRecord(subject.component)&&typeof subject.component.id==='string'?subject.component.id:''),ownerRole:isRecord(subject)&&isRecord(subject.component)&&subject.component.id==='order_metric'?'DATA_DEVELOPER':'BI_OWNER',...(isRecord(subject)&&isRecord(subject.component)&&subject.component.id==='order_dashboard'?{recipient:{tenantId:professional.tenantId,projectId:'second-project',actorId:professional.actorId,role:'BI_OWNER'}}:isRecord(subject)&&isRecord(subject.component)&&subject.component.id==='order_metric'?{recipient:{tenantId:developer.tenantId,projectId:'second-project',actorId:developer.actorId,role:'DATA_DEVELOPER'}}:{})}),
-  verifyConsumption:({subjectHash})=>({subjectHash,independent:true,sourcesCurrent:true,evidenceRef:'web-independent-check',keys:['date'],expected:[{date:'2026-12-01',lag:5}],actual:[{date:'2026-12-02',lag:5}],componentResults:[{componentId:'order_metric',status:'PASS'},{componentId:'order_dashboard',status:'PASS'}]}),
+  authorizeHandoff:({principal,subjectHash,subject})=>{
+   const componentId=isRecord(subject)&&isRecord(subject.component)&&typeof subject.component.id==='string'?subject.component.id:''
+   const recipient=componentId==='order_metric'?developer:componentId==='order_dashboard'?professional:componentId==='order_lag_alert'?operator:undefined
+   if(!recipient)throw Error('Fixture handoff not recognized')
+   return {actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'web-handoff-fixture',developmentContext:orderFormal.developmentContext(componentId),ownerRole:recipient.roles[0]!,recipient:{tenantId:recipient.tenantId,projectId:'second-project',actorId:recipient.actorId,role:recipient.roles[0]!}}
+  },
+  verifyConsumption:({subjectHash})=>({subjectHash,independent:true,sourcesCurrent:true,evidenceRef:'web-independent-check',keys:['date'],expected:[{date:'2026-12-01',lag:5}],actual:[{date:'2026-12-02',lag:5}],componentResults:[{componentId:'order_metric',status:'PASS'},{componentId:'order_dashboard',status:'PASS'},{componentId:'order_lag_alert',status:'PASS'}]}),
   assessImpact:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,evidenceRef:'web-order-impact',impacts:[{componentId:'order_dashboard',reason:'时效统计窗口不一致'}]})
  })
  onTestFinished(()=>gateway.close())
@@ -97,11 +103,17 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  const bothProjects=await gateway.listAssignedWork(bp)
  expect(bothProjects).toMatchObject({status:'available',items:expect.arrayContaining([expect.objectContaining(expectedWork),expect.objectContaining({demandId:'v5-order-freshness',projectId:'second-project'})]),hasMore:false})
  expect(bothProjects.items).toHaveLength(2)
+ let misconfiguredBiPolicyCalls=0
  const authority=installDataOSAuthority(scaffold.ctx,{path,authorizeProductMetadata:authorizeFixtureProductMetadata,
   // Test-only carrier grants: no real enterprise platform or production role mapping.
   resolveProfessionalPlatforms:({principal,component})=>principal.actorId===developer.actorId&&principal.tenantId===developer.tenantId&&component.projectId==='second-project'&&component.componentId==='order_metric'&&component.ownerRole==='DATA_DEVELOPER'?
    [{id:'dw-fixture',platform:'DATAWORKS',label:'DataWorks 测试入口',url:'https://workspace.test/dataworks'},
-    {id:'flink-fixture',platform:'FLINK',label:'Flink 测试入口',url:'https://workspace.test/flink'}]:[]
+    {id:'flink-fixture',platform:'FLINK',label:'Flink 测试入口',url:'https://workspace.test/flink'}]:
+   principal.actorId===operator.actorId&&principal.tenantId===operator.tenantId&&component.projectId==='second-project'&&component.componentId==='order_lag_alert'&&component.ownerRole==='DATA_OPS'?
+    [{id:'dw-ops-fixture',platform:'DATAWORKS',label:'DataWorks 运维测试入口',url:'https://workspace.test/operations/dataworks'},
+     {id:'flink-ops-fixture',platform:'FLINK',label:'Flink 运维测试入口',url:'https://workspace.test/operations/flink'}]:
+   // Intentionally misconfigured policy: the Host must never forward a BI recipient's platform entry.
+   component.ownerRole==='BI_OWNER'?(misconfiguredBiPolicyCalls++,[{id:'blocked-bi',platform:'DATAWORKS',label:'错误授权测试入口',url:'https://workspace.test/blocked-bi'}]):[]
  })
  type GatewayPeer=Parameters<typeof scaffold.ctx.typertGateway.stream>[0]['peer']
  let pagePeer:GatewayPeer|undefined
@@ -113,6 +125,9 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  const fixtureMarker=randomUUID()
  const professionalMarker=randomUUID()
  const developerMarker=randomUUID()
+ const operatorMarker=randomUUID()
+ const operatorBindings=new Map<GatewayPeer,()=>void>()
+ let operatorRevoked=false
  const developerBindings=new Map<GatewayPeer,()=>void>()
  let developerRevoked=false
  const professionalBindings=new Map<GatewayPeer,()=>void>()
@@ -129,6 +144,8 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
   professionalBindings.clear()
   for(const dispose of developerBindings.values())dispose()
   developerBindings.clear()
+  for(const dispose of operatorBindings.values())dispose()
+  operatorBindings.clear()
  }
  const off=scaffold.ctx.on('webserver/index-inject',(_table,peer)=>{
   pagePeer=peer
@@ -145,6 +162,9 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    }
    if(!developerRevoked&&!peer.signal.aborted&&Date.now()<expiresAt&&matches.length===1&&matches[0]===fixtureCookie+'='+developerMarker){
     if(!developerBindings.has(peer)){developerBindings.set(peer,authority.bind(peer,developer,expiresAt));peer.signal.addEventListener('abort',()=>developerBindings.delete(peer),{once:true})}
+   }
+   if(!operatorRevoked&&!peer.signal.aborted&&Date.now()<expiresAt&&matches.length===1&&matches[0]===fixtureCookie+'='+operatorMarker){
+    if(!operatorBindings.has(peer)){operatorBindings.set(peer,authority.bind(peer,operator,expiresAt));peer.signal.addEventListener('abort',()=>operatorBindings.delete(peer),{once:true})}
    }
    if(!fixtureRevoked&&!peer.signal.aborted&&Date.now()<expiresAt&&
       matches.length===1&&matches[0]===fixtureCookie+'='+fixtureMarker){
@@ -239,6 +259,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    const baseline=await gateway.baselineAgreement(bp,{...orderCommand('baseline'),expectedRevision:orderRevision++,draftRevision:1,subjectHash:ready.subjectHash})
    await gateway.handoffComponent(bp,{...orderCommand('handoff-metric'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_metric'})
    await gateway.handoffComponent(bp,{...orderCommand('handoff-dashboard'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_dashboard'})
+   await gateway.handoffComponent(bp,{...orderCommand('handoff-ops'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_lag_alert'})
    const verification=await gateway.recordConsumptionVerification(bp,{...orderCommand('verify'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash})
    expect(verification.consumptionStatus).toBe('FAIL')
    await gateway.invalidateComponents(bp,{...orderCommand('invalidate'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,verificationRevision:verification.revision})
@@ -274,6 +295,8 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     const dir=process.env.DATAOS_WEB_EVIDENCE_DIR
     if(dir)await recipientPage.screenshot({path:join(dir,'01zb-recipient-component-work-1440.png')})
     expect(await recipientDesk.getByRole('button',{name:/打开 (DataWorks|Flink)/u}).count()).toBe(0)
+    expect(await recipientDesk.getByRole('button',{name:'打开 错误授权测试入口',exact:true}).count()).toBe(0)
+    expect(misconfiguredBiPolicyCalls).toBe(0)
     await recipientDesk.getByRole('tab',{name:/交接证据/u}).locator('[data-dockkit-tab-close]').click()
     await recipientDesk.getByRole('button',{name:'交付关系',exact:true}).click()
     const dependencyCanvas=recipientDesk.getByRole('region',{name:'交付关系画布',exact:true})
@@ -372,6 +395,71 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     await expect.poll(()=>developerPage.locator('[data-main-focus="true"]').count()).toBe(0)
     expect(await developerPage.locator('iframe[data-sidebar-browser-frame="iframe"]').count()).toBe(0)
    }finally{await developerPage.close()}
+
+   // Operations has its own authenticated recipient and role-specific workspace.
+   // The test exercises contract checks and page carriage, not live incidents or MCP execution.
+   const operatorPage=await newEnglishPage(browser)
+   try{
+    await operatorPage.context().addCookies([{name:fixtureCookie,value:operatorMarker,url:new URL(scaffold.baseUrl).origin,httpOnly:true,sameSite:'Strict'}])
+    await operatorPage.setViewportSize({width:1440,height:900})
+    await operatorPage.route('https://workspace.test/operations/**',route=>{
+     const platform=new URL(route.request().url()).pathname.endsWith('/dataworks')?'DataWorks':'Flink'
+     return route.fulfill({contentType:'text/html; charset=utf-8',body:`<!doctype html><html lang="zh"><head><style>body{font:15px system-ui;color:#17263b;padding:28px;margin:0;background:#f4f7fb}main{background:white;border:1px solid #cbd6e6;border-radius:12px;padding:24px}h1{font-size:22px;margin:0 0 12px}input{padding:10px;border:1px solid #9eacc0;border-radius:6px;width:280px}</style></head><body><main><h1>${platform} 运维承载测试夹具</h1><p>仅验证运维入口、标签状态及跨源承载；没有真实任务或告警。</p><label>调查暂存 <input aria-label="调查暂存"></label></main></body></html>`})
+    })
+    await operatorPage.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
+    const opsWork=operatorPage.getByRole('region',{name:'专业交付工作'})
+    await opsWork.getByRole('heading',{name:'运维交接',exact:true}).waitFor({timeout:30_000})
+    await opsWork.getByRole('button',{name:/order_lag_alert/u}).waitFor()
+    expect(await opsWork.getByRole('button',{name:/order_metric|order_dashboard/u}).count()).toBe(0)
+    await opsWork.getByRole('button',{name:/order_lag_alert/u}).click()
+    const opsDesk=opsWork.getByRole('region',{name:'组件交付工作区'})
+    const readiness=opsDesk.getByRole('region',{name:'运行前核查',exact:true})
+    await readiness.getByText('重复告警通知不产生重复派单',{exact:true}).waitFor()
+    await readiness.getByText('fixture:alert-dedup-check',{exact:true}).waitFor()
+    await readiness.getByText('通知内容和接收范围完成独立验收',{exact:true}).waitFor()
+    await readiness.getByText('未接入运行观测',{exact:true}).waitFor()
+    expect(await opsDesk.getByRole('button',{name:'研发输入',exact:true}).count()).toBe(0)
+    expect(await opsDesk.getByRole('button',{name:/执行|恢复确认/u}).count()).toBe(0)
+    await opsWork.getByRole('button',{name:'聚焦工作区',exact:true}).click()
+    await expect.poll(()=>operatorPage.locator('[data-main-focus="true"]').count()).toBe(1)
+    const dir=process.env.DATAOS_WEB_EVIDENCE_DIR
+    if(dir)await operatorPage.screenshot({path:join(dir,'01zk-ops-readiness-1440.png')})
+    await opsDesk.getByRole('button',{name:'运维输入',exact:true}).click()
+    const opsInput=opsDesk.getByRole('region',{name:'正式运维输入',exact:true})
+    await opsInput.locator('summary').filter({hasText:'重复告警通知不产生重复派单'}).click()
+    await opsInput.getByText('fixture:alert-dedup-check',{exact:true}).waitFor()
+    if(dir)await operatorPage.screenshot({path:join(dir,'01zl-ops-formal-input-1440.png')})
+    await opsDesk.getByRole('tab',{name:/运维输入/u}).locator('[data-dockkit-tab-close]').click()
+    await opsDesk.getByRole('button',{name:'打开 DataWorks 运维测试入口',exact:true}).click()
+    const dw=opsDesk.getByRole('region',{name:'DataWorks 运维测试入口',exact:true})
+    const dwFrame=dw.frameLocator('iframe[data-sidebar-browser-frame="iframe"]')
+    await dwFrame.getByRole('heading',{name:'DataWorks 运维承载测试夹具'}).waitFor({timeout:20_000})
+    await dwFrame.getByRole('textbox',{name:'调查暂存'}).fill('ops draft preserved')
+    await expect.poll(async()=>{const box=await dw.locator('iframe').boundingBox();return !!box&&box.x<24&&box.y<210&&box.width>1300&&box.height>600}).toBe(true)
+    if(dir)await operatorPage.screenshot({path:join(dir,'01zm-ops-dataworks-1440.png')})
+    await opsDesk.getByRole('button',{name:'打开 Flink 运维测试入口',exact:true}).click()
+    const flink=opsDesk.getByRole('region',{name:'Flink 运维测试入口',exact:true})
+    await flink.frameLocator('iframe[data-sidebar-browser-frame="iframe"]').getByRole('heading',{name:'Flink 运维承载测试夹具'}).waitFor({timeout:20_000})
+    expect(await flink.locator('iframe').getAttribute('sandbox')).toBe('allow-scripts allow-forms')
+    if(dir)await operatorPage.screenshot({path:join(dir,'01zn-ops-flink-1440.png')})
+    await opsDesk.getByRole('tab',{name:/DataWorks · 运维/u}).click()
+    expect(await dwFrame.getByRole('textbox',{name:'调查暂存'}).inputValue()).toBe('ops draft preserved')
+    await opsDesk.getByRole('button',{name:'运行前核查',exact:true}).click()
+    await readiness.getByText('未接入运行观测',{exact:true}).waitFor()
+    await operatorPage.setViewportSize({width:1280,height:720})
+    await expect.poll(async()=>readiness.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
+    if(dir)await operatorPage.screenshot({path:join(dir,'01zo-ops-readiness-1280.png')})
+    await opsDesk.getByRole('button',{name:'打开 DataWorks 运维测试入口',exact:true}).click()
+    expect(await dwFrame.getByRole('textbox',{name:'调查暂存'}).inputValue()).toBe('ops draft preserved')
+    operatorRevoked=true
+    for(const dispose of operatorBindings.values())dispose()
+    operatorBindings.clear()
+    await opsWork.getByText('专业交付权限不可用。',{exact:true}).waitFor({timeout:20_000})
+    expect(await opsDesk.count()).toBe(0)
+    expect(await operatorPage.locator('iframe[data-sidebar-browser-frame="iframe"]').count()).toBe(0)
+    await expect.poll(()=>operatorPage.locator('[data-main-focus="true"]').count()).toBe(0)
+    if(dir)await operatorPage.screenshot({path:join(dir,'01zp-ops-revoked-1280.png')})
+   }finally{await operatorPage.close()}
 
 
    await page.setViewportSize({width:1280,height:720})

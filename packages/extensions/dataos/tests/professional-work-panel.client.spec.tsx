@@ -85,3 +85,26 @@ it('renders bound formal obligations as reviewable input rather than a default J
  expect(region.textContent).toContain('契约要求，不代表已经验证或通过。')
  expect(region.querySelector('details:last-child')?.hasAttribute('open')).toBe(false)
 })
+
+it('opens the operations readiness tab for an authorized operator, not a development-first workspace',()=>{
+ const ref=(kind:string,id:string)=>({kind,id,revision:2})
+ const ops={...item,ownerRole:'DATA_OPS',componentType:'METRIC',workScope:'FULFILLMENT',state:'HANDED_OFF' as const}
+ const handoff=JSON.stringify([ops.demandId,ops.agreementHash,ops.componentId])
+ const input={id:'development:'+handoff,tenantId:'t',revision:2,demandId:ops.demandId,agreementRef:ref('Agreement','agreement'),handoffId:handoff,intentRef:ref('BusinessIntent','i'),semanticRef:ref('SemanticSpecification','s'),proposalRef:ref('SolutionProposal','p'),bindings:[],obligations:[{id:'operate',subjectRef:ref('DeliveryComponent',ops.componentId),assertion:'告警通知去重核查',methodRef:'fixture:dedup-check',expected:{maxDuplicates:0},requiredBefore:'OPERATE',critical:true,ownerRole:'DATA_OPS'}],deferredIssueIds:[],evidenceRefs:[],decisionRefs:[],componentId:ops.componentId,componentRevision:2,target:'FULFILLMENT',specification:{type:'METRIC'},dependencyIds:[]}
+ const current={...ops,developmentInputJson:JSON.stringify(input)}
+ const ui=render(<ProfessionalWork work={work({status:'available',items:[current],hasMore:false})}/>)
+ expect(ui.getByRole('heading',{name:'运维交接'})).toBeTruthy()
+ fireEvent.click(ui.getByRole('button',{name:/orders/}))
+ expect(ui.getByRole('tab',{name:'运行前核查'})).toBeTruthy()
+ const region=ui.getByRole('region',{name:'运行前核查'})
+ expect(region.textContent).toContain('告警通知去重核查')
+ expect(region.textContent).toContain('待核验')
+ expect(region.textContent).toContain('未接入运行观测')
+ expect(ui.queryByRole('button',{name:'研发输入'})).toBeNull()
+ fireEvent.click(ui.getByRole('button',{name:'运维输入'}))
+ expect(ui.getByRole('region',{name:'正式运维输入'})).toBeTruthy()
+ ui.rerender(<ProfessionalWork work={work({status:'available',items:[{...current,state:'INVALIDATED'}],hasMore:false})}/>)
+ fireEvent.click(ui.getByRole('button',{name:'运行前核查'}))
+ expect(ui.getByRole('region',{name:'运行前核查'}).textContent).toContain('原交接已失效')
+ expect(ui.queryByRole('button',{name:/执行|恢复确认/})).toBeNull()
+})

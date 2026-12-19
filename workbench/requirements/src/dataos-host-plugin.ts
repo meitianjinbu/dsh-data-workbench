@@ -9,7 +9,7 @@ import { nativeDocumentHash } from './native-contracts.mjs'
 import { readAnalysisFrame, type ExecutionReader } from './dataos-analysis-reader.ts'
 import { readPortFrame, readPortBaselineFrame } from './dataos-port-reader.ts'
 import DataOSRemote from './dataos-remote.ts'
-import {decodeProfessionalWork,decodeProfessionalPlatformTargets} from '../../../packages/extensions/dataos/src/professional-work.ts'
+import {decodeProfessionalWork,decodeProfessionalPlatformTargets,canUseProfessionalPlatformRole} from '../../../packages/extensions/dataos/src/professional-work.ts'
 import {decodeBusinessQuestions,decodeBusinessAnswerRequest,decodeBusinessAnswer} from '../../../packages/extensions/dataos/src/business-questions.ts'
 import type {CandidateListResult,ProfessionalWorkFrame,ProfessionalWorkItem,WorkListFrame,BusinessQuestionFrame,BusinessAnswerResult} from '../../../packages/extensions/dataos/src/types.ts'
 
@@ -121,6 +121,7 @@ export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(c
         // it must not remove the separately authorized handoff evidence.
         const items=frame.items.map(item=>{
           const {projectId,demandId,componentId,subjectHash,agreementHash,ownerRole,state}=item
+          if(!canUseProfessionalPlatformRole(ownerRole))return item
           try{
             const targets=decodeProfessionalPlatformTargets(policy({principal,component:{projectId,demandId,componentId,subjectHash,agreementHash,ownerRole,state}}))
             return targets?.length?{...item,platformTargets:targets}:item
