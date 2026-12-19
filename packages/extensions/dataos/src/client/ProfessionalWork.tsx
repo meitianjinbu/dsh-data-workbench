@@ -48,7 +48,8 @@ const actions:Record<string,string>={CREATE:'新建',UPDATE:'变更',REUSE:'复�
 const scopes:Record<string,string>={DEVELOPMENT:'研发',DATA:'数据研发',SERVICE:'服务研发',BI:'BI 研发',APPLICATION:'应用研发',FULFILLMENT:'交付',NONE:'无需研发',CONFIGURATION:'配置',OPERATIONS:'运维',CONSUMPTION:'消费'}
 function Specification({json}:{json:string}){
  const data=JSON.parse(json) as unknown
- const fields=data!==null&&typeof data==='object'&&!Array.isArray(data)?Object.entries(data).filter(([,v])=>v!==null&&['string','number','boolean'].includes(typeof v)): []
+ if(data===null||typeof data!=='object')return <p role="status">交付规格不可用。</p>
+ const fields=!Array.isArray(data)?Object.entries(data).filter(([,v])=>v!==null&&['string','number','boolean'].includes(typeof v)): []
  const fieldLabels:Record<string,string>={name:'名称',description:'说明',type:'类型',title:'标题',grain:'粒度',owner:'负责人',definition:'定义'}
  return <><h3>组件规格</h3>{fields.length>0&&<dl className={css.professionalFields}>{fields.map(([key,value])=><div key={key}><dt>{fieldLabels[key]??key}</dt><dd>{String(value)}</dd></div>)}</dl>}<details open={!fields.length}><summary>原始规格</summary><JsonTree label="组件规格" data={data} labels={treeLabels}/></details></>
 }
