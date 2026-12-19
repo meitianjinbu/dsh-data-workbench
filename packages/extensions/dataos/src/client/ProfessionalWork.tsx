@@ -63,7 +63,7 @@ function Specification({json}:{json:string}){
 }
 function HashValue({value}:{value:string}){return <details><summary><code>{value.slice(0,12)}…</code></summary><code>{value}</code></details>}
 function ComponentDesk({item,openPlatform,onFocus,focused,onExit,onRefresh}:{item:ProfessionalWorkItem;openPlatform?:OpenPlatformPage;onFocus:()=>void;focused:boolean;onExit:()=>void;onRefresh:()=>void}){
- const [{dock,anchor}]=useState(()=>{const dock=new DockController();dock.setExpanded(true);const anchor=dock.openContent({kind:'spec',title:titles.spec,contentId:workTabKey(item,'spec')});return {dock,anchor}})
+ const [{dock,anchor}]=useState(()=>{const dock=new DockController({closeEmptyPanes:true});dock.setExpanded(true);const anchor=dock.openContent({kind:'spec',title:titles.spec,contentId:workTabKey(item,'spec')});return {dock,anchor}})
  const snapshot=useSyncExternalStore(dock.subscribe,dock.getSnapshot,dock.getSnapshot)
  const [room,setRoom]=useState<ReadonlyMap<PaneId,HalvesFit>>(()=>new Map())
  const graph=useMemo(()=>projectProfessionalRelations(item),[item])

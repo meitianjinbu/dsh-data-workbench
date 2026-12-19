@@ -358,3 +358,40 @@ describe('notification', () => {
     expect(controller.redo()).toBe(false)
   })
 })
+
+describe('professional close-empty-pane policy',()=>{
+  it('settles only the closed comparison pane, retains the original tab ids, and records an undoable close',()=>{
+    const controller=new DockController({closeEmptyPanes:true})
+    const anchor=controller.openContent({kind:'spec',title:'Spec',contentId:'spec'})
+    const browser=controller.openContent({kind:'platform',title:'DataWorks',contentId:'platform'})
+    const evidence=controller.openContent({kind:'evidence',title:'Evidence',contentId:'evidence'})
+    const left=findTabPane(controller.getSnapshot().state,anchor).id
+    expect(controller.dropTab(evidence,left,'right')).toBe(true)
+    const right=findTabPane(controller.getSnapshot().state,evidence).id
+    expect(right).not.toBe(left)
+    controller.closeTab(evidence)
+    const state=controller.getSnapshot().state
+    expect(dockPaneIds(state)).toEqual([left])
+    expect(getPane(state,left).tabs).toEqual([anchor,browser])
+    expect(state.tabs[browser]?.contentId).toBe('platform')
+    expect(controller.undo()).toBe(true)
+    expect(dockPaneIds(controller.getSnapshot().state)).toEqual([left,right])
+    expect(controller.redo()).toBe(true)
+    expect(dockPaneIds(controller.getSnapshot().state)).toEqual([left])
+  })
+  it('does not change existing embedders or remove the last docked root',()=>{
+    for(const closeEmptyPanes of [false,true]){
+      const controller=new DockController({closeEmptyPanes})
+      const anchor=controller.openContent({kind:'spec',title:'Spec',contentId:'spec'})
+      const evidence=controller.openContent({kind:'evidence',title:'Evidence',contentId:'evidence'})
+      const left=findTabPane(controller.getSnapshot().state,anchor).id
+      controller.dropTab(evidence,left,'right')
+      controller.closeTab(evidence)
+      expect(dockPaneIds(controller.getSnapshot().state)).toHaveLength(closeEmptyPanes?1:2)
+      if(closeEmptyPanes){
+        controller.closeTab(anchor)
+        expect(dockPaneIds(controller.getSnapshot().state)).toEqual([left])
+      }
+    }
+  })
+})

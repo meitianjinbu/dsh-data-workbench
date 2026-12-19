@@ -24,6 +24,7 @@ import {
 } from './planner.ts'
 import type { Mint } from './planner.ts'
 import { Sequencer } from './sequence.ts'
+import { findTabPane } from './tree.ts'
 
 export type { OpenContentInput } from './planner.ts'
 
@@ -48,6 +49,8 @@ export interface DockControllerOptions {
   readonly makePaneTab?: TabFactory
   /** Starting presentation; defaults to `push`. */
   readonly mode?: DockMode
+  /** Product-owned policy: merge a non-root docked pane when its last tab is explicitly closed. */
+  readonly closeEmptyPanes?: boolean
 }
 
 /** One docking surface: history, interaction limits, and change notification. */
@@ -56,12 +59,14 @@ export class DockController {
   private readonly sequencer: Sequencer
   private readonly listeners = new Set<() => void>()
   private readonly makePaneTab: TabFactory | undefined
+  private readonly closeEmptyPanes: boolean
   private snapshot: DockSnapshot
 
   /** @param options - the tab factories this surface seeds panes with. */
   constructor(options: DockControllerOptions = {}) {
     this.minter = createIdMinter()
     this.makePaneTab = options.makePaneTab
+    this.closeEmptyPanes = options.closeEmptyPanes === true
     this.sequencer = new Sequencer(createInitialState(this.minter, options.makeInitialTab, options.mode))
     this.snapshot = this.buildSnapshot()
   }
@@ -185,7 +190,14 @@ export class DockController {
    * @param tabId - the tab to close.
    */
   closeTab(tabId: TabId): void {
-    this.run([{ type: 'closeTab', tabId }])
+    const ops: LayoutOp[] = [{ type: 'closeTab', tabId }]
+    if (this.closeEmptyPanes) {
+      const pane = findTabPane(this.state, tabId)
+      if (pane.host === 'dock' && pane.tabs.length === 1 && pane.id !== this.state.rootId) {
+        ops.push({ type: 'merge', paneId: pane.id })
+      }
+    }
+    this.run(ops)
   }
 
   /**
