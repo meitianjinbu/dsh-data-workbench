@@ -27,6 +27,8 @@ type LayoutState = {
 }
 
 type LayoutInfo = {
+  /** Temporary presentation lease. Never written to saved width preferences. */
+  immersivePanelId?: MainPanelId
   sidebar: number
   /** Last positive frame measurement; window width bootstraps the first render. */
   viewportWidth: number
@@ -62,6 +64,8 @@ type LayoutInfo = {
  */
 type LayoutActions = {
   selectPanel: (draft: LayoutState, panelId: MainPanelId | null) => void
+  focusMainPanel: (draft: LayoutState, panelId: MainPanelId) => void
+  releaseMainPanelFocus: (draft: LayoutState, panelId: MainPanelId) => void
   retainMainPanels: (draft: LayoutState, panelIds: readonly string[]) => void
   setSidebar: (draft: LayoutState, px: number) => void
   toggleSidebar: (draft: LayoutState) => void
@@ -124,21 +128,31 @@ export function createLayoutStore(saved?: unknown): EngineStoreHandle<LayoutStat
     }),
     actions: {
       selectPanel: (d, panelId: MainPanelId | null) => {
+        if (d.panelInfo.activePanelId !== panelId) delete d.layoutInfo.immersivePanelId
         d.panelInfo.activePanelId = panelId
         if (d.layoutInfo.viewportWidth < SIDEBAR_DRAWER_BREAKPOINT) d.layoutInfo.narrowExpanded = false
       },
       retainMainPanels: (d, panelIds: readonly string[]) => {
         if (d.panelInfo.activePanelId !== null && !panelIds.includes(d.panelInfo.activePanelId)) {
+          delete d.layoutInfo.immersivePanelId
           d.panelInfo.activePanelId = null
         }
       },
+      focusMainPanel: (d, panelId: MainPanelId) => {
+        if (d.panelInfo.activePanelId === panelId) d.layoutInfo.immersivePanelId = panelId
+      },
+      releaseMainPanelFocus: (d, panelId: MainPanelId) => {
+        if (d.layoutInfo.immersivePanelId === panelId) delete d.layoutInfo.immersivePanelId
+      },
       setSidebar: (d, px: number) => {
+        if (d.layoutInfo.immersivePanelId !== undefined) return
         d.layoutInfo.rightbarInstant = false
         d.layoutInfo.sidebar = clampWidth(px, SIDEBAR_MIN, SIDEBAR_MAX)
       },
       // Narrow toggles flip only the override: the width preference survives
       // untouched, so re-widening restores the pre-squeeze layout.
       toggleSidebar: (d) => {
+        if (d.layoutInfo.immersivePanelId !== undefined) return
         d.layoutInfo.rightbarInstant = false
         if (d.layoutInfo.viewportWidth < SIDEBAR_AUTO_COLLAPSE) d.layoutInfo.narrowExpanded = !d.layoutInfo.narrowExpanded
         else d.layoutInfo.sidebar = d.layoutInfo.sidebar === 0 ? SIDEBAR_DEFAULT : 0
@@ -155,6 +169,7 @@ export function createLayoutStore(saved?: unknown): EngineStoreHandle<LayoutStat
         d.layoutInfo.viewportWidth = width
       },
       setRightbar: (d, px: number) => {
+        if (d.layoutInfo.immersivePanelId !== undefined) return
         d.layoutInfo.rightbarInstant = false
         d.layoutInfo.rightbar = clampWidth(px, RIGHTBAR_MIN, Math.max(RIGHTBAR_MIN, d.layoutInfo.viewportWidth * RIGHTBAR_MAX_RATIO))
       },

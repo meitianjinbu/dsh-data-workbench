@@ -404,3 +404,11 @@
 .overlayLayer > * {
   pointer-events: auto;
 }
+
+/* Product-owned immersion is a transient presentation lease; occupants stay
+   mounted and the saved sidebar/rightbar preferences remain untouched. */
+.frame[data-main-focus] .sidebarCol,
+.frame[data-main-focus] .rightbarCol,
+.frame[data-main-focus] .bottomRow {
+  display: none;
+}

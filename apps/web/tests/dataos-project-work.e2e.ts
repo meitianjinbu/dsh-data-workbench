@@ -11,12 +11,14 @@ import {createSqliteReviewGateway} from '../../../workbench/requirements/src/sql
 import {seedFixtureNativeProducts,authorizeFixtureProductMetadata} from '../../../workbench/requirements/src/fixture-native-products.mjs'
 import {nativeDocumentHash} from '../../../workbench/requirements/src/native-contracts.mjs'
 import {installDataOSAuthority} from '../../../workbench/requirements/src/dataos-host-plugin.ts'
+import {orderFormalFixture} from './dataos-order-formal-fixture.ts'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 const manifest=fileURLToPath(new URL('../../../packages/extensions/dataos/package.json',import.meta.url))
 const sessionSeed=fileURLToPath(new URL('../../../snapshots/web/seeded-history/session.v3.jsonl',import.meta.url))
 const demandId='v5-browser-demand'
 const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project','second-project']}
 const business={tenantId:'local-fixture',actorId:'local-business',roles:['BUSINESS'],projectIds:['local-project','second-project']}
+const orderFormal=orderFormalFixture(bp.tenantId,'v5-order-freshness')
 const professional={tenantId:'local-fixture',actorId:'local-bi-owner',roles:['BI_OWNER'],projectIds:['second-project']}
 const developer={tenantId:'local-fixture',actorId:'local-developer',roles:['DATA_DEVELOPER'],projectIds:['second-project']}
 const isRecord=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)
@@ -52,8 +54,8 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  seedFixtureNativeProducts(path)
  const gateway=createSqliteReviewGateway({path,authenticate:actor=>actor===bp?bp:actor===business?business:null,authorizeProductMetadata:authorizeFixtureProductMetadata,
   // Fixture-only policy callbacks; the Web surface receives persisted evidence, never these grants.
-  authorizeBaseline:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,authorizationId:'web-baseline-fixture'}),
-  authorizeHandoff:({principal,subjectHash,subject})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'web-handoff-fixture',ownerRole:isRecord(subject)&&isRecord(subject.component)&&subject.component.id==='order_metric'?'DATA_DEVELOPER':'BI_OWNER',...(isRecord(subject)&&isRecord(subject.component)&&subject.component.id==='order_dashboard'?{recipient:{tenantId:professional.tenantId,projectId:'second-project',actorId:professional.actorId,role:'BI_OWNER'}}:isRecord(subject)&&isRecord(subject.component)&&subject.component.id==='order_metric'?{recipient:{tenantId:developer.tenantId,projectId:'second-project',actorId:developer.actorId,role:'DATA_DEVELOPER'}}:{})}),
+  authorizeBaseline:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,referencesResolved:true,authorizationId:'web-baseline-fixture'}),
+  authorizeHandoff:({principal,subjectHash,subject})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'web-handoff-fixture',developmentContext:orderFormal.developmentContext(isRecord(subject)&&isRecord(subject.component)&&typeof subject.component.id==='string'?subject.component.id:''),ownerRole:isRecord(subject)&&isRecord(subject.component)&&subject.component.id==='order_metric'?'DATA_DEVELOPER':'BI_OWNER',...(isRecord(subject)&&isRecord(subject.component)&&subject.component.id==='order_dashboard'?{recipient:{tenantId:professional.tenantId,projectId:'second-project',actorId:professional.actorId,role:'BI_OWNER'}}:isRecord(subject)&&isRecord(subject.component)&&subject.component.id==='order_metric'?{recipient:{tenantId:developer.tenantId,projectId:'second-project',actorId:developer.actorId,role:'DATA_DEVELOPER'}}:{})}),
   verifyConsumption:({subjectHash})=>({subjectHash,independent:true,sourcesCurrent:true,evidenceRef:'web-independent-check',keys:['date'],expected:[{date:'2026-12-01',lag:5}],actual:[{date:'2026-12-02',lag:5}],componentResults:[{componentId:'order_metric',status:'PASS'},{componentId:'order_dashboard',status:'PASS'}]}),
   assessImpact:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,evidenceRef:'web-order-impact',impacts:[{componentId:'order_dashboard',reason:'时效统计窗口不一致'}]})
  })
@@ -227,15 +229,19 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    // independent work surface is open. Refresh must retrieve the new evidence,
    // not a client-side simulation or an Agent Session.
    const orderCommand=(suffix:string)=>({demandId:'v5-order-freshness',commandId:'web-order-'+suffix,idempotencyKey:'web-order-'+suffix})
-   await gateway.saveAgreementDraft(bp,{...orderCommand('draft'),expectedRevision:3,intentRevision:1,intentHash:orderIntent.contentHash,components:[{id:'order_metric',type:'METRIC',action:'CREATE',workScope:'DEVELOPMENT',specification:{name:'订单到达时效'}},{id:'order_dashboard',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{name:'实时订单看板'}}]})
-   await gateway.advanceDemand(bp,{...orderCommand('review'),expectedRevision:4,next:'READY_FOR_REVIEW'})
+   let orderRevision=3
+   for(const artifact of orderFormal.documents){
+    await gateway.saveDomainArtifact(bp,{...orderCommand('artifact-'+artifact.kind),expectedRevision:orderRevision++,kind:artifact.kind,document:artifact.document})
+   }
+   await gateway.saveAgreementDraft(bp,{...orderCommand('draft'),expectedRevision:orderRevision++,intentRevision:1,intentHash:orderIntent.contentHash,components:orderFormal.components,formalAgreement:orderFormal.agreement})
+   await gateway.advanceDemand(bp,{...orderCommand('review'),expectedRevision:orderRevision++,next:'READY_FOR_REVIEW'})
    const ready=await gateway.prepareAgreementBaseline(bp,{demandId:'v5-order-freshness',draftRevision:1})
-   const baseline=await gateway.baselineAgreement(bp,{...orderCommand('baseline'),expectedRevision:5,draftRevision:1,subjectHash:ready.subjectHash})
-   await gateway.handoffComponent(bp,{...orderCommand('handoff-dashboard'),expectedRevision:6,agreementHash:baseline.contentHash,componentId:'order_dashboard'})
-   await gateway.handoffComponent(bp,{...orderCommand('handoff-metric'),expectedRevision:7,agreementHash:baseline.contentHash,componentId:'order_metric'})
-   const verification=await gateway.recordConsumptionVerification(bp,{...orderCommand('verify'),expectedRevision:8,agreementHash:baseline.contentHash})
+   const baseline=await gateway.baselineAgreement(bp,{...orderCommand('baseline'),expectedRevision:orderRevision++,draftRevision:1,subjectHash:ready.subjectHash})
+   await gateway.handoffComponent(bp,{...orderCommand('handoff-metric'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_metric'})
+   await gateway.handoffComponent(bp,{...orderCommand('handoff-dashboard'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_dashboard'})
+   const verification=await gateway.recordConsumptionVerification(bp,{...orderCommand('verify'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash})
    expect(verification.consumptionStatus).toBe('FAIL')
-   await gateway.invalidateComponents(bp,{...orderCommand('invalidate'),expectedRevision:9,agreementHash:baseline.contentHash,verificationRevision:verification.revision})
+   await gateway.invalidateComponents(bp,{...orderCommand('invalidate'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,verificationRevision:verification.revision})
    await orderAnalysis.getByRole('button',{name:'刷新调查'}).click()
    const journey=orderAnalysis.getByRole('region',{name:'需求交付链路'})
    await journey.getByText('1 待修复',{exact:true}).waitFor({timeout:20_000})
@@ -268,6 +274,15 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     const dir=process.env.DATAOS_WEB_EVIDENCE_DIR
     if(dir)await recipientPage.screenshot({path:join(dir,'01zb-recipient-component-work-1440.png')})
     expect(await recipientDesk.getByRole('button',{name:/打开 (DataWorks|Flink)/u}).count()).toBe(0)
+    await recipientDesk.getByRole('tab',{name:/交接证据/u}).locator('[data-dockkit-tab-close]').click()
+    await recipientDesk.getByRole('button',{name:'交付关系',exact:true}).click()
+    const dependencyCanvas=recipientDesk.getByRole('region',{name:'交付关系画布',exact:true})
+    await dependencyCanvas.getByText('交付关系 · 非运行血缘',{exact:true}).waitFor({timeout:20_000})
+    expect(await dependencyCanvas.locator('.react-flow__node').count()).toBe(5)
+    await dependencyCanvas.locator('.react-flow__node').filter({hasText:'order_metric'}).click()
+    await dependencyCanvas.getByText('依赖声明不代表访问权限或运行血缘。',{exact:false}).waitFor()
+    expect(await dependencyCanvas.getByRole('button',{name:'定位交付对象',exact:true}).count()).toBe(0)
+    if(dir)await recipientPage.screenshot({path:join(dir,'01zj-bi-declared-dependency-1440.png')})
     professionalRevoked=true
     for(const dispose of professionalBindings.values())dispose()
     professionalBindings.clear()
@@ -292,21 +307,59 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     await developerWork.getByRole('button',{name:/order_metric/u}).click()
     const developerDesk=developerWork.getByRole('region',{name:'组件交付工作区'})
     const dir=process.env.DATAOS_WEB_EVIDENCE_DIR
+    // Review the package derived and persisted by the actual gateway.
+    await developerWork.getByRole('button',{name:'聚焦工作区',exact:true}).click()
+    await developerDesk.getByRole('button',{name:'研发输入',exact:true}).click()
+    const formalInput=developerDesk.getByRole('region',{name:'正式研发输入',exact:true})
+    await formalInput.getByRole('cell',{name:'order_id',exact:true}).waitFor({timeout:20_000})
+    await formalInput.getByText('订单到达时效不超过 5 分钟',{exact:false}).click()
+    await formalInput.getByText('fixture:order-lag-check',{exact:true}).waitFor()
+    if(dir)await developerPage.screenshot({path:join(dir,'01zi-project-formal-input-1440.png')})
+    await developerDesk.getByRole('tab',{name:/研发输入/u}).locator('[data-dockkit-tab-close]').click()
     await developerDesk.getByRole('button',{name:'打开 DataWorks 测试入口',exact:true}).click()
     const dw=developerDesk.getByRole('region',{name:'DataWorks 测试入口',exact:true})
     const dwFrame=dw.frameLocator('iframe[data-sidebar-browser-frame="iframe"]')
     await dwFrame.getByRole('heading',{name:'DataWorks 承载测试夹具'}).waitFor({timeout:20_000})
     expect(await dw.locator('iframe').getAttribute('sandbox')).toBe('allow-scripts allow-forms')
+    // Actual native AppFrame geometry, not CSS text or a simulated panel.
+    await expect.poll(()=>developerPage.locator('[data-main-focus="true"]').count()).toBe(1)
+    await expect.poll(async()=>{const box=await dw.locator('iframe').boundingBox();return !!box&&box.x<24&&box.y<210&&box.width>1300&&box.height>600&&box.y+box.height<=901}).toBe(true)
+    expect(await developerPage.getByRole('navigation',{name:'DataOS 工作台'}).isVisible()).toBe(false)
     await dwFrame.getByRole('textbox',{name:'暂存输入'}).fill('draft stays with this tab')
     await developerDesk.getByRole('button',{name:'打开 DataWorks 测试入口',exact:true}).click()
-    expect(await developerDesk.getByRole('tab',{name:/DataWorks 测试入口/u}).count()).toBe(1)
+    expect(await developerDesk.getByRole('tab',{name:/DataWorks · 研发/u}).count()).toBe(1)
     if(dir)await developerPage.screenshot({path:join(dir,'01zd-project-dataworks-1440.png')})
     await developerDesk.getByRole('button',{name:'打开 Flink 测试入口',exact:true}).click()
     const flink=developerDesk.getByRole('region',{name:'Flink 测试入口',exact:true})
     await flink.frameLocator('iframe[data-sidebar-browser-frame="iframe"]').getByRole('heading',{name:'Flink 承载测试夹具'}).waitFor({timeout:20_000})
     if(dir)await developerPage.screenshot({path:join(dir,'01ze-project-flink-1440.png')})
-    await developerDesk.getByRole('tab',{name:/DataWorks 测试入口/u}).click()
+    await developerDesk.getByRole('tab',{name:/DataWorks · 研发/u}).click()
     expect(await dwFrame.getByRole('textbox',{name:'暂存输入'}).inputValue()).toBe('draft stays with this tab')
+    // Exit and re-enter without unmounting the retained browser occurrence.
+    await developerDesk.getByRole('button',{name:'退出沉浸',exact:true}).click()
+    await expect.poll(()=>developerPage.locator('[data-main-focus="true"]').count()).toBe(0)
+    await developerPage.getByRole('navigation',{name:'DataOS 工作台'}).waitFor()
+    expect(await dwFrame.getByRole('textbox',{name:'暂存输入'}).inputValue()).toBe('draft stays with this tab')
+    if(dir)await developerPage.screenshot({path:join(dir,'01zf-project-exit-immersive-1440.png')})
+    await developerDesk.getByRole('button',{name:'打开 DataWorks 测试入口',exact:true}).click()
+    await expect.poll(()=>developerPage.locator('[data-main-focus="true"]').count()).toBe(1)
+    await developerDesk.getByRole('button',{name:'交付关系',exact:true}).click()
+    const deliveryGraph=developerDesk.getByRole('region',{name:'交付关系画布',exact:true})
+    await deliveryGraph.getByText('交付关系 · 非运行血缘',{exact:true}).waitFor({timeout:20_000})
+    expect(await deliveryGraph.locator('.react-flow__node').count()).toBe(4)
+    await deliveryGraph.locator('.react-flow__node').filter({hasText:'交付基线'}).click()
+    await deliveryGraph.getByRole('button',{name:'定位交付对象',exact:true}).waitFor()
+    if(dir)await developerPage.screenshot({path:join(dir,'01zg-project-delivery-graph-1440.png')})
+    await deliveryGraph.getByRole('button',{name:'定位交付对象',exact:true}).click()
+    await developerDesk.getByText('交接依据',{exact:true}).waitFor()
+    await developerDesk.getByRole('button',{name:'打开 DataWorks 测试入口',exact:true}).click()
+    expect(await dwFrame.getByRole('textbox',{name:'暂存输入'}).inputValue()).toBe('draft stays with this tab')
+    // Explicitly close comparison evidence so the professional tool gets full width.
+    await developerDesk.getByRole('tab',{name:/交接证据/u}).locator('[data-dockkit-tab-close]').click()
+    await developerPage.setViewportSize({width:1280,height:720})
+    await expect.poll(async()=>{const box=await dw.locator('iframe').boundingBox();return !!box&&box.x<24&&box.y<210&&box.width>1160&&box.y+box.height<=721}).toBe(true)
+    if(dir)await developerPage.screenshot({path:join(dir,'01zh-project-dataworks-1280.png')})
+    await developerPage.setViewportSize({width:1440,height:900})
     expect(await developerPage.locator('[data-conversation-scroll]:visible').count()).toBe(0)
     expect(await developerDesk.locator('iframe[data-sidebar-browser-frame="iframe"]').count()).toBe(2)
     developerRevoked=true
@@ -314,6 +367,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     developerBindings.clear()
     await developerWork.getByText('专业交付权限不可用。',{exact:true}).waitFor({timeout:20_000})
     expect(await developerDesk.count()).toBe(0)
+    await expect.poll(()=>developerPage.locator('[data-main-focus="true"]').count()).toBe(0)
     expect(await developerPage.locator('iframe[data-sidebar-browser-frame="iframe"]').count()).toBe(0)
    }finally{await developerPage.close()}
 

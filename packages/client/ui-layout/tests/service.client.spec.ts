@@ -6,6 +6,8 @@ import type { MainPanelId, PanelActions } from '../src/client/service.ts'
 function fakePanels(): PanelActions {
   return {
     selectPanel: vi.fn(),
+    focusMainPanel: vi.fn(),
+    releaseMainPanelFocus: vi.fn(),
     retainMainPanels: vi.fn(),
     setSidebar: vi.fn(),
     toggleSidebar: vi.fn(),
@@ -102,4 +104,16 @@ describe('LayoutController', () => {
     expect(pending.aborted).toBe(true)
     service.dispose()
   })
+})
+
+it('only focuses the selected registered panel and an old release cannot end a replacement lease',()=>{
+ const panels=fakePanels(),panel='panel-a' as MainPanelId
+ const info=createSnapshotStore({activePanelId:panel as MainPanelId|null})
+ const service=new LayoutController(panels, id=>id===panel,info)
+ expect(service.focusMainPanel('other' as MainPanelId)).toBeUndefined()
+ const first=service.focusMainPanel(panel)
+ const second=service.focusMainPanel(panel)
+ expect(panels.focusMainPanel).toHaveBeenCalledTimes(2)
+ first?.();expect(panels.releaseMainPanelFocus).not.toHaveBeenCalled()
+ second?.();expect(panels.releaseMainPanelFocus).toHaveBeenCalledOnce()
 })

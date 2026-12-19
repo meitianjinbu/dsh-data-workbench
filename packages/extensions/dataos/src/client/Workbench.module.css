@@ -158,3 +158,28 @@
 .platformViewport{flex:1 1 0;display:flex;width:100%;min-height:0;min-width:0}
 .platformViewport>iframe{flex:1 1 auto;width:100%;min-height:0;border:0}
 .platformFooter{font-size:11px;padding:6px 12px;border-top:1px solid #e1e7ef;color:#68778c}
+
+/* One transient professional viewport. No portal/reparenting: DockKit and the
+   native browser occurrences keep the same element identity on enter/exit. */
+.main[data-professional-immersive]{padding-bottom:0;overflow:hidden}
+.main[data-professional-immersive] .body{box-sizing:border-box;height:100%;min-height:0;max-width:none;margin:0;padding:8px;display:flex;gap:0;overflow:hidden}
+.professionalWorkspace[data-immersive]{display:flex;flex-direction:column;flex:1 1 auto;border-radius:8px;min-height:0;min-width:0}
+.professionalWorkspace[data-immersive] .professionalGrid{display:flex;flex:1 1 auto;min-height:0;min-width:0}
+.professionalWorkspace[data-immersive] .professionalDesk{flex:1 1 auto;min-height:0;gap:4px}
+.professionalWorkspace[data-immersive] .professionalDetailHead{padding:7px 12px;flex:none}
+.professionalWorkspace[data-immersive] .professionalDetailHead h2{font-size:16px}
+.professionalWorkspace[data-immersive] .professionalDock{flex:1 1 0;height:auto;min-height:0;margin:0 6px 6px}
+.professionalWorkspace[data-immersive] .studioDockToolbar{padding:0 6px 2px}
+.professionalWorkspace[data-immersive] .professionalAlert{padding:5px 9px;margin:0 6px}
+.platformBar{padding:5px 9px}
+.platformBar>div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.professionalCanvas{height:100%;box-sizing:border-box;min-height:0;min-width:0;overflow:auto;padding:8px;display:flex;flex-direction:column;color:#182337}
+.developmentInput{display:grid;gap:14px;min-width:0}
+.developmentInput>section{display:grid;gap:8px;min-width:0}
+.developmentInput>header>div{display:grid;gap:3px}
+.inputCard{border:1px solid #dbe4ef;border-radius:7px;padding:9px;min-width:0}
+.inputCard>summary{font-size:13px;font-weight:600}
+.inputTableWrap{overflow:auto;margin:6px 0;max-width:100%}
+.inputTable{border-collapse:collapse;width:100%;font-size:12px;overflow-wrap:anywhere}
+.inputTable th,.inputTable td{border-bottom:1px solid #e1e7ef;padding:7px 9px;text-align:left;vertical-align:top}
+.inputTable th{background:#f5f7fa;color:#526479}

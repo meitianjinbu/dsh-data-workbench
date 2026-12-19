@@ -384,3 +384,22 @@ describe('drawer navigation', () => {
     expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(true)
   })
 })
+
+it('leases an immersive main panel without changing either persisted width; selection and release clear it',()=>{
+ const {store,actions}=createLayoutStore().create()
+ const panel='dataos-home' as MainPanelId,other='other-panel' as MainPanelId
+ actions.setSidebar(380);actions.setRightbar(500);actions.openRightbar(true,false)
+ actions.focusMainPanel(panel)
+ expect(store.getSnapshot().layoutInfo.immersivePanelId).toBeUndefined()
+ actions.selectPanel(panel);actions.focusMainPanel(panel)
+ expect(store.getSnapshot().layoutInfo.immersivePanelId).toBe(panel)
+ actions.toggleSidebar();actions.setSidebar(280)
+ expect(store.getSnapshot().layoutInfo).toMatchObject({sidebar:380,rightbar:500,rightbarTrack:true})
+ actions.releaseMainPanelFocus(other)
+ expect(store.getSnapshot().layoutInfo.immersivePanelId).toBe(panel)
+ actions.selectPanel(other)
+ expect(store.getSnapshot().layoutInfo.immersivePanelId).toBeUndefined()
+ expect(store.getSnapshot().layoutInfo).toMatchObject({sidebar:380,rightbar:500,rightbarTrack:true})
+ actions.selectPanel(panel);actions.focusMainPanel(panel);actions.retainMainPanels([other])
+ expect(store.getSnapshot().layoutInfo.immersivePanelId).toBeUndefined()
+})

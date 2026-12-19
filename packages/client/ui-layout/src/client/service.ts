@@ -41,6 +41,8 @@ export interface ILayout {
   beginNavigation(): AbortSignal
   /** Toggle the sidebar panel (closed ⟷ contract default width). */
   toggleSidebar(): void
+  /** Temporarily suppress side tracks for the selected global panel. Returns a scoped release. */
+  focusMainPanel?(panelId: MainPanelId): (() => void) | undefined
   /**
    * Report the right panel's presentation without changing its expanded state.
    * @param track - whether the normal panel width reserves a grid track,
@@ -56,6 +58,7 @@ export interface ILayout {
 /** Cross-plugin panel-action face (ctx.layout). */
 export class LayoutController implements ILayout {
   private navigation = new AbortController()
+  private immersive: {panelId:MainPanelId; token:symbol}|undefined
 
   /**
    * @param panels - actions of the instance shared with the root entry.
@@ -74,7 +77,20 @@ export class LayoutController implements ILayout {
       throw new Error(`layout.selectPanel: main panel "${panelId}" is not registered`)
     }
     this.navigation.abort()
+    if (this.immersive && this.immersive.panelId !== panelId) this.immersive = undefined
     this.panels.selectPanel(panelId)
+  }
+
+  focusMainPanel(panelId: MainPanelId): (() => void) | undefined {
+    if (!this.hasMainPanel(panelId) || this.panelInfo.getSnapshot().activePanelId !== panelId) return
+    const token = Symbol('main-panel-focus')
+    this.immersive = { panelId, token }
+    this.panels.focusMainPanel(panelId)
+    return () => {
+      if (this.immersive?.token !== token) return
+      this.immersive = undefined
+      this.panels.releaseMainPanelFocus(panelId)
+    }
   }
 
   /** @returns the new pending navigation's cancellation signal. */
@@ -86,6 +102,8 @@ export class LayoutController implements ILayout {
 
   /** Invalidate pending navigations when the layout owner is unloaded. */
   dispose(): void {
+    if (this.immersive) this.panels.releaseMainPanelFocus(this.immersive.panelId)
+    this.immersive = undefined
     this.navigation.abort()
   }
 

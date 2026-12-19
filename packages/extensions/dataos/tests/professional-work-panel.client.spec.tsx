@@ -51,3 +51,37 @@ it('keeps a distinct managed page per authorized DockKit tab and disposes pages 
  expect(closed.sort()).toEqual(platformTargets.map(t=>t.url).sort())
  expect(ui.queryByRole('button',{name:'打开 DataWorks 开发'})).toBeNull()
 })
+
+it('keeps the selected work mounted while entering and leaving immersive presentation and releases it on withdrawal',()=>{
+ const changes:boolean[]=[]
+ const focus=(v:boolean)=>changes.push(v)
+ const frame:ProfessionalWorkFrame={status:'available',items:[item],hasMore:false}
+ const ui=render(<ProfessionalWork work={work(frame)} onImmersiveChange={focus}/>)
+ fireEvent.click(ui.getByRole('button',{name:/orders/}))
+ const desk=ui.getByRole('region',{name:'组件交付工作区'})
+ fireEvent.click(ui.getByRole('button',{name:'聚焦工作区'}))
+ expect(ui.getByRole('button',{name:'退出沉浸'})).toBeTruthy()
+ expect(ui.getByRole('region',{name:'组件交付工作区'})).toBe(desk)
+ expect(changes.at(-1)).toBe(true)
+ fireEvent.click(ui.getByRole('button',{name:'退出沉浸'}))
+ expect(changes.at(-1)).toBe(false)
+ expect(ui.getByRole('region',{name:'组件交付工作区'})).toBe(desk)
+ fireEvent.click(ui.getByRole('button',{name:'聚焦工作区'}))
+ ui.rerender(<ProfessionalWork work={work({status:'unavailable'})} onImmersiveChange={focus}/>)
+ expect(changes.at(-1)).toBe(false)
+ expect(ui.queryByRole('region',{name:'组件交付工作区'})).toBeNull()
+})
+it('renders bound formal obligations as reviewable input rather than a default JSON tree',()=>{
+ const ref=(kind:string,id:string)=>({kind,id,revision:1})
+ const formalItem={...item,componentType:'METRIC',workScope:'DATA',state:'HANDED_OFF' as const}
+ const handoff=JSON.stringify([formalItem.demandId,formalItem.agreementHash,formalItem.componentId])
+ const input={id:'development:'+handoff,tenantId:'t',revision:1,demandId:item.demandId,agreementRef:ref('Agreement','agreement'),handoffId:handoff,intentRef:ref('BusinessIntent','intent'),semanticRef:ref('SemanticSpecification','sem'),proposalRef:ref('SolutionProposal','proposal'),bindings:[],obligations:[{id:'o1',subjectRef:ref('DeliveryComponent',item.componentId),assertion:'订单时效验收',methodRef:'query-lag',expected:5,requiredBefore:'ACCEPTANCE',critical:true,ownerRole:item.ownerRole}],deferredIssueIds:[],evidenceRefs:[],decisionRefs:[],componentId:item.componentId,componentRevision:1,target:'DATA',specification:{type:'METRIC',semanticRef:'sem',grain:'minute',calculation:'lag',exceptions:'missing time'},dependencyIds:[]}
+ const frame:ProfessionalWorkFrame={status:'available',items:[{...formalItem,developmentInputJson:JSON.stringify(input)}],hasMore:false}
+ const ui=render(<ProfessionalWork work={work(frame)}/>)
+ fireEvent.click(ui.getByRole('button',{name:/orders/}))
+ fireEvent.click(ui.getByRole('button',{name:'研发输入'}))
+ const region=ui.getByRole('region',{name:'正式研发输入'})
+ expect(region.textContent).toContain('订单时效验收')
+ expect(region.textContent).toContain('契约要求，不代表已经验证或通过。')
+ expect(region.querySelector('details:last-child')?.hasAttribute('open')).toBe(false)
+})

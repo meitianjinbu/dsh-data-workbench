@@ -7,7 +7,7 @@ import type { PortRequest } from '../types.ts'
 import { inspectContract, type PortView } from './contract-view.ts'
 export interface RelationNode {
   id: string
-  kind: 'product' | 'port' | 'contract' | 'field'
+  kind: 'product' | 'port' | 'contract' | 'field' | 'demand' | 'baseline' | 'component' | 'dependency' | 'developmentInput'
   label: string
   pointer?: string
 }
@@ -15,7 +15,7 @@ export interface RelationEdge {
   id: string
   source: string
   target: string
-  relation: 'EXPOSES' | 'BINDS' | 'DECLARES_FIELD'
+  relation: 'EXPOSES' | 'BINDS' | 'DECLARES_FIELD' | 'SCOPES' | 'HANDS_OFF' | 'DEPENDS_ON' | 'HAS_INPUT'
   evidence: 'DECLARED'
 }
 const key = (...parts: string[]) => JSON.stringify(parts)

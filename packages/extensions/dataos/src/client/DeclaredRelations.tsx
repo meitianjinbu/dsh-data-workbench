@@ -7,7 +7,7 @@ import type { PortRequest } from '../types.ts'
 import type { PortView } from './contract-view.ts'
 
 const pageSize=12
-const names: Record<RelationNode['kind'],string> = {product:'数据产品',port:'消费端口',contract:'数据契约',field:'字段'}
+const names: Record<RelationNode['kind'],string> = {product:'数据产品',port:'消费端口',contract:'数据契约',field:'字段',demand:'需求',baseline:'交付基线',component:'交付组件',dependency:'声明依赖',developmentInput:'研发输入'}
 export function DeclaredRelations({port,view,canLocate,onLocate,workspace=false}: {
   port:PortRequest; view:PortView; canLocate:(pointer:string)=>boolean; onLocate:(pointer:string)=>void; workspace?:boolean
 }) {

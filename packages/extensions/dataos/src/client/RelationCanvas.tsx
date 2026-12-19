@@ -6,25 +6,30 @@ import {Button,Tag} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {declaredTrace,declaredTraceSlice,type RelationGraph} from './declared-graph-slice.ts'
 import type {RelationNode} from './relation-projection.ts'
 
-const names:Record<RelationNode['kind'],string>={product:'数据产品',port:'消费端口',contract:'数据契约',field:'字段'}
-type CanvasNode=Node<{object:RelationNode;highlighted:boolean;direction:RelationDirection},'declared'>
+const names:Record<RelationNode['kind'],string>={product:'数据产品',port:'消费端口',contract:'数据契约',field:'字段',demand:'需求',baseline:'交付基线',component:'交付组件',dependency:'声明依赖',developmentInput:'研发输入'}
+type CanvasNode=Node<{object:RelationNode;highlighted:boolean;direction:RelationDirection;incoming:boolean;outgoing:boolean},'declared'>
 const nodeWidth=relationNodeWidth,nodeHeight=relationNodeHeight
-const nodeAccent:Record<RelationNode['kind'],string>={product:'#315cd5',port:'#117c65',contract:'#8253b0',field:'#68778c'}
+const nodeAccent:Record<RelationNode['kind'],string>={product:'#315cd5',port:'#117c65',contract:'#8253b0',field:'#68778c',demand:'#315cd5',baseline:'#8253b0',component:'#117c65',dependency:'#68778c',developmentInput:'#227ba9'}
 function ObjectNode({data,selected}:NodeProps<CanvasNode>){
- const {object,highlighted,direction}=data
+ const {object,highlighted,direction,incoming,outgoing}=data
  return <div style={{width:nodeWidth,height:nodeHeight,boxSizing:'border-box',padding:'9px 12px',display:'grid',gap:4,border:selected?'2px solid var(--dsw-alias-label-primary)':'1px solid var(--dsw-alias-border-l2)',borderInlineStart:'4px solid '+nodeAccent[object.kind],borderRadius:10,background:'var(--dsw-specific-input-major)',color:'var(--dsw-alias-label-primary)',opacity:highlighted||selected?1:.60,overflow:'hidden'}}>
-  {object.kind!=='product'&&<Handle type="target" position={direction==='RIGHT'?Position.Left:Position.Top} isConnectable={false}/>}
+  {incoming&&<Handle type="target" position={direction==='RIGHT'?Position.Left:Position.Top} isConnectable={false}/>}
   <small>{names[object.kind]}</small><strong title={object.label} style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',fontSize:13}}>{object.label}</strong>
-  {object.kind!=='field'&&<Handle type="source" position={direction==='RIGHT'?Position.Right:Position.Bottom} isConnectable={false}/>}
+  {outgoing&&<Handle type="source" position={direction==='RIGHT'?Position.Right:Position.Bottom} isConnectable={false}/>}
  </div>
 }
 const nodeTypes={declared:ObjectNode}
+const ranks:Record<RelationNode['kind'],number>={product:0,port:1,contract:2,field:3,demand:0,baseline:1,component:2,dependency:3,developmentInput:3}
 function initial(graph:RelationGraph,direction:RelationDirection){
- let f=0
- return graph.nodes.map(object=>({id:object.id,type:'declared' as const,data:{object,highlighted:true,direction},position:direction==='RIGHT'?{x:object.kind==='product'?0:object.kind==='port'?270:object.kind==='contract'?540:810,y:object.kind==='field'?f++*96:0}:{x:object.kind==='field'?f++*246:0,y:object.kind==='product'?0:object.kind==='port'?130:object.kind==='contract'?260:390},width:nodeWidth,height:nodeHeight,draggable:false,connectable:false,ariaLabel:names[object.kind]+' '+object.label}))
+ const lanes=new Map<number,number>(),sources=new Set(graph.edges.map(e=>e.source)),targets=new Set(graph.edges.map(e=>e.target))
+ return graph.nodes.map(object=>{
+  const rank=ranks[object.kind],lane=lanes.get(rank)??0;lanes.set(rank,lane+1)
+  return {id:object.id,type:'declared' as const,data:{object,highlighted:true,direction,incoming:targets.has(object.id),outgoing:sources.has(object.id)},position:direction==='RIGHT'?{x:rank*270,y:lane*96}:{x:lane*246,y:rank*130},width:nodeWidth,height:nodeHeight,draggable:false,connectable:false,ariaLabel:names[object.kind]+' '+object.label}
+ })
 }
-export function RelationCanvas({graph,canLocate,onLocate,workspace=false}:{
- graph:RelationGraph;canLocate:(pointer:string)=>boolean;onLocate:(pointer:string)=>void;workspace?:boolean
+const professionalEdges:Record<string,string>={SCOPES:'归属',HANDS_OFF:'交接',DEPENDS_ON:'声明依赖',HAS_INPUT:'研发输入'}
+export function RelationCanvas({graph,canLocate,onLocate,workspace=false,professional=false}:{
+ graph:RelationGraph;canLocate:(pointer:string)=>boolean;onLocate:(pointer:string)=>void;workspace?:boolean;professional?:boolean
 }){
  const [selected,setSelected]=useState<string>()
  const [traceOnly,setTraceOnly]=useState(false)
@@ -43,7 +48,7 @@ export function RelationCanvas({graph,canLocate,onLocate,workspace=false}:{
  const instance=useRef<ReactFlowInstance<CanvasNode,Edge>|null>(null)
  const trace=useMemo(()=>declaredTrace(graph,current?.id),[graph,current?.id])
  const nodes:CanvasNode[]=useMemo(()=>initial(activeGraph,direction).map(node=>({...node,position:positions?.[node.id]??node.position,selected:node.id===current?.id,data:{...node.data,highlighted:!current||trace.nodes.has(node.id)}})),[activeGraph,direction,positions,current,trace])
- const edges:Edge[]=useMemo(()=>activeGraph.edges.map(edge=>({id:edge.id,source:edge.source,target:edge.target,label:edge.relation,animated:false,selectable:false,style:{stroke:trace.edges.has(edge.id)?'var(--dsw-alias-label-primary)':'var(--dsw-alias-label-tertiary)',strokeWidth:trace.edges.has(edge.id)?2:1,opacity:current&&!trace.edges.has(edge.id)?.25:1}})),[activeGraph,trace,current])
+ const edges:Edge[]=useMemo(()=>activeGraph.edges.map(edge=>({id:edge.id,source:edge.source,target:edge.target,label:professionalEdges[edge.relation]??edge.relation,animated:false,selectable:false,style:{stroke:trace.edges.has(edge.id)?'var(--dsw-alias-label-primary)':'var(--dsw-alias-label-tertiary)',strokeWidth:trace.edges.has(edge.id)?2:1,opacity:current&&!trace.edges.has(edge.id)?.25:1}})),[activeGraph,trace,current])
  // External ELK work is scoped to one visible graph and direction. A late
  // result from a previous object, filter or tab lifetime cannot replace it.
  useEffect(()=>{
@@ -67,7 +72,7 @@ export function RelationCanvas({graph,canLocate,onLocate,workspace=false}:{
     <Button size="sm" variant="ghost" aria-pressed={minimap} onClick={()=>setMinimap(v=>!v)}>缩略图</Button>
     <Button size="sm" variant="outline" disabled={!current} aria-pressed={!!current&&traceOnly} onClick={()=>setTraceOnly(v=>!v)}>{traceOnly&&current?'显示全部声明':'仅当前声明路径'}</Button>
     <Button size="sm" variant="ghost" disabled={!current} onClick={()=>{setSelected(undefined);setTraceOnly(false)}}>清除选择</Button>
-    <small role="status">{layoutState==='running'?'正在计算布局':layoutState==='failed'?'布局不可用，保留原布局':'声明关系 · 非运行血缘'}</small>
+    <small role="status">{layoutState==='running'?'正在计算布局':layoutState==='failed'?'布局不可用，保留原布局':professional?'交付关系 · 非运行血缘':'声明关系 · 非运行血缘'}</small>
    </div>
  const pointer=current?.pointer
  useEffect(()=>{
@@ -79,14 +84,14 @@ export function RelationCanvas({graph,canLocate,onLocate,workspace=false}:{
   const observer=new ResizeObserver(measure);observer.observe(host)
   return()=>observer.disconnect()
  },[])
- return <section aria-label="声明关系画布" data-dataos-relation-direction={direction} style={{display:'flex',flexDirection:'column',gap:8,minWidth:0,...(workspace?{flex:'1 0 auto',minHeight:'min-content'}:{})}}>
-   {!workspace&&controls}
-   <div ref={canvasHost} style={{...(workspace?{flex:'1 0 280px',minHeight:280}:{height:460,minHeight:300}),width:'100%',minWidth:0,border:'1px solid var(--dsw-alias-border-l2)',borderRadius:10,overflow:'hidden'}}>
+ return <section aria-label={professional?'交付关系画布':'声明关系画布'} data-dataos-relation-direction={direction} style={{display:'flex',flexDirection:'column',gap:8,minWidth:0,...(professional?{height:'100%',minHeight:0,overflow:'hidden'}:workspace?{flex:'1 0 auto',minHeight:'min-content'}:{})}}>
+   {(!workspace||professional)&&controls}
+   <div ref={canvasHost} style={{...(professional?{flex:'1 1 0',minHeight:180}:workspace?{flex:'1 0 280px',minHeight:280}:{height:460,minHeight:300}),width:'100%',minWidth:0,border:'1px solid var(--dsw-alias-border-l2)',borderRadius:10,overflow:'hidden'}}>
     <ReactFlow<CanvasNode,Edge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} onInit={flow=>{instance.current=flow}} onNodeClick={(_,node)=>setSelected(node.id)} onSelectionChange={({nodes:selection})=>{if(selection.length===1)setSelected(selection[0]?.id)}} onPaneClick={()=>{setSelected(undefined);setTraceOnly(false)}} nodesDraggable={false} nodesConnectable={false} elementsSelectable multiSelectionKeyCode={null} deleteKeyCode={null} fitView minZoom={.15} maxZoom={2} proOptions={{hideAttribution:false}}>
      <Background/><Controls showInteractive={false}/>{minimap&&<MiniMap pannable zoomable/>}
     </ReactFlow>
    </div>
-   {workspace&&controls}
-   {current&&<div style={{display:'grid',gap:5,overflowWrap:'anywhere'}}><div><Tag>{names[current.kind]}</Tag></div><strong>{current.label}</strong><small>当前声明路径：{trace.nodes.size} 个对象 · {trace.edges.size} 条关系。实际消费影响尚无证据。</small>{pointer!==undefined&&<><code>{pointer}</code><div><Button size="sm" variant="primary" disabled={!canLocate(pointer)} onClick={()=>{if(canLocate(pointer))onLocate(pointer)}}>定位契约字段</Button></div></>}</div>}
+   {workspace&&!professional&&controls}
+   {current&&<div style={{display:'grid',gap:5,overflowWrap:'anywhere'}}><div><Tag>{names[current.kind]}</Tag></div><strong>{current.label}</strong><small>{professional?'当前交付路径':'当前声明路径'}：{trace.nodes.size} 个对象 · {trace.edges.size} 条关系。{professional?'依赖声明不代表访问权限或运行血缘。':'实际消费影响尚无证据。'}</small>{pointer!==undefined&&<><code>{pointer}</code><div><Button size="sm" variant="primary" disabled={!canLocate(pointer)} onClick={()=>{if(canLocate(pointer))onLocate(pointer)}}>{professional?'定位交付对象':'定位契约字段'}</Button></div></>}</div>}
  </section>
 }

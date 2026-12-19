@@ -1,10 +1,12 @@
-import {useEffect,useState,useSyncExternalStore} from 'react'
+import {lazy,Suspense,useEffect,useLayoutEffect,useMemo,useState,useSyncExternalStore} from 'react'
 import {Button,Tag,JsonTree} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {DockController,DockLayout,dockPaneIds,findTabPane,type DockLabels,type HalvesFit,type PaneId,type TabRecord} from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import {decodeProfessionalWork,professionalWorkKey} from '../professional-work.ts'
 import type {ProfessionalWorkFrame,ProfessionalWorkItem,ProfessionalPlatformTarget} from '../types.ts'
 import type {ProfessionalWorkFollower} from './authorized-work-stream.ts'
 import {PlatformPage,type OpenPlatformPage} from './PlatformPage.tsx'
+import {DevelopmentInput} from './DevelopmentInput.tsx'
+import {projectProfessionalRelations,decodeBoundDevelopmentInput} from './professional-context.ts'
 import css from './Workbench.module.css'
 export function useProfessionalWork(follow:ProfessionalWorkFollower,enabled:boolean){
  const [frame,setFrame]=useState<ProfessionalWorkFrame>()
@@ -29,40 +31,48 @@ export function useProfessionalWork(follow:ProfessionalWorkFollower,enabled:bool
  },[follow,enabled,revision])
  return {frame:enabled?frame:undefined,seen:enabled&&seen,refresh:()=>{setFrame(undefined);setRevision(v=>v+1)}}
 }
+const RelationCanvas=lazy(()=>import('./RelationCanvas.tsx').then(module=>({default:module.RelationCanvas})))
 const labels:DockLabels={emptyPane:'打开交付工具',splitPane:'拆分工作窗',splitPaneDisabled:'工作窗已达上限',splitPaneNarrow:'窗口宽度不足',closeTab:'关闭交付工具',addTab:'打开交付工具',dockFloat:'停靠工具',closeFloat:'关闭浮动工具',dropZone:{center:'合并标签',left:'左侧对照',right:'右侧对照',top:'上方对照',bottom:'下方对照'}}
 const treeLabels={copyValue:'复制值',copyJson:'复制 JSON',copyPath:'复制路径',copyPrettyJson:'复制格式化 JSON',copyCompactJson:'复制紧凑 JSON',copied:'已复制',copyFailed:'复制失败',collapseNode:'折叠',expandNode:'展开',copyButtonTitle:(action:string)=>action}
 const statuses={HANDED_OFF:'已交接',INVALIDATED:'待修复',REHANDED_OFF:'已重新交接'}
 const types:Record<string,string>={DATASET:'数据集',METRIC:'指标',API:'数据 API',PUSH_SERVICE:'推送服务',BI_DASHBOARD:'BI 看板',APPLICATION_FEATURE:'应用功能',DATA_EXPORT:'数据导出',AGENT_CAPABILITY:'Agent 能力'}
 const roles:Record<string,string>={BI_OWNER:'BI 负责人',DATA_DEVELOPER:'数据开发',DATA_OWNER:'数据负责人',DATA_OPS:'数据运维'}
 export function professionalRole(role:string){return roles[role]??role}
-const titles={spec:'交付规格',evidence:'交接证据',input:'研发输入'} as const
+const titles={spec:'交付规格',evidence:'交接证据',input:'研发输入',relations:'交付关系'} as const
 type Kind=keyof typeof titles
 function workTabKey(item:ProfessionalWorkItem,kind:Kind){return JSON.stringify([professionalWorkKey(item),kind])}
 function validKind(item:ProfessionalWorkItem,tab:TabRecord):Kind|undefined{
  const k=tab.kind
- if((k==='spec'||k==='evidence'||k==='input')&&tab.contentId===workTabKey(item,k))return k
+ if((k==='spec'||k==='evidence'||k==='input'||k==='relations')&&tab.contentId===workTabKey(item,k))return k
 }
 const noAdd=()=>false
+function platformTabTitle(item:ProfessionalWorkItem,target:ProfessionalPlatformTarget){
+ if(item.platformTargets?.filter(t=>t.platform===target.platform).length!==1)return target.label
+ const platform=target.platform==='DATAWORKS'?'DataWorks':'Flink'
+ return platform+' · '+(item.ownerRole==='DATA_OPS'?'运维':'研发')
+}
 function platformKey(item:ProfessionalWorkItem,target:ProfessionalPlatformTarget){return JSON.stringify([professionalWorkKey(item),'platform',target.id,target.url])}
-const actions:Record<string,string>={CREATE:'新建',UPDATE:'变更',REUSE:'复用'}
+const actions:Record<string,string>={CREATE:'新建',UPDATE:'变更',MODIFY:'变更',EXTEND:'扩展',CONFIGURE:'配置',REUSE:'复用'}
 const scopes:Record<string,string>={DEVELOPMENT:'研发',DATA:'数据研发',SERVICE:'服务研发',BI:'BI 研发',APPLICATION:'应用研发',FULFILLMENT:'交付',NONE:'无需研发',CONFIGURATION:'配置',OPERATIONS:'运维',CONSUMPTION:'消费'}
 function Specification({json}:{json:string}){
  const data=JSON.parse(json) as unknown
  if(data===null||typeof data!=='object')return <p role="status">交付规格不可用。</p>
- const fields=!Array.isArray(data)?Object.entries(data).filter(([,v])=>v!==null&&['string','number','boolean'].includes(typeof v)): []
- const fieldLabels:Record<string,string>={name:'名称',description:'说明',type:'类型',title:'标题',grain:'粒度',owner:'负责人',definition:'定义'}
+ const fields=!Array.isArray(data)?Object.entries(data).filter(([key,v])=>key!=='type'&&v!==null&&['string','number','boolean'].includes(typeof v)): []
+ const fieldLabels:Record<string,string>={name:'名称',description:'说明',title:'标题',grain:'粒度',owner:'负责人',definition:'定义',schemaRef:'结构引用',sourceBindings:'来源绑定',calculation:'计算逻辑',quality:'质量要求',access:'权限约定',freshness:'时效',semanticRef:'语义引用',semanticRefs:'语义引用',exceptions:'异常规则',protocol:'协议',request:'请求',response:'响应',auth:'认证',errors:'错误',performance:'性能',compatibility:'兼容性',trigger:'触发条件',recipient:'接收方',message:'消息',deduplication:'去重',retry:'重试',compensation:'补偿',layout:'布局',filters:'筛选',drilldown:'下钻',refresh:'刷新频率',failureDisplay:'失败呈现',behavior:'功能行为',interaction:'交互',states:'状态',dataDependencies:'数据依赖',failureHandling:'异常处理',scope:'范围',snapshot:'快照',format:'格式',retention:'保留',invocation:'调用',applicability:'适用范围',evaluation:'评估'}
  return <><h3>组件规格</h3>{fields.length>0&&<dl className={css.professionalFields}>{fields.map(([key,value])=><div key={key}><dt>{fieldLabels[key]??key}</dt><dd>{String(value)}</dd></div>)}</dl>}<details open={!fields.length}><summary>原始规格</summary><JsonTree label="组件规格" data={data} labels={treeLabels}/></details></>
 }
 function HashValue({value}:{value:string}){return <details><summary><code>{value.slice(0,12)}…</code></summary><code>{value}</code></details>}
-function ComponentDesk({item,openPlatform,onFocus}:{item:ProfessionalWorkItem;openPlatform?:OpenPlatformPage;onFocus:()=>void}){
+function ComponentDesk({item,openPlatform,onFocus,focused,onExit,onRefresh}:{item:ProfessionalWorkItem;openPlatform?:OpenPlatformPage;onFocus:()=>void;focused:boolean;onExit:()=>void;onRefresh:()=>void}){
  const [{dock,anchor}]=useState(()=>{const dock=new DockController();dock.setExpanded(true);const anchor=dock.openContent({kind:'spec',title:titles.spec,contentId:workTabKey(item,'spec')});return {dock,anchor}})
  const snapshot=useSyncExternalStore(dock.subscribe,dock.getSnapshot,dock.getSnapshot)
  const [room,setRoom]=useState<ReadonlyMap<PaneId,HalvesFit>>(()=>new Map())
+ const graph=useMemo(()=>projectProfessionalRelations(item),[item])
  function open(kind:Kind){
   if(kind==='input'&&item.developmentInputJson===null)return
   const source=findTabPane(dock.getSnapshot().state,anchor)
   const id=dock.openContent({kind,title:titles[kind],contentId:workTabKey(item,kind),paneId:source.host==='dock'?source.id:dock.activeDockPaneId()})
   if(kind==='spec')return
+  if(kind==='relations'){onFocus();return}
   const current=dock.getSnapshot().state,target=findTabPane(current,id)
   if(source.host!=='dock'||target.host==='float'||target.id!==source.id)return
   const other=dockPaneIds(current).find(p=>p!==source.id)
@@ -71,7 +81,7 @@ function ComponentDesk({item,openPlatform,onFocus}:{item:ProfessionalWorkItem;op
  }
  function launchPlatform(target:ProfessionalPlatformTarget){
   const source=findTabPane(dock.getSnapshot().state,anchor)
-  dock.openContent({kind:'platform',title:target.label,contentId:platformKey(item,target),paneId:source.host==='dock'?source.id:dock.activeDockPaneId()})
+  dock.openContent({kind:'platform',title:platformTabTitle(item,target),contentId:platformKey(item,target),paneId:source.host==='dock'?source.id:dock.activeDockPaneId()})
   onFocus()
  }
  const render=(tab:TabRecord)=>{
@@ -83,37 +93,44 @@ function ComponentDesk({item,openPlatform,onFocus}:{item:ProfessionalWorkItem;op
    <h3>依赖组件</h3>{item.dependencyIds.length?<ul>{item.dependencyIds.map(id=><li key={id}>{id}</li>)}</ul>:<p>交接记录未声明依赖组件。</p>}
    {item.developmentInputJson===null&&<small>当前交接未包含完整标准研发输入包。</small>}
   </div>
-  if(kind==='input'&&item.developmentInputJson!==null)return <div className={css.professionalPane}><JsonTree label="绑定交接的研发输入" data={JSON.parse(item.developmentInputJson)} labels={treeLabels}/></div>
+  if(kind==='input'&&item.developmentInputJson!==null)return <div className={css.professionalPane}><DevelopmentInput item={item}/></div>
+  if(kind==='relations')return <div className={css.professionalCanvas}><Suspense fallback={<p role="status">正在载入关系画布…</p>}><RelationCanvas graph={graph} workspace professional canLocate={p=>p==='spec'||p==='evidence'||p==='input'&&!!decodeBoundDevelopmentInput(item)} onLocate={p=>{if(p==='spec'||p==='evidence'||p==='input'&&decodeBoundDevelopmentInput(item))open(p)}}/></Suspense></div>
   if(kind==='evidence')return <div className={css.professionalPane}><header><strong>交接依据</strong><Tag tone={item.state==='INVALIDATED'?'warning':'info'}>{statuses[item.state]}</Tag></header><dl className={css.professionalEvidence}>
     <dt>归属项目</dt><dd>{item.projectId}</dd><dt>需求</dt><dd>{item.demandId}</dd><dt>需求当前修订</dt><dd>r{item.aggregateRevision}</dd><dt>交付基线</dt><dd><HashValue value={item.agreementHash}/></dd><dt>交接内容摘要</dt><dd><HashValue value={item.subjectHash}/></dd><dt>责任角色</dt><dd>{professionalRole(item.ownerRole)}</dd></dl>
     <small>已核对接收人、当前项目成员资格与角色。本记录是交接依据，不是独立验收结论或执行授权。</small></div>
   return null
  }
  return <section className={css.professionalDesk} aria-label="组件交付工作区">
-  <header className={css.professionalDetailHead}><div><small>{item.projectId} / {item.title}</small><h2>{item.componentId}</h2></div><Tag tone={item.state==='INVALIDATED'?'warning':'info'}>{statuses[item.state]}</Tag></header>
+  <header className={css.professionalDetailHead}><div><small>{item.projectId} / {item.title}</small><h2>{item.componentId}</h2></div><div className={css.professionalActions}><Tag tone={item.state==='INVALIDATED'?'warning':'info'}>{statuses[item.state]}</Tag>{focused&&<><Button size="sm" variant="outline" onClick={onRefresh}>刷新交付</Button><Button size="sm" variant="outline" onClick={onExit}>退出沉浸</Button></>}</div></header>
   {item.state==='INVALIDATED'&&<div className={css.professionalAlert} role="status">交接已失效 · 需修复并重新验收。以下保留原交接规格供核查。</div>}
   {item.state==='REHANDED_OFF'&&<div className={css.professionalAlert}>已有重新交接记录。以下仅展示原始交接，不推断新执行授权。</div>}
-  <div className={css.studioDockToolbar}><Button size="sm" variant="outline" onClick={()=>open('spec')}>查看规格</Button><Button size="sm" variant="outline" onClick={()=>open('evidence')}>查看交接证据</Button><Button size="sm" variant="outline" disabled={item.developmentInputJson===null} onClick={()=>open('input')}>研发输入</Button>{item.platformTargets?.map(target=><Button key={target.id} size="sm" variant="outline" onClick={()=>launchPlatform(target)}>打开 {target.label}</Button>)}</div>
+  <div className={css.studioDockToolbar}><Button size="sm" variant="outline" onClick={()=>open('spec')}>查看规格</Button><Button size="sm" variant="outline" onClick={()=>open('evidence')}>查看交接证据</Button><Button size="sm" variant="outline" disabled={item.developmentInputJson===null} onClick={()=>open('input')}>研发输入</Button><Button size="sm" variant="outline" onClick={()=>open('relations')}>交付关系</Button>{item.platformTargets?.map(target=><Button key={target.id} size="sm" variant="outline" onClick={()=>launchPlatform(target)}>打开 {target.label}</Button>)}</div>
   <div className={css.professionalDock}><DockLayout state={snapshot.state} canSplit={snapshot.canSplit&&Object.keys(snapshot.state.tabs).length>1} canAddTab={noAdd} canCloseTab={id=>id!==anchor} keepMounted={()=>true} renderTab={render} intents={dock} labels={labels} onRoom={setRoom}
-   renderTabMenuItems={(tab,dismiss)=>tab.id!==anchor?<button type="button" role="menuitem" className={css.evidenceMenuItem} onClick={()=>{dismiss();dock.floatTab(tab.id)}}>{tab.kind==='platform'?'浮动平台工作窗':'浮动证据窗'}</button>:null} dropZones="horizontal" hideSplitWhenBlocked/></div>
+   renderTabMenuItems={(tab,dismiss)=>tab.id!==anchor?<button type="button" role="menuitem" className={css.evidenceMenuItem} onClick={()=>{dismiss();dock.floatTab(tab.id)}}>{tab.kind==='platform'?'浮动平台工作窗':tab.kind==='relations'?'浮动关系画布':'浮动证据窗'}</button>:null} dropZones="horizontal" hideSplitWhenBlocked/></div>
  </section>
 }
-export function ProfessionalWork({work,openPlatform}:{work:ReturnType<typeof useProfessionalWork>;openPlatform?:OpenPlatformPage}){
+export function ProfessionalWork({work,openPlatform,onImmersiveChange}:{work:ReturnType<typeof useProfessionalWork>;openPlatform?:OpenPlatformPage;onImmersiveChange?:(active:boolean)=>void}){
  const [focused,setFocused]=useState(false)
  const [selected,setSelected]=useState<string>()
  const [query,setQuery]=useState('')
  const frame=work.frame
+ const current=frame?.status==='available'?frame.items.find(item=>professionalWorkKey(item)===selected):undefined
+ const activeFocus=Boolean(focused&&current)
+ useLayoutEffect(()=>{
+  if(!activeFocus){if(focused)setFocused(false);return}
+  onImmersiveChange?.(true)
+  return()=>onImmersiveChange?.(false)
+ },[activeFocus,focused,onImmersiveChange])
  if(frame?.status!=='available')return <section className={css.panel} aria-label="专业交付工作"><p role="status">{frame?'专业交付权限不可用。':'正在读取授权组件…'}</p><Button variant="outline" onClick={work.refresh}>刷新交付</Button></section>
  const items=frame.items.filter(item=>[item.componentId,item.title,item.projectId,item.ownerRole].some(v=>v.toLowerCase().includes(query.toLowerCase())))
- const current=frame.items.find(item=>professionalWorkKey(item)===selected)
- return <section className={css.professionalWorkspace} aria-label="专业交付工作">
-  <header className={css.professionalHead}><div><h2>接收交付</h2><small>{frame.items.length} 个已授权组件 · {frame.items.filter(item=>item.state==='INVALIDATED').length} 个待修复{frame.hasMore?' · 仅显示前 50 项':''}</small></div><div className={css.professionalActions}>{current&&<Button variant="outline" size="sm" onClick={()=>setFocused(v=>!v)}>{focused?'展开清单':'聚焦工作区'}</Button>}<Button variant="outline" size="sm" onClick={work.refresh}>刷新交付</Button></div></header>
-  <div className={css.professionalGrid} data-focus={Boolean(focused&&current)}>
-   {(!focused||!current)&&<aside className={css.professionalList}><label htmlFor="professional-filter">组件工作清单</label><input id="professional-filter" placeholder="搜索项目、需求或组件" value={query} onChange={e=>setQuery(e.target.value)}/>
+ return <section className={css.professionalWorkspace} data-immersive={activeFocus||undefined} aria-label="专业交付工作">
+  {!activeFocus&&<header className={css.professionalHead}><div><h2>接收交付</h2><small>{frame.items.length} 个已授权组件 · {frame.items.filter(item=>item.state==='INVALIDATED').length} 个待修复{frame.hasMore?' · 仅显示前 50 项':''}</small></div><div className={css.professionalActions}>{current&&<Button variant="outline" size="sm" onClick={()=>setFocused(true)}>聚焦工作区</Button>}<Button variant="outline" size="sm" onClick={work.refresh}>刷新交付</Button></div></header>}
+  <div className={css.professionalGrid} data-focus={activeFocus}>
+   {!activeFocus&&<aside className={css.professionalList}><label htmlFor="professional-filter">组件工作清单</label><input id="professional-filter" placeholder="搜索项目、需求或组件" value={query} onChange={e=>setQuery(e.target.value)}/>
     {items.map(item=><button className={css.professionalCard} type="button" key={professionalWorkKey(item)} aria-pressed={professionalWorkKey(item)===selected} onClick={()=>setSelected(professionalWorkKey(item))}><small>{item.projectId} · {professionalRole(item.ownerRole)}</small><strong>{item.componentId}</strong><span>{item.title}</span><span data-risk={item.state==='INVALIDATED'||undefined}>{statuses[item.state]} · {types[item.componentType]??item.componentType}</span></button>)}
     {!items.length&&<p>无匹配组件</p>}
    </aside>}
-   {current?<ComponentDesk key={JSON.stringify([professionalWorkKey(current),current.platformTargets??[]])} item={current} onFocus={()=>setFocused(true)} {...(openPlatform?{openPlatform}:{})}/>:<div className={css.professionalBlank}><strong>选择待处理组件</strong><p>查看该组件的交付规格、基线和交接证据。</p></div>}
+   {current?<ComponentDesk key={JSON.stringify([professionalWorkKey(current),current.platformTargets??[]])} item={current} onFocus={()=>setFocused(true)} focused={activeFocus} onExit={()=>setFocused(false)} onRefresh={work.refresh} {...(openPlatform?{openPlatform}:{})}/>:<div className={css.professionalBlank}><strong>选择待处理组件</strong><p>查看该组件的交付规格、基线和交接证据。</p></div>}
   </div>
  </section>
 }
