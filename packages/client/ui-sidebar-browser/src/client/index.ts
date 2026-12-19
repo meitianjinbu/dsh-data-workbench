@@ -11,6 +11,7 @@ import { BrowserTitle } from './view/BrowserTitle.tsx'
 import { createBrowserControllers } from './browser/BrowserController.ts'
 import type { BrowserInjected } from './browser/BrowserController.ts'
 import { createIframePage } from './pages.ts'
+import { createStandaloneBrowserService, type StandaloneBrowserService } from './standalone.ts'
 import { createElectronPage } from './electron/pages.ts'
 import type { DesktopBrowserBridge } from '../types.ts'
 import { browserWorkspace } from './electron/workspace.ts'
@@ -23,11 +24,19 @@ export type { BrowserBodyProps } from './view/BrowserBody.tsx'
 export type { BrowserControllerState, BrowserInjected, BrowserMountRequest } from './browser/BrowserController.ts'
 export type { BrowserFrame, BrowserFrameState, BrowserLoadError, BrowserSandboxControl } from './browser/BrowserFrame.ts'
 export type { BrowserPage, BrowserPageFactory, BrowserPageOptions } from './browser/BrowserPage.ts'
+export type { StandaloneBrowserPage, StandaloneBrowserService } from './standalone.ts'
 export type { BrowserPresentation } from './view/BrowserPresentation.ts'
 export type { BrowserFailure, BrowserHistoryEntry, BrowserNavigationStatus, BrowserTabState } from './browser/BrowserPersistence.ts'
 export type { SidebarBrowserKey } from './locales.ts'
 export type { BrowserState } from './browser/store.ts'
 export type { BrowserAddressFailure, BrowserAddressResult, BrowserTarget } from './browser/url.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Session-independent, fixed-entry Web page carrier. The caller owns domain authorization. */
+    standaloneBrowser: StandaloneBrowserService
+  }
+}
 
 declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
   interface SidebarRightTabParamsMap {
@@ -70,6 +79,14 @@ export function apply(ctx: Context): void {
     dshDesktop?: { readonly protocolVersion: number; readonly browser?: DesktopBrowserBridge }
   }).dshDesktop
   const desktop = carrier?.protocolVersion === 1 ? carrier.browser : undefined
+  // Desktop partitions currently require an authorized native workspace binding.
+  // Do not derive a desktop partition from a fabricated Session or a browser URL.
+  if (desktop === undefined && carrier === undefined) {
+    const standalone = createStandaloneBrowserService(() => window.location.origin)
+    ctx.provide('standaloneBrowser', standalone)
+    ctx.effect(() => () => standalone.close(), 'ui-sidebar-browser: standalone lifetime')
+  }
+
   ctx.effect(() => ctx.locale.register(namespace, { zh, en, ja, es, fr, de, ru, pt }), 'ui-sidebar-browser.copy')
   ctx.effect(() => ctx.sidebarRightTabs.register({ ...browserDefinition(t), keepMounted: desktop !== undefined }), 'ui-sidebar-browser.type')
   const installFrames = (scope: Context, factory: (sessionId: BrowserBodyProps['sessionId']) => BrowserPageFactory): void => {

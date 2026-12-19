@@ -27,3 +27,27 @@ it('uses actual DockKit tools for an authorized component; closes floats and cle
  expect(ui.queryByText('orders')).toBeNull()
  expect(ui.getByText('专业交付权限不可用。')).toBeTruthy()
 })
+it('keeps a distinct managed page per authorized DockKit tab and disposes pages when its grant changes',()=>{
+ const platformTargets:NonNullable<ProfessionalWorkItem['platformTargets']>=[{id:'dw',platform:'DATAWORKS',label:'DataWorks 开发',url:'https://dw.test/project'},{id:'flink',platform:'FLINK',label:'Flink 开发',url:'https://flink.test/project'}]
+ const frame:ProfessionalWorkFrame={status:'available',items:[{...item,platformTargets}],hasMore:false}
+ const closed:string[]=[]
+ const openPlatform:import('../src/client/PlatformPage.tsx').OpenPlatformPage=url=>{
+  const state={target:undefined,address:'empty' as const,loading:false,canGoBack:false,canGoForward:false,error:undefined,sandboxEnabled:undefined}
+  return {getSnapshot:()=>state,subscribe:()=>()=>{},mount:id=>{const element=document.createElement('iframe');element.src=url;document.getElementById(id)!.append(element);return()=>element.remove()},reload:()=>{},close:async()=>{closed.push(url)}}
+ }
+ const ui=render(<ProfessionalWork work={work(frame)} openPlatform={openPlatform}/>)
+ fireEvent.click(ui.getByRole('button',{name:/orders/}))
+ fireEvent.click(ui.getByRole('button',{name:'打开 DataWorks 开发'}))
+ const desk=ui.getByRole('region',{name:'组件交付工作区'})
+ const dw=desk.querySelector('iframe')
+ expect(dw?.src).toBe(platformTargets[0]!.url)
+ fireEvent.click(ui.getByRole('button',{name:'打开 DataWorks 开发'}))
+ expect(desk.querySelectorAll('iframe')).toHaveLength(1)
+ fireEvent.click(ui.getByRole('button',{name:'打开 Flink 开发'}))
+ expect(desk.querySelectorAll('iframe')).toHaveLength(2)
+ expect(desk.querySelector('iframe')).toBe(dw)
+ ui.rerender(<ProfessionalWork work={work({status:'available',items:[item],hasMore:false})} openPlatform={openPlatform}/>)
+ expect(desk.querySelectorAll('iframe')).toHaveLength(0)
+ expect(closed.sort()).toEqual(platformTargets.map(t=>t.url).sort())
+ expect(ui.queryByRole('button',{name:'打开 DataWorks 开发'})).toBeNull()
+})

@@ -18,6 +18,7 @@ const demandId='v5-browser-demand'
 const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project','second-project']}
 const business={tenantId:'local-fixture',actorId:'local-business',roles:['BUSINESS'],projectIds:['local-project','second-project']}
 const professional={tenantId:'local-fixture',actorId:'local-bi-owner',roles:['BI_OWNER'],projectIds:['second-project']}
+const developer={tenantId:'local-fixture',actorId:'local-developer',roles:['DATA_DEVELOPER'],projectIds:['second-project']}
 const isRecord=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 
 /** Adapt one recorded closed turn, not a fabricated browser data provider. The exact tool
@@ -52,7 +53,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  const gateway=createSqliteReviewGateway({path,authenticate:actor=>actor===bp?bp:actor===business?business:null,authorizeProductMetadata:authorizeFixtureProductMetadata,
   // Fixture-only policy callbacks; the Web surface receives persisted evidence, never these grants.
   authorizeBaseline:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,authorizationId:'web-baseline-fixture'}),
-  authorizeHandoff:({principal,subjectHash,subject})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'web-handoff-fixture',ownerRole:'BI_OWNER',...(isRecord(subject)&&isRecord(subject.component)&&subject.component.id==='order_dashboard'?{recipient:{tenantId:professional.tenantId,projectId:'second-project',actorId:professional.actorId,role:'BI_OWNER'}}:{})}),
+  authorizeHandoff:({principal,subjectHash,subject})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'web-handoff-fixture',ownerRole:isRecord(subject)&&isRecord(subject.component)&&subject.component.id==='order_metric'?'DATA_DEVELOPER':'BI_OWNER',...(isRecord(subject)&&isRecord(subject.component)&&subject.component.id==='order_dashboard'?{recipient:{tenantId:professional.tenantId,projectId:'second-project',actorId:professional.actorId,role:'BI_OWNER'}}:isRecord(subject)&&isRecord(subject.component)&&subject.component.id==='order_metric'?{recipient:{tenantId:developer.tenantId,projectId:'second-project',actorId:developer.actorId,role:'DATA_DEVELOPER'}}:{})}),
   verifyConsumption:({subjectHash})=>({subjectHash,independent:true,sourcesCurrent:true,evidenceRef:'web-independent-check',keys:['date'],expected:[{date:'2026-12-01',lag:5}],actual:[{date:'2026-12-02',lag:5}],componentResults:[{componentId:'order_metric',status:'PASS'},{componentId:'order_dashboard',status:'PASS'}]}),
   assessImpact:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,evidenceRef:'web-order-impact',impacts:[{componentId:'order_dashboard',reason:'时效统计窗口不一致'}]})
  })
@@ -94,7 +95,12 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  const bothProjects=await gateway.listAssignedWork(bp)
  expect(bothProjects).toMatchObject({status:'available',items:expect.arrayContaining([expect.objectContaining(expectedWork),expect.objectContaining({demandId:'v5-order-freshness',projectId:'second-project'})]),hasMore:false})
  expect(bothProjects.items).toHaveLength(2)
- const authority=installDataOSAuthority(scaffold.ctx,{path,authorizeProductMetadata:authorizeFixtureProductMetadata})
+ const authority=installDataOSAuthority(scaffold.ctx,{path,authorizeProductMetadata:authorizeFixtureProductMetadata,
+  // Test-only carrier grants: no real enterprise platform or production role mapping.
+  resolveProfessionalPlatforms:({principal,component})=>principal.actorId===developer.actorId&&principal.tenantId===developer.tenantId&&component.projectId==='second-project'&&component.componentId==='order_metric'&&component.ownerRole==='DATA_DEVELOPER'?
+   [{id:'dw-fixture',platform:'DATAWORKS',label:'DataWorks 测试入口',url:'https://workspace.test/dataworks'},
+    {id:'flink-fixture',platform:'FLINK',label:'Flink 测试入口',url:'https://workspace.test/flink'}]:[]
+ })
  type GatewayPeer=Parameters<typeof scaffold.ctx.typertGateway.stream>[0]['peer']
  let pagePeer:GatewayPeer|undefined
  let muxPeer:GatewayPeer|undefined
@@ -104,6 +110,9 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  // an admitted Peer. Never grant every owner Peer or trust a wire actor ID.
  const fixtureMarker=randomUUID()
  const professionalMarker=randomUUID()
+ const developerMarker=randomUUID()
+ const developerBindings=new Map<GatewayPeer,()=>void>()
+ let developerRevoked=false
  const professionalBindings=new Map<GatewayPeer,()=>void>()
  let professionalRevoked=false
  const fixtureCookie='dataos_e2e_context'
@@ -116,6 +125,8 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
   bindings.clear()
   for(const dispose of professionalBindings.values())dispose()
   professionalBindings.clear()
+  for(const dispose of developerBindings.values())dispose()
+  developerBindings.clear()
  }
  const off=scaffold.ctx.on('webserver/index-inject',(_table,peer)=>{
   pagePeer=peer
@@ -129,6 +140,9 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
      professionalBindings.set(peer,authority.bind(peer,professional,expiresAt))
      peer.signal.addEventListener('abort',()=>professionalBindings.delete(peer),{once:true})
     }
+   }
+   if(!developerRevoked&&!peer.signal.aborted&&Date.now()<expiresAt&&matches.length===1&&matches[0]===fixtureCookie+'='+developerMarker){
+    if(!developerBindings.has(peer)){developerBindings.set(peer,authority.bind(peer,developer,expiresAt));peer.signal.addEventListener('abort',()=>developerBindings.delete(peer),{once:true})}
    }
    if(!fixtureRevoked&&!peer.signal.aborted&&Date.now()<expiresAt&&
       matches.length===1&&matches[0]===fixtureCookie+'='+fixtureMarker){
@@ -213,7 +227,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    // independent work surface is open. Refresh must retrieve the new evidence,
    // not a client-side simulation or an Agent Session.
    const orderCommand=(suffix:string)=>({demandId:'v5-order-freshness',commandId:'web-order-'+suffix,idempotencyKey:'web-order-'+suffix})
-   await gateway.saveAgreementDraft(bp,{...orderCommand('draft'),expectedRevision:3,intentRevision:1,intentHash:orderIntent.contentHash,components:[{id:'order_metric',type:'METRIC',action:'REUSE',workScope:'NONE',specification:{name:'订单到达时效'}},{id:'order_dashboard',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{name:'实时订单看板'}}]})
+   await gateway.saveAgreementDraft(bp,{...orderCommand('draft'),expectedRevision:3,intentRevision:1,intentHash:orderIntent.contentHash,components:[{id:'order_metric',type:'METRIC',action:'CREATE',workScope:'DEVELOPMENT',specification:{name:'订单到达时效'}},{id:'order_dashboard',type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',specification:{name:'实时订单看板'}}]})
    await gateway.advanceDemand(bp,{...orderCommand('review'),expectedRevision:4,next:'READY_FOR_REVIEW'})
    const ready=await gateway.prepareAgreementBaseline(bp,{demandId:'v5-order-freshness',draftRevision:1})
    const baseline=await gateway.baselineAgreement(bp,{...orderCommand('baseline'),expectedRevision:5,draftRevision:1,subjectHash:ready.subjectHash})
@@ -253,6 +267,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     expect(await recipientPage.locator('[data-conversation-scroll]:visible').count()).toBe(0)
     const dir=process.env.DATAOS_WEB_EVIDENCE_DIR
     if(dir)await recipientPage.screenshot({path:join(dir,'01zb-recipient-component-work-1440.png')})
+    expect(await recipientDesk.getByRole('button',{name:/打开 (DataWorks|Flink)/u}).count()).toBe(0)
     professionalRevoked=true
     for(const dispose of professionalBindings.values())dispose()
     professionalBindings.clear()
@@ -261,6 +276,47 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     expect(await recipientWork.getByText('order_dashboard',{exact:true}).count()).toBe(0)
     if(dir)await recipientPage.screenshot({path:join(dir,'01zc-recipient-withdrawn-1440.png')})
    }finally{await recipientPage.close()}
+   // A separately authenticated developer receives only the data-development component.
+   const developerPage=await newEnglishPage(browser)
+   try{
+    await developerPage.context().addCookies([{name:fixtureCookie,value:developerMarker,url:new URL(scaffold.baseUrl).origin,httpOnly:true,sameSite:'Strict'}])
+    await developerPage.setViewportSize({width:1440,height:900})
+    await developerPage.route('https://workspace.test/**',route=>{
+     const platform=new URL(route.request().url()).pathname==='/dataworks'?'DataWorks':'Flink'
+     return route.fulfill({contentType:'text/html; charset=utf-8',body:`<!doctype html><html lang="zh"><head><style>body{font:15px system-ui;color:#17263b;padding:28px;margin:0;background:#f4f7fb}main{border:1px solid #cbd6e6;border-radius:12px;background:white;padding:24px}h1{font-size:22px;margin:0 0 12px}p{color:#5d6b7e}input{padding:10px;border:1px solid #9eacc0;border-radius:6px;width:280px}</style></head><body><main><h1>${platform} 承载测试夹具</h1><p>此页面仅验证跨源页面交互与标签生命周期，不是企业平台。</p><label>暂存输入 <input aria-label="暂存输入"></label></main></body></html>`})
+    })
+    await developerPage.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
+    const developerWork=developerPage.getByRole('region',{name:'专业交付工作'})
+    await developerWork.getByRole('button',{name:/order_metric/u}).waitFor({timeout:30_000})
+    expect(await developerWork.getByText('order_dashboard',{exact:true}).count()).toBe(0)
+    await developerWork.getByRole('button',{name:/order_metric/u}).click()
+    const developerDesk=developerWork.getByRole('region',{name:'组件交付工作区'})
+    const dir=process.env.DATAOS_WEB_EVIDENCE_DIR
+    await developerDesk.getByRole('button',{name:'打开 DataWorks 测试入口',exact:true}).click()
+    const dw=developerDesk.getByRole('region',{name:'DataWorks 测试入口',exact:true})
+    const dwFrame=dw.frameLocator('iframe[data-sidebar-browser-frame="iframe"]')
+    await dwFrame.getByRole('heading',{name:'DataWorks 承载测试夹具'}).waitFor({timeout:20_000})
+    expect(await dw.locator('iframe').getAttribute('sandbox')).toBe('allow-scripts allow-forms')
+    await dwFrame.getByRole('textbox',{name:'暂存输入'}).fill('draft stays with this tab')
+    await developerDesk.getByRole('button',{name:'打开 DataWorks 测试入口',exact:true}).click()
+    expect(await developerDesk.getByRole('tab',{name:/DataWorks 测试入口/u}).count()).toBe(1)
+    if(dir)await developerPage.screenshot({path:join(dir,'01zd-project-dataworks-1440.png')})
+    await developerDesk.getByRole('button',{name:'打开 Flink 测试入口',exact:true}).click()
+    const flink=developerDesk.getByRole('region',{name:'Flink 测试入口',exact:true})
+    await flink.frameLocator('iframe[data-sidebar-browser-frame="iframe"]').getByRole('heading',{name:'Flink 承载测试夹具'}).waitFor({timeout:20_000})
+    if(dir)await developerPage.screenshot({path:join(dir,'01ze-project-flink-1440.png')})
+    await developerDesk.getByRole('tab',{name:/DataWorks 测试入口/u}).click()
+    expect(await dwFrame.getByRole('textbox',{name:'暂存输入'}).inputValue()).toBe('draft stays with this tab')
+    expect(await developerPage.locator('[data-conversation-scroll]:visible').count()).toBe(0)
+    expect(await developerDesk.locator('iframe[data-sidebar-browser-frame="iframe"]').count()).toBe(2)
+    developerRevoked=true
+    for(const dispose of developerBindings.values())dispose()
+    developerBindings.clear()
+    await developerWork.getByText('专业交付权限不可用。',{exact:true}).waitFor({timeout:20_000})
+    expect(await developerDesk.count()).toBe(0)
+    expect(await developerPage.locator('iframe[data-sidebar-browser-frame="iframe"]').count()).toBe(0)
+   }finally{await developerPage.close()}
+
 
    await page.setViewportSize({width:1280,height:720})
    await expect.poll(async()=>journey.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)

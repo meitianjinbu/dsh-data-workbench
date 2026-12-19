@@ -5,7 +5,7 @@ import dataosRemote from '@deepseek-ai/dsh-dataos/remote'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
-import type {} from '@deepseek-ai/dsh-client-ui-sidebar-browser/client'
+import type {StandaloneBrowserService} from '@deepseek-ai/dsh-client-ui-sidebar-browser/client'
 import { DeclaredRelations } from './DeclaredRelations.tsx'
 import { ProductPortToolView } from './ProductPortToolView.tsx'
 import { DemandAnalysisPanel } from './DemandAnalysisPanel.tsx'
@@ -109,6 +109,13 @@ export async function apply(ctx: Context): Promise<void> {
 }
 
 function registerWorkspace(ctx: Context): void {
+  let browserCarrier:StandaloneBrowserService|undefined
+  ctx.inject(['standaloneBrowser'],scope=>{
+    const current=scope.standaloneBrowser
+    browserCarrier=current
+    scope.effect(()=>()=>{if(browserCarrier===current)browserCarrier=undefined},'dataos: managed platform carrier')
+  })
+  const openPlatform=(url:string)=>browserCarrier?.open(url)
   const followAssignedWork=createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),signal=>ctx.remote.dataos.followAssignedWork({scope:'assigned'},signal))
   const followProfessionalWork=createProfessionalWorkFollower(options=>ctx.remote.$stream(options),signal=>ctx.remote.dataos.followProfessionalWork({scope:'professional'},signal))
   const followBusinessQuestions=createBusinessQuestionFollower(options=>ctx.remote.$stream(options),signal=>ctx.remote.dataos.followBusinessQuestions({scope:'business'},signal))
@@ -175,7 +182,7 @@ function registerWorkspace(ctx: Context): void {
       scope.layout.selectPanel(origin==='projects'?projectsPanel:homePanel)
     }
     scope.slots.inject('conversation.session.header.actions',()=>scope.slots.register({name:'conversation.session.header.actions',id:'dataos-work-scope',order:10,inject:()=>({followSessionWork,returnToWork:(work:AssignedWork)=>showFocus(work),openAnalysis:(sessionId:PropsRuntime<'conversation.session.header.actions'>['sessionId'])=>{scope.sidebarRight.openTabIn(sessionId,analysisKind)}})},WorkHeader))
-    const workProps=()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),followAssignedWork,followAnalysis,followDemandAnalysis,followBusinessQuestions,followProfessionalWork,submitBusinessAnswer,navigation,renderContracts})
+    const workProps=()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),followAssignedWork,followAnalysis,followDemandAnalysis,followBusinessQuestions,followProfessionalWork,submitBusinessAnswer,navigation,renderContracts,openPlatform})
     scope.slots.inject('main',()=>{
       const dispose=scope.slots.register({name:'main',key:homePanel,inject:()=>({...workProps(),view:'home' as const,openInvestigation:(work:AssignedWork)=>showFocus(work,'home')})},MyWork)
       // DataOS owns the initial product entry; native Session navigation remains explicit.

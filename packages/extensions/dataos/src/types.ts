@@ -53,12 +53,16 @@ export interface BusinessQuestionListRequest {scope:'business'}
 export interface BusinessAnswerRequest {requestId:string;subjectRevision:number;subjectHash:string;answer:string;commandId:string;idempotencyKey:string}
 export type BusinessAnswerResult = {status:'ANSWERED';requestId:string;authorized:false}|{status:'unavailable';authorized:false}
 
+/** Deployment-approved launch entry only; platform ACL and operation approval are separate. */
+export interface ProfessionalPlatformTarget {id:string;platform:'DATAWORKS'|'FLINK';label:string;url:string}
+
 /** Exact recipient projection; the handoff is read-only, not execution permission. */
 export interface ProfessionalWorkItem {
  projectId:string;demandId:string;title:string;aggregateRevision:number;agreementHash:string;subjectHash:string
  componentId:string;componentType:string;workScope:string;action:string;ownerRole:string
  state:'HANDED_OFF'|'INVALIDATED'|'REHANDED_OFF'
  specificationJson:string;developmentInputJson:string|null;dependencyIds:string[];authorized:false
+ platformTargets?:ProfessionalPlatformTarget[]
 }
 export type ProfessionalWorkFrame={status:'available';items:ProfessionalWorkItem[];hasMore:boolean}|{status:'unavailable'}
 export interface ProfessionalWorkRequest {scope:'professional'}

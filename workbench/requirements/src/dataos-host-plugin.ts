@@ -9,9 +9,9 @@ import { nativeDocumentHash } from './native-contracts.mjs'
 import { readAnalysisFrame, type ExecutionReader } from './dataos-analysis-reader.ts'
 import { readPortFrame, readPortBaselineFrame } from './dataos-port-reader.ts'
 import DataOSRemote from './dataos-remote.ts'
-import {decodeProfessionalWork} from '../../../packages/extensions/dataos/src/professional-work.ts'
+import {decodeProfessionalWork,decodeProfessionalPlatformTargets} from '../../../packages/extensions/dataos/src/professional-work.ts'
 import {decodeBusinessQuestions,decodeBusinessAnswerRequest,decodeBusinessAnswer} from '../../../packages/extensions/dataos/src/business-questions.ts'
-import type {CandidateListResult,ProfessionalWorkFrame,WorkListFrame,BusinessQuestionFrame,BusinessAnswerResult} from '../../../packages/extensions/dataos/src/types.ts'
+import type {CandidateListResult,ProfessionalWorkFrame,ProfessionalWorkItem,WorkListFrame,BusinessQuestionFrame,BusinessAnswerResult} from '../../../packages/extensions/dataos/src/types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { dataosHostAuthority: DataOSAuthority }
@@ -24,19 +24,26 @@ declare module '@deepseek-ai/cordis' {
 export const name = 'dataos-host'
 export const inject = ['typert']
 
+/** Platform policy is supplied by trusted deployment code, never by a wire caller.
+ * Input is an authenticated principal and already-authorized immutable handoff.
+ * An entry URL is not a platform credential, execution right or proof of SSO. */
+export type ProfessionalPlatformPolicy=(input:{principal:AnalysisPrincipal;component:Pick<ProfessionalWorkItem,'projectId'|'demandId'|'componentId'|'subjectHash'|'agreementHash'|'ownerRole'|'state'>})=>unknown
+
 /** Programmatic configuration only; policy callbacks are trusted Host code. */
 export type HostOptions = Omit<GatewayOptions, 'authenticate'> & {
   readonly authorizeProductMetadata: NonNullable<GatewayOptions['authorizeProductMetadata']>
   /** Explicit deployment opt-in to a dedicated, organization-controlled editor asset origin. */
   readonly editorUrl?: string
+  readonly resolveProfessionalPlatforms?:ProfessionalPlatformPolicy
 }
 export function installDataOSAuthority(ctx:Context,options:HostOptions,executionReader?:ExecutionReader):DataOSAuthority<SqliteReviewGateway> {
   if (!options || typeof options.authorizeProductMetadata !== 'function' || !options.path) {
     throw Error('DATAOS_HOST_POLICY_REQUIRED')
   }
-  const {editorUrl,...gatewayOptions}=options
+  const {editorUrl,resolveProfessionalPlatforms,...gatewayOptions}=options
   return installDataOSAuthorityWithGateway(ctx,{
     ...(editorUrl===undefined?{}:{editorUrl}),
+    ...(resolveProfessionalPlatforms===undefined?{}:{resolveProfessionalPlatforms}),
     ...(executionReader?{executionReader}:{}),
     createGateway(authenticate){return createSqliteReviewGateway({...gatewayOptions,authenticate})},
   })
@@ -48,6 +55,7 @@ export function installDataOSAuthority(ctx:Context,options:HostOptions,execution
 export interface HostGatewayComposition<G extends HostReviewGateway=HostReviewGateway> {
  readonly editorUrl?: string
  readonly executionReader?:ExecutionReader
+ readonly resolveProfessionalPlatforms?:ProfessionalPlatformPolicy
  createGateway(authenticate:(context:unknown)=>AnalysisPrincipal|null):G
 }
 export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(ctx:Context,composition:HostGatewayComposition<G>):DataOSAuthority<G>{
@@ -103,11 +111,24 @@ export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(c
       try{
         signal.throwIfAborted()
         if(!gateway.listProfessionalWork||!authority.principalForContext(context))return {status:'unavailable'}
-        const frame=decodeProfessionalWork(await gateway.listProfessionalWork(context))
+        const frame=decodeProfessionalWork(await gateway.listProfessionalWork(context),false)
         signal.throwIfAborted()
         const principal=authority.principalForContext(context)
         if(!principal||frame?.status!=='available'||!frame.items.every(item=>principal.projectIds?.includes(item.projectId)&&principal.roles.includes(item.ownerRole)))return {status:'unavailable'}
-        return frame
+        const policy=composition.resolveProfessionalPlatforms
+        if(!policy)return frame
+        // Each malformed or denied policy result hides only the launch capability;
+        // it must not remove the separately authorized handoff evidence.
+        const items=frame.items.map(item=>{
+          const {projectId,demandId,componentId,subjectHash,agreementHash,ownerRole,state}=item
+          try{
+            const targets=decodeProfessionalPlatformTargets(policy({principal,component:{projectId,demandId,componentId,subjectHash,agreementHash,ownerRole,state}}))
+            return targets?.length?{...item,platformTargets:targets}:item
+          }catch{return item}
+        })
+        signal.throwIfAborted()
+        if(!authority.principalForContext(context))return {status:'unavailable'}
+        return {...frame,items}
       }catch{return {status:'unavailable'}}
     },
     listAssignedWork:async(context,signal,sessionId):Promise<WorkListFrame>=>{

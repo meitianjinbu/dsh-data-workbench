@@ -27,7 +27,7 @@ export class IframePresentation implements BrowserPresentation {
   private rendered = false
 
   /** @param events - provider-owned load and remount callbacks. */
-  constructor(private readonly events: IframePresentationEvents) {}
+  constructor(private readonly events: IframePresentationEvents, private readonly sandboxPolicy = WEB_BROWSER_SANDBOX) {}
 
   /** @param viewportId - mounted placeholder. @returns removes only the iframe presentation. */
   mount(viewportId: string): () => void {
@@ -74,7 +74,7 @@ export class IframePresentation implements BrowserPresentation {
     element.title = current.target.title
     element.referrerPolicy = 'no-referrer'
     element.dataset.sidebarBrowserFrame = 'iframe'
-    if (current.sandboxed) element.setAttribute('sandbox', WEB_BROWSER_SANDBOX)
+    if (current.sandboxed) element.setAttribute('sandbox', this.sandboxPolicy)
     element.addEventListener('load', () => {
       if (this.element === element) this.events.loaded(current.revision)
     })

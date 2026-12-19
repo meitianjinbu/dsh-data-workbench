@@ -13,3 +13,11 @@ describe('recipient component work wire boundary',()=>{
   expect(decodeProfessionalWork({status:'unavailable'})).toEqual({status:'unavailable'})
  })
 })
+
+it('accepts exact deployment HTTPS platform launch targets and rejects gateway or malformed launch descriptors',()=>{
+ const platforms=[{id:'dw',platform:'DATAWORKS',label:'DataWorks 开发',url:'https://platform.test/workspace'},{id:'flink',platform:'FLINK',label:'Flink 运维',url:'https://stream.test/operations'}]
+ const next={...frame,items:[{...item,platformTargets:platforms}]}
+ expect(decodeProfessionalWork(next)).toEqual(next)
+ expect(decodeProfessionalWork(next,false)).toBeUndefined()
+ for(const platformTargets of [[{...platforms[0],url:'http://platform.test/'}],[{...platforms[0],url:'https://u:p@platform.test/'}],[{...platforms[0],url:'https://platform.test/?token=secret'}],[{...platforms[0],url:'https://platform.test/#secret'}],[{...platforms[0],platform:'ARBITRARY'}],[platforms[0],platforms[0]],[{...platforms[0],owner:'fake'}]])expect(decodeProfessionalWork({...frame,items:[{...item,platformTargets}]})).toBeUndefined()
+})

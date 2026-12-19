@@ -8,12 +8,12 @@ import { IframePresentation } from './view/IframePresentation.ts'
  * @param options - saved navigation and callbacks.
  * @returns the Web page's navigation and presentation objects.
  */
-export function createIframePage(options: BrowserPageOptions): BrowserPage {
+export function createIframePage(options: BrowserPageOptions, sandboxPolicy?: string): BrowserPage {
   const presentation = new IframePresentation({
     loaded: (revision) => { frame.handleLoaded(revision) },
     failed: (revision) => { frame.handleLoadFailed(revision) },
     remounted: () => { frame.reload() },
-  })
+  }, sandboxPolicy)
   const frame = new IframeImpl(options, presentation)
   return { frame, presentation }
 }
