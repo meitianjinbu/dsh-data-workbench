@@ -11,6 +11,7 @@
     "src/analysis-snapshot.ts",
     "src/contract-catalog.ts",
     "src/delivery-snapshot.ts",
+    "src/governance-reference.ts",
     "src/business-questions.ts",
     "src/professional-work.ts"
   ],

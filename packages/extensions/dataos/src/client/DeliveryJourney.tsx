@@ -36,7 +36,7 @@ export function DeliveryJourney({analysis,onQuote,quoting=false}:{analysis:Analy
  const highlight=(kind:EvidenceKind,id:string)=>selected?.kind===kind&&selected.id===id?selected.sequence:undefined
  const currentRecord=(revision:number)=>h?.records.find(row=>row.revision===revision&&row.agreementHash===d?.agreementHash)
 
- const quoteAction=(target:GovernanceTarget,label:string)=>analysis.sessionId&&onQuote&&governanceEvidence(analysis,target)?<button type="button" className={css.governanceQuote} disabled={quoting} onClick={()=>onQuote(target)}>{label}</button>:null
+ const quoteAction=(target:GovernanceTarget,label:string)=>analysis.sessionId&&onQuote&&governanceEvidence(analysis,target)?<button type="button" className={css.governanceQuote} aria-label={label} disabled={quoting} onClick={()=>onQuote(target)}>引用到 AI</button>:null
  const handoffEvidence=<section aria-label="组件交接状态"><header><strong>组件交接</strong>{d&&<small>基线 r{d.agreementRevision} · {d.agreementHash.slice(0,10)}…</small>}</header>
      {!d?<p role="status">基线与组件状态当前不可用。</p>:<>
       {d.components.length?<ul className={css.governanceRecords}>{d.components.map(c=>{
