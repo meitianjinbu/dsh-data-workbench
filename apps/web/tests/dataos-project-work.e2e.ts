@@ -1058,7 +1058,7 @@ it('loads the business work surface through the native Remote, commits a scoped 
     expect(await page.getByText('存在待恢复事件',{exact:true}).count()).toBe(0)
     expect(await page.getByText('协作答复待 AI 接续',{exact:true}).count()).toBe(0)
     expect(await gateway.listAssignedWork(bp)).toMatchObject({items:[{demandId:id,sessionId,resumePending:true}]})
-    expect((await gateway.listAssignedWork({...bp,projectIds:[]})).items).toEqual([])
+    await expect(gateway.listAssignedWork({...bp,projectIds:[]})).rejects.toMatchObject({code:'UNAUTHENTICATED'})
     // Native status remains independent. No click or reload is needed for the durable handoff to appear.
     const handoff=roster.getByRole('region',{name:'待 AI 接续'})
     await handoff.getByText('协作答复待 AI 接续',{exact:true}).waitFor({timeout:25_000})
@@ -1075,6 +1075,7 @@ it('loads the business work surface through the native Remote, commits a scoped 
     await gateway.acknowledgeResume(bp,{demandId:id,eventId:events[0]!.eventId,sessionId})
     expect((await gateway.listAssignedWork(bp)).items[0]).not.toHaveProperty('resumePending')
     await investigation.getByRole('button',{name:'返回工作清单',exact:true}).click()
+    await roster.getByRole('button',{name:'查看需求调查',exact:true}).waitFor({timeout:25_000})
     await expect.poll(()=>roster.getByText('协作答复待 AI 接续',{exact:true}).count(),{timeout:25_000}).toBe(0)
    }finally{await bpPage.context().close()}
    await inbox.getByText(secondQuestion,{exact:true}).waitFor()
