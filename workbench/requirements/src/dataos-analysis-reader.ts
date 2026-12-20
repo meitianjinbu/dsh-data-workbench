@@ -75,8 +75,8 @@ export async function readAnalysisFrame(gateway:Gateway,context:unknown,selector
   const collaboration=raw.collaboration.slice(0,25).map(q=>record(q)?{id:q.id,question:q.question,status:q.status,stale:q.stale,issueIds:q.issueIds}:null)
   const execution=work.sessionId===null?undefined:await executionSnapshot(gateway,context,work,signal,reader)
   const postBaseline=['BASELINED','HANDED_OFF','FULFILLED','CLOSED'].includes(work.status)
-  const deliverySnapshot=postBaseline?await readDemandDeliverySnapshot(gateway,context,work.demandId,signal,work):undefined
-  const verificationHistory=postBaseline?await readDemandVerificationHistory(gateway,context,work.demandId,signal):undefined
+  const deliverySnapshot=postBaseline?await readDemandDeliverySnapshot(gateway,context,work.demandId,signal,work,true):undefined
+  const verificationHistory=postBaseline?await readDemandVerificationHistory(gateway,context,work.demandId,signal,true):undefined
   if(deliverySnapshot&&deliverySnapshot.aggregateRevision!==work.revision)return unavailable
   const contractCatalog=await readContractCatalog(gateway,context,work,signal)
   const analysis=decodeAnalysisSnapshot({contractCatalog,execution,demandStatus:work.status,deliverySnapshot,verificationHistory,demandId:work.demandId,projectId:work.projectId,sessionId:work.sessionId,revision:work.revision,intent:projectedIntent,issues,collaboration,hasMore,authorized:false},work)

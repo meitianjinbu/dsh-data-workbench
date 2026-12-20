@@ -254,3 +254,18 @@
 .issueLink:focus-visible,.issueEvidence>summary:focus-visible{outline:2px solid #315cd5;outline-offset:2px}
 .collaborationReturn{border:1px solid #e1e7ef;border-radius:6px;background:#fff;color:#315cd5;padding:7px 12px;font:inherit;font-size:13px;cursor:pointer}
 .collaborationReturn:focus-visible{outline:2px solid #315cd5;outline-offset:2px}
+
+.governanceRecords{list-style:none;padding:0;margin:0;display:grid;gap:8px;min-width:0}
+.governanceRecord{display:grid;gap:8px;min-width:0;padding:10px 12px;border:1px solid #e1e7ef;border-radius:7px;background:#fff;overflow-wrap:anywhere}
+.governanceRecord header{display:flex;align-items:flex-start;justify-content:space-between;gap:6px 12px;flex-wrap:wrap}
+.governanceRecord header>div{min-width:0}.governanceRecord header strong{font-size:14px}
+.governanceRecord[data-selected],.governanceRecord:focus-visible{outline:2px solid #315cd5;outline-offset:-2px}
+.governanceStatus{font-size:12px;color:#52647b;font-weight:600}
+.governanceStatus[data-alert],.componentChecks [data-alert]{color:#9a4b0d}
+.repairContext{display:grid;gap:5px;border-top:1px solid #e1e7ef;padding-top:8px;min-width:0}
+.repairContext p{margin:0;color:#182337;font-size:13px}
+.governanceLink{border:0;border-radius:5px;background:#edf2ff;color:#2455a4;padding:5px 8px;text-align:start;font:inherit;font-size:12px;cursor:pointer;overflow-wrap:anywhere;width:fit-content;max-width:100%}
+.governanceLink:hover{text-decoration:underline}.governanceLink:focus-visible{outline:2px solid #315cd5}
+.counterexampleCounts{display:flex;gap:6px;flex-wrap:wrap}.counterexampleCounts span{font-size:12px;padding:4px 6px;border:1px solid #e1e7ef;background:#f6f8fc;border-radius:4px}
+.componentChecks{font-size:12px;min-width:0}.componentChecks summary{cursor:pointer;color:#52647b}
+.componentChecks ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px}.componentChecks li{display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap}

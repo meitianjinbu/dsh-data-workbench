@@ -104,3 +104,19 @@ it('keeps counterevidence and its version visible as decision context; links col
  fireEvent.click(ui.getByRole('button',{name:'定位问题：Which grain?'}))
  expect(document.activeElement).toBe(target)
 })
+
+it('keeps open decisions ahead of historical requests and uses a concise issue locator',async()=>{
+ const value:WorkListFrame={...frame,analysis:{...frame.analysis,collaboration:[
+  {id:'old',question:'Earlier answer',status:'ANSWERED',stale:false,issueIds:['scope']},
+  ...frame.analysis.collaboration,
+  {id:'stale',question:'Obsolete answer',status:'OPEN',stale:true,issueIds:['scope']}
+ ]}}
+ const follow=async function*(_id:string,signal:AbortSignal){yield value;await new Promise<void>(r=>{if(signal.aborted)r();else signal.addEventListener('abort',()=>r(),{once:true})})}
+ const ui=render(<DemandAnalysisPanel work={work} follow={follow} onClose={vi.fn()} primary/>)
+ await ui.findByText('Which scope? · 待答复')
+ const cards=ui.getByRole('region',{name:'协作请求'}).querySelectorAll('article')
+ expect(cards[0]?.textContent).toContain('Which scope? · 待答复')
+ expect(cards[0]?.querySelector('button')?.textContent).toBe('定位关联问题')
+ expect(cards[1]?.textContent).toContain('Earlier answer · 已答复')
+ expect(cards[2]?.textContent).toContain('Obsolete answer · 已失效')
+})

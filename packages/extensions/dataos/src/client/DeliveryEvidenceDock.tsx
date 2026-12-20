@@ -1,4 +1,4 @@
-import {useCallback,useState,useSyncExternalStore,type ReactNode} from 'react'
+import {useCallback,useState,useLayoutEffect,useSyncExternalStore,type ReactNode} from 'react'
 import {DockController,DockLayout,dockPaneIds,findTabPane,type DockLabels,type HalvesFit,type PaneId,type TabRecord} from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import {compareEvidence,evidenceContentId,evidenceKind,openEvidence,type EvidenceKind,type EvidenceScope} from './delivery-dock.ts'
 import css from './Workbench.module.css'
@@ -8,8 +8,12 @@ const noAdd=()=>false
 /** A product-owned, Session-independent DockKit surface. Mounted only by the
  * authorized evidence view; removing that view also destroys its floats.
  * The controller stores layout identity, never records or permission. */
-export function DeliveryEvidenceDock({scope,renderEvidence}:{scope:EvidenceScope;renderEvidence:(kind:EvidenceKind)=>ReactNode}){
+export function DeliveryEvidenceDock({scope,renderEvidence,navigation}:{scope:EvidenceScope;renderEvidence:(kind:EvidenceKind)=>ReactNode;navigation?:{kind:EvidenceKind;sequence:number}}){
  const [dock]=useState(()=>{const instance=new DockController();instance.setExpanded(true);openEvidence(instance,scope,'handoff');return instance})
+ const {projectId,demandId,revision}=scope
+ useLayoutEffect(()=>{
+  if(navigation)openEvidence(dock,{projectId,demandId,revision},navigation.kind)
+ },[dock,projectId,demandId,revision,navigation?.kind,navigation?.sequence])
  const snapshot=useSyncExternalStore(dock.subscribe,dock.getSnapshot,dock.getSnapshot)
  const [room,setRoom]=useState<ReadonlyMap<PaneId,HalvesFit>>(()=>new Map())
  const panes=dockPaneIds(snapshot.state)

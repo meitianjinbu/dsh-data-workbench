@@ -61,3 +61,28 @@ describe('primary delivery journey',()=>{
   expect(ui.queryByText('已交付')).toBeNull()
  })
 })
+
+it('locates recorded invalidation and verification in both directions without treating component PASS as fulfillment',()=>{
+ const detailed:AnalysisSnapshot={...data,deliverySnapshot:{...data.deliverySnapshot!,components:[{id:'dashboard',state:'INVALIDATED',repairContext:{verificationRevision:1,reason:'Wrong month filter'}}]},verificationHistory:{...data.verificationHistory!,records:[{...data.verificationHistory!.records[0]!,diagnostics:{missingRows:1,unexpectedRows:1,valueMismatches:0,componentResults:[{componentId:'dashboard',status:'PASS'}],hasMoreComponents:false}}]}}
+ const ui=render(<DeliveryJourney analysis={detailed}/>)
+ expect(ui.getByText('Wrong month filter')).toBeTruthy()
+ expect(ui.getByText('缺失行 1')).toBeTruthy()
+ expect(ui.getByText('额外行 1')).toBeTruthy()
+ fireEvent.click(ui.getByRole('button',{name:'定位验收轮次 r1'}))
+ expect(document.activeElement).toBe(ui.getByRole('article',{name:'验收轮次 r1'}))
+ fireEvent.click(ui.getByRole('button',{name:'定位受影响组件 dashboard'}))
+ expect(document.activeElement).toBe(ui.getByRole('article',{name:'组件 dashboard'}))
+ fireEvent.click(ui.getByRole('button',{name:'打开证据对照工作区'}))
+ fireEvent.click(ui.getByRole('button',{name:'定位验收轮次 r1'}))
+ expect(document.activeElement).toBe(ui.getByRole('article',{name:'验收轮次 r1'}))
+ fireEvent.click(ui.getByRole('button',{name:'定位受影响组件 dashboard'}))
+ expect(document.activeElement).toBe(ui.getByRole('article',{name:'组件 dashboard'}))
+ expect(ui.getByText('未交付')).toBeTruthy()
+})
+it('never links an invalidation to a different agreement with the same ordinal or an absent bounded record',()=>{
+ const detailed:AnalysisSnapshot={...data,deliverySnapshot:{...data.deliverySnapshot!,components:[{id:'dashboard',state:'INVALIDATED',repairContext:{verificationRevision:1,reason:'Wrong month filter'}}]},verificationHistory:{...data.verificationHistory!,records:[{...data.verificationHistory!.records[0]!,agreementHash:'b'.repeat(64)}]}}
+ const ui=render(<DeliveryJourney analysis={detailed}/>)
+ expect(ui.getByText('关联验收不在当前证据摘要')).toBeTruthy()
+ expect(ui.queryByRole('button',{name:'定位验收轮次 r1'})).toBeNull()
+ expect(ui.queryByRole('button',{name:'定位受影响组件 dashboard'})).toBeNull()
+})

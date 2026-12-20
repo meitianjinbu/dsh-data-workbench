@@ -22,6 +22,8 @@ function rank(issue:Issue):number{
 export function InvestigationIssues({analysis,primary,quoting,onQuote}:{analysis:AnalysisSnapshot;primary:boolean;quoting:boolean;onQuote?:(id:string)=>void}){
  const issueElements=useRef(new Map<string,HTMLElement>())
  const issues=[...analysis.issues].sort((a,b)=>rank(a)-rank(b))
+ const requestRank=(request:AnalysisSnapshot['collaboration'][number])=>request.stale?2:Number(request.status!=='OPEN')
+ const requests=[...analysis.collaboration].sort((a,b)=>requestRank(a)-requestRank(b))
  function locate(id:string){
   const element=issueElements.current.get(id)
   element?.focus({preventScroll:true})
@@ -58,12 +60,12 @@ export function InvestigationIssues({analysis,primary,quoting,onQuote}:{analysis
   </section>
   <section className={primary?css.investigationBlock:css.investigationStack} aria-label="协作请求" style={{display:'grid',gap:8}}>
    <strong>需要协作的事项</strong>
-   {!analysis.collaboration.length?<small>当前无已记录协作请求。</small>:analysis.collaboration.map(request=><article key={request.id} className={css.issueCard}>
+   {!analysis.collaboration.length?<small>当前无已记录协作请求。</small>:requests.map(request=><article key={request.id} className={css.issueCard}>
     <p style={{margin:0}}>{request.question} · {request.stale?'已失效':collaborationStatus[request.status]??request.status}</p>
     {request.issueIds.length===0?<small>未关联问题</small>:<div className={css.issueLinks}>
      {[...new Set(request.issueIds)].map(id=>{
       const issue=issues.find(i=>i.id===id)
-      return issue?<button key={id} type="button" className={css.issueLink} aria-label={'定位问题：'+issue.question} onClick={()=>locate(id)}>定位 · {issue.question}</button>:<small key={id}>关联问题未包含在当前快照</small>
+      return issue?<button key={id} type="button" className={css.issueLink} aria-label={'定位问题：'+issue.question} onClick={()=>locate(id)}>定位关联问题{request.issueIds.length>1?' · '+issue.question:''}</button>:<small key={id}>关联问题未包含在当前快照</small>
      })}
     </div>}
    </article>)}

@@ -33,3 +33,15 @@ describe('domain lifecycle is evidence-backed, not a guessed progress bar',()=>{
   expect(decodeAnalysisSnapshot({...valid,verificationHistory:{...history,demandId:'foreign'}},work)).toBeUndefined()
  })
 })
+
+it('decodes only bounded diagnostics consistent with observed outcomes and rejects forged repair binding',()=>{
+ const diagnostics={missingRows:1,unexpectedRows:1,valueMismatches:0,componentResults:[{componentId:'bi',status:'PASS' as const}],hasMoreComponents:false}
+ const detailed={...base,demandStatus:work.status,deliverySnapshot:{...snapshot,components:[{id:'bi',state:'INVALIDATED' as const,repairContext:{verificationRevision:1,reason:'Wrong month filter'}}]},verificationHistory:{...history,records:[history.records[0]!,{...history.records[1]!,diagnostics}]}}
+ expect(decodeAnalysisSnapshot(detailed,work)).toEqual(detailed)
+ const wrongCount={...detailed,verificationHistory:{...detailed.verificationHistory,records:[history.records[0]!,{...history.records[1]!,diagnostics:{...diagnostics,missingRows:0,unexpectedRows:0}}]}}
+ expect(decodeAnalysisSnapshot(wrongCount,work)).toBeUndefined()
+ const wrongState={...detailed,deliverySnapshot:{...detailed.deliverySnapshot,components:[{...detailed.deliverySnapshot.components[0]!,state:'HANDED_OFF'}]}}
+ expect(decodeAnalysisSnapshot(wrongState,work)).toBeUndefined()
+ const duplicate={...detailed,verificationHistory:{...detailed.verificationHistory,records:[history.records[0]!,{...history.records[1]!,diagnostics:{...diagnostics,componentResults:[...diagnostics.componentResults,...diagnostics.componentResults]}}]}}
+ expect(decodeAnalysisSnapshot(duplicate,work)).toBeUndefined()
+})

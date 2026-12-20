@@ -83,12 +83,22 @@ export interface DataOSRemoteAuthority {
   readPort(context: object, request: PortRequest, signal: AbortSignal): Promise<PortFrame>
 }
 
+/** Bounded diagnostic projection for the assigned BP; no row keys, values or
+ * evidence locators cross the wire. The three counts are observed differences. */
+export interface VerificationDiagnostics {
+ missingRows:number
+ unexpectedRows:number
+ valueMismatches:number
+ componentResults:{componentId:string;status:'PASS'|'FAIL'}[]
+ hasMoreComponents:boolean
+}
 /** Bounded historical demand-level summaries, not current port or release proof. */
 export interface DemandVerificationSummary {
  revision:number
  agreementHash:string
  componentStatus:'PASS'|'NOT_PASSED'
  consumptionStatus:'PASS'|'FAIL'
+ diagnostics?:VerificationDiagnostics
 }
 export interface DemandVerificationHistory {
  demandId:string
@@ -104,6 +114,7 @@ export interface DeliveryComponentSummary {
  componentType?:string
  ownerRole?:string
  state:'NOT_HANDED_OFF'|'HANDED_OFF'|'INVALIDATED'|'REHANDED_OFF'
+ repairContext?:{verificationRevision:number;reason:string}
 }
 export interface DemandDeliverySnapshot {
  demandId:string
