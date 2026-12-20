@@ -31,6 +31,10 @@ describe('trusted Agent investigation scope',()=>{
    const call=await scoped.dependencies.resolveExecution!({agent,signal,demandId:'d1'})
    if(!call)throw Error('missing scope')
    expect(call.principal.projectIds).toEqual(['p'])
+   const ref={kind:'DataOSGovernanceReference',demandId:'d1',projectId:'p',sessionId:'s1',aggregateRevision:2,agreementRevision:1,agreementHash:'a'.repeat(64),verificationRevision:1,authorized:false}
+   await expect(scoped.dependencies.readGovernanceReference!(call.principal,'d1',ref,call.signal)).rejects.toThrow('REFERENCE_UNAVAILABLE')
+   await expect(scoped.dependencies.readGovernanceReference!(call.principal,'d1',{...ref,sessionId:'s2'},call.signal)).rejects.toThrow('FORBIDDEN')
+   await expect(scoped.dependencies.readGovernanceReference!(call.principal,'d2',{...ref,demandId:'d2'},call.signal)).rejects.toThrow('FORBIDDEN')
    expect(await scoped.dependencies.loadDemandState!(call.principal,'d1',call.signal)).toMatchObject({demand:{demandId:'d1'}})
    await expect(scoped.dependencies.loadDemandState!(call.principal,'d2',call.signal)).rejects.toThrow('FORBIDDEN')
    await expect(scoped.dependencies.loadDemandState!(call.principal,'d1',signal)).rejects.toThrow('FORBIDDEN')

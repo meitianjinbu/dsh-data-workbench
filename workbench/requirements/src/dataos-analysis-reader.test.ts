@@ -1,5 +1,5 @@
 import {describe,it,expect,vi} from 'vitest'
-import {readAnalysisFrame} from './dataos-analysis-reader.ts'
+import {readAnalysisFrame,readGovernanceReference} from './dataos-analysis-reader.ts'
 import {decodeContractCatalog} from '../../../packages/extensions/dataos/src/contract-catalog.ts'
 const work={demandId:'d',projectId:'p',sessionId:'s',revision:4,status:'ANALYZING',title:'Renewal'}
 const raw={demand:{demandId:'d',projectId:'p',revision:4},intent:{goal:'Monthly review',revision:1,consumptionRequirements:[{scenario:'Dashboard'}]},issues:[{id:'scope',question:'Which grain?',status:'OPEN',stale:false,evidence:[{evidenceId:'e',sourceId:'contracts',revision:1,outcome:'FAIL',locator:'private-locator'}]}],collaboration:[{id:'q',question:'Which scope?',status:'OPEN',stale:false,issueIds:['scope'],response:'private-response'}],authorized:false}
@@ -118,6 +118,16 @@ it('reads real baseline, handoff and failed consumption evidence in the independ
   expect(JSON.stringify(after)).not.toContain('fixture-baseline')
   expect(await readAnalysisFrame(gateway,{...owner,tenantId:'other'},scope,signal)).toEqual({status:'unavailable'})
   expect(await readAnalysisFrame(gateway,{...owner,projectIds:[]},scope,signal)).toEqual({status:'unavailable'})
+  await gateway.bindDemandSession(owner,{demandId:'delivery',sessionId:'governance-session'})
+  const reference={kind:'DataOSGovernanceReference',demandId:'delivery',projectId:'p',sessionId:'governance-session',aggregateRevision:10,agreementRevision:baseline.revision,agreementHash:baseline.contentHash,verificationRevision:check.revision,componentId:'bi',authorized:false}
+  const result=await readGovernanceReference(gateway,owner,reference,'governance-session',signal)
+  expect(result).toMatchObject({reference,component:{id:'bi',state:'INVALIDATED'},verification:{componentStatus:'PASS',consumptionStatus:'FAIL',diagnostics:{missingRows:1,unexpectedRows:1}},authorized:false})
+  expect(JSON.stringify(result)).not.toContain('2026-02')
+  for(const forged of [{...reference,componentId:'metric'},{...reference,projectId:'other'},{...reference,sessionId:'other'},{...reference,aggregateRevision:9},{...reference,agreementHash:'b'.repeat(64)},{...reference,authorized:true}])
+   expect(await readGovernanceReference(gateway,owner,forged,'governance-session',signal)).toBeUndefined()
+  expect(await readGovernanceReference(gateway,{...owner,tenantId:'other'},reference,'governance-session',signal)).toBeUndefined()
+  expect(await readGovernanceReference(gateway,{...owner,projectIds:[]},reference,'governance-session',signal)).toBeUndefined()
+
  }finally{await gateway.close()}
 })
 

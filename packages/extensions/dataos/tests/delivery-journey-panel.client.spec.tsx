@@ -86,3 +86,16 @@ it('never links an invalidation to a different agreement with the same ordinal o
  expect(ui.queryByRole('button',{name:'定位验收轮次 r1'})).toBeNull()
  expect(ui.queryByRole('button',{name:'定位受影响组件 dashboard'})).toBeNull()
 })
+
+it('only offers AI references to observed current-baseline failures and their still-invalidated components',()=>{
+ const detailed:AnalysisSnapshot={...data,sessionId:'session',deliverySnapshot:{...data.deliverySnapshot!,components:[{id:'dashboard',state:'INVALIDATED',repairContext:{verificationRevision:1,reason:'Wrong month filter'}},{id:'other',state:'REHANDED_OFF',repairContext:{verificationRevision:1,reason:'Already fixed'}}]},verificationHistory:{...data.verificationHistory!,records:[{...data.verificationHistory!.records[0]!,diagnostics:{missingRows:1,unexpectedRows:1,valueMismatches:0,componentResults:[{componentId:'dashboard',status:'PASS'}],hasMoreComponents:false}}]}}
+ const onQuote=vi.fn()
+ const ui=render(<DeliveryJourney analysis={detailed} onQuote={onQuote}/>)
+ fireEvent.click(ui.getByRole('button',{name:'引用修复对象 dashboard 到 AI'}))
+ expect(onQuote).toHaveBeenCalledWith({kind:'repair',verificationRevision:1,componentId:'dashboard'})
+ fireEvent.click(ui.getByRole('button',{name:'引用验收反例 r1 到 AI'}))
+ expect(onQuote).toHaveBeenLastCalledWith({kind:'verification',verificationRevision:1})
+ expect(ui.queryByRole('button',{name:'引用修复对象 other 到 AI'})).toBeNull()
+ ui.rerender(<DeliveryJourney analysis={{...detailed,sessionId:null}} onQuote={onQuote}/>)
+ expect(ui.queryByRole('button',{name:'引用修复对象 dashboard 到 AI'})).toBeNull()
+})

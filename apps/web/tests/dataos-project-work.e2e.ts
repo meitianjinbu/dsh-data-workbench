@@ -1,6 +1,8 @@
 /** Actual Web scaffold + loaded DataOS package; synthetic data and explicitly bound test peer only. */
 import {mkdir,readFile} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
+import {brandString} from '@deepseek-ai/dsh-brand'
+import type {SessionId} from '@deepseek-ai/dsh-session'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {chromium} from 'playwright'
@@ -508,6 +510,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await checkTab.click({button:'right'})
    await page.getByRole('menuitem',{name:'浮动此证据',exact:true}).click()
    await desk.locator('[data-dockkit-float]:visible').waitFor()
+   await expect.poll(async()=>{const floating=await desk.locator('[data-dockkit-float]:visible').boundingBox(),body=await desk.boundingBox();return !!floating&&!!body&&floating.x>=body.x-2}).toBe(true)
    await capture('01w-domain-dock-float-1440')
    await desk.getByRole('button',{name:'停靠证据窗',exact:true}).click()
    await expect.poll(async()=>desk.locator('[data-dockkit-float]:visible').count()).toBe(0)
@@ -522,6 +525,32 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    expect(await desk.count()).toBe(0)
    await journey.getByText('order_dashboard',{exact:true}).waitFor()
 
+   await orderAnalysis.getByRole('button',{name:'返回工作清单',exact:true}).click()
+   await work.getByText('订单实时链路需求',{exact:true}).waitFor({timeout:20_000})
+
+   // Bind a separate native session after proving the entire unbound domain path.
+   // The counterexample belongs to the order demand, never the renewal conversation.
+   const orderSession=(await scaffold.ctx.sessionController.create({sessionId:brandString<SessionId>('session-d4421b66-252e-44c0-80ed-6e320abeba25'),cwd:scaffold.workspaceCwd})).sessionId
+   await workspace.attachSession(orderSession)
+   await scaffold.ctx.sessionController.rename({sessionId:orderSession,title:'订单验收修复协作'})
+   await gateway.bindDemandSession(bp,{demandId:'v5-order-freshness',sessionId:orderSession})
+   await work.getByRole('button',{name:'刷新工作',exact:true}).click()
+   await work.getByRole('button',{name:'查看需求调查',exact:true}).click()
+   await orderAnalysis.getByRole('button',{name:'进入 AI 协作',exact:true}).click({timeout:20_000})
+   const repairCollaboration=page.getByRole('region',{name:'AI 协作工作台'})
+   await repairCollaboration.getByText('订单实时链路需求',{exact:true}).waitFor({timeout:20_000})
+   await repairCollaboration.getByRole('button',{name:'引用修复对象 order_dashboard 到 AI',exact:true}).click({timeout:20_000})
+   const repairQuote=repairCollaboration.locator('[data-composer-quote] [data-quote-preview-text]')
+   await expect.poll(()=>repairQuote.textContent()).toContain('修复对象 · r'+verification.revision)
+   await expect.poll(()=>repairQuote.textContent()).toContain('order_dashboard')
+   expect(await repairQuote.textContent()).not.toContain('DataOSGovernanceReference')
+   expect(await repairCollaboration.getAttribute('data-dataos-collaboration-mode')).toBe('split')
+   expect(await repairCollaboration.getByText('已将治理证据加入当前 AI 会话草稿；尚未发送。',{exact:true}).count()).toBe(1)
+   await capture('01w2-governance-repair-ai-draft-1440')
+   await repairCollaboration.getByRole('button',{name:'专注 AI 执行',exact:true}).click()
+   await expect.poll(()=>repairQuote.textContent()).toContain('order_dashboard')
+   await capture('01w3-governance-repair-ai-focus-1440')
+   await repairCollaboration.getByRole('button',{name:'返回需求工作区',exact:true}).click()
    await orderAnalysis.getByRole('button',{name:'返回工作清单',exact:true}).click()
    await work.getByText('订单实时链路需求',{exact:true}).waitFor({timeout:20_000})
 

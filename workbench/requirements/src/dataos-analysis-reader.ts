@@ -1,3 +1,4 @@
+import {decodeGovernanceReference,resolveGovernanceReference} from '../../../packages/extensions/dataos/src/governance-reference.ts'
 import type {HostReviewGateway,DemandEvidenceGateway} from './domain-gateway.ts'
 import type {AssignedWork,ContractCatalog,ExecutionSnapshot,WorkListFrame,WorkSelector} from '../../../packages/extensions/dataos/src/types.ts'
 import {contractCatalogLimit,decodeContractCatalog} from '../../../packages/extensions/dataos/src/contract-catalog.ts'
@@ -88,4 +89,14 @@ export async function readAnalysisFrame(gateway:Gateway,context:unknown,selector
   if(after.hasMore||after.items.length!==1||!latest||!matches(latest)||latest.sessionId!==work.sessionId||latest.demandId!==work.demandId||latest.projectId!==work.projectId||latest.revision!==work.revision||latest.status!==work.status)return unavailable
   return {status:'available',items:[work],hasMore:false,analysis}
  }catch{return unavailable}
+}
+
+/** Resolve through the existing scoped reader, not tool-supplied authority. */
+export async function readGovernanceReference(gateway:Gateway,context:unknown,value:unknown,sessionId:string,signal:AbortSignal){
+ const reference=decodeGovernanceReference(value)
+ if(!reference||reference.sessionId!==sessionId)return undefined
+ const frame=await readAnalysisFrame(gateway,context,sessionId,signal)
+ signal.throwIfAborted()
+ if(frame.status!=='available'||frame.hasMore||frame.items.length!==1||!frame.analysis)return undefined
+ return resolveGovernanceReference(frame.items[0]!,frame.analysis,reference)
 }

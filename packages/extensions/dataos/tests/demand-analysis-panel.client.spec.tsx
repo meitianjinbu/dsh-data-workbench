@@ -120,3 +120,27 @@ it('keeps open decisions ahead of historical requests and uses a concise issue l
  expect(cards[1]?.textContent).toContain('Earlier answer · 已答复')
  expect(cards[2]?.textContent).toContain('Obsolete answer · 已失效')
 })
+
+it('revalidates a governance repair target and passes only versioned identifiers to the native draft',async()=>{
+ const hash='a'.repeat(64)
+ const assigned={...work,status:'HANDED_OFF',revision:9}
+ const value:WorkListFrame={...frame,items:[assigned],analysis:{...frame.analysis,demandStatus:'HANDED_OFF',revision:9,
+  deliverySnapshot:{demandId:'d',scope:'DEMAND_DELIVERY_SNAPSHOT',aggregateRevision:9,agreementRevision:2,agreementHash:hash,components:[{id:'dashboard',state:'INVALIDATED',repairContext:{verificationRevision:1,reason:'Private repair detail'}}],hasMore:false,authorized:false},
+  verificationHistory:{demandId:'d',scope:'DEMAND_HISTORY',records:[{revision:1,agreementHash:hash,componentStatus:'PASS',consumptionStatus:'FAIL',diagnostics:{missingRows:1,unexpectedRows:1,valueMismatches:0,componentResults:[{componentId:'dashboard',status:'PASS'}],hasMoreComponents:false}}],hasMore:false,authorized:false}}}
+ let reads=0
+ const follow=async function*(_id:string,signal:AbortSignal){
+  reads++
+  yield reads===3?{...value,analysis:{...value.analysis!,deliverySnapshot:{...value.analysis!.deliverySnapshot!,components:[{id:'dashboard',state:'REHANDED_OFF' as const}]}}}:value
+  await new Promise<void>(r=>{if(signal.aborted)r();else signal.addEventListener('abort',()=>r(),{once:true})})
+ }
+ const insert=vi.fn((_text:string,_summary:import('@deepseek-ai/dsh-client-ui-primitives/client').QuoteSummary)=>true)
+ const ui=render(<DemandAnalysisPanel work={assigned} follow={follow} onClose={vi.fn()} insertQuote={insert} primary/>)
+ fireEvent.click(await ui.findByRole('button',{name:'引用修复对象 dashboard 到 AI'}))
+ await ui.findByText('已将治理证据加入当前 AI 会话草稿；尚未发送。')
+ expect(JSON.parse(insert.mock.calls[0]![0])).toEqual({kind:'DataOSGovernanceReference',demandId:'d',projectId:'p',sessionId:'s',aggregateRevision:9,agreementRevision:2,agreementHash:hash,verificationRevision:1,componentId:'dashboard',authorized:false})
+ expect(insert.mock.calls[0]![0]).not.toContain('Private repair detail')
+ expect(insert.mock.calls[0]![1]).toMatchObject({label:'修复对象 · r1',title:'dashboard'})
+ fireEvent.click(ui.getByRole('button',{name:'引用验收反例 r1 到 AI'}))
+ await ui.findByText('调查已变化或授权不可用，未引用。请刷新后重试。')
+ expect(insert).toHaveBeenCalledTimes(1)
+})

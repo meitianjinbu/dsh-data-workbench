@@ -1,3 +1,4 @@
+import {governanceReference,type GovernanceTarget} from '../governance-reference.ts'
 import type {QuoteSummary} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { resolveFocus,type WorkFocus,type FocusContext,type WorkSection } from './focus.ts'
 import { inspectContract,record,type PortView } from './contract-view.ts'
@@ -80,4 +81,12 @@ export function analysisQuoteReference(work:import('../types.ts').AssignedWork,s
  const issue=issueId===undefined?undefined:snapshot.issues.find(i=>i.id===issueId)
  return {text,summary:{label:(issue?'问题':'需求')+' · r'+snapshot.revision,title:work.title,
   detail:'项目 '+snapshot.projectId+' · 调查版本 r'+snapshot.revision,body:issue?.question??work.title}}
+}
+
+/** User-readable draft for a version-pinned governance reference. */
+export function governanceQuoteReference(work:import('../types.ts').AssignedWork,snapshot:import('../types.ts').AnalysisSnapshot,sessionId:string,target:GovernanceTarget):WorkQuoteReference|undefined{
+ const reference=governanceReference(work,snapshot,sessionId,target)
+ if(!reference)return undefined
+ const repair=target.kind==='repair'
+ return {text:JSON.stringify(reference),summary:{label:(repair?'修复对象':'验收反例')+' · r'+reference.verificationRevision,title:repair?target.componentId:work.title,detail:'项目 '+reference.projectId+' · 基线 r'+reference.agreementRevision,body:repair?'当前待修复组件 · 验收 r'+reference.verificationRevision:'历史消费验收 · r'+reference.verificationRevision}}
 }

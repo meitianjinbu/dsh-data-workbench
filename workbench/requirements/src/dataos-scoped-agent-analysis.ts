@@ -1,9 +1,11 @@
 /** Explicit Host-only composition. The deployment supplies actual live Agent
  * instances and an ACL-enforcing connector. No implicit grants or wire registration. */
 import type {DataOSAuthority,AuthorityLease} from './dataos-authority.ts'
-import type {DomainReviewGateway} from './domain-gateway.ts'
+import {readGovernanceReference} from './dataos-analysis-reader.ts'
+import {decodeGovernanceReference} from '../../../packages/extensions/dataos/src/governance-reference.ts'
+import type {DomainReviewGateway,DemandEvidenceGateway} from './domain-gateway.ts'
 import {createRequirementAnalysisPlugin,type AnalysisConnector,type AnalysisPluginDependencies,type TrustedPrincipal} from './analysis-tool.ts'
-type Gateway=Pick<DomainReviewGateway,'resolveDemandProductPort'|'discoverDemandProducts'|'listAssignedWork'|'loadDemandState'|'getInitialIntake'|'saveIntentDraft'|'saveAgreementDraft'|'saveDomainArtifact'|'getDomainArtifact'|'reportIssueDraft'|'advanceIssue'|'requestIssueCollaboration'|'verifyIssueEvidence'>
+type Gateway=Pick<DomainReviewGateway,'resolveDemandProductPort'|'discoverDemandProducts'|'listAssignedWork'|'loadDemandState'|'getInitialIntake'|'saveIntentDraft'|'saveAgreementDraft'|'saveDomainArtifact'|'getDomainArtifact'|'reportIssueDraft'|'advanceIssue'|'requestIssueCollaboration'|'verifyIssueEvidence'>&DemandEvidenceGateway
 type Peer=Parameters<DataOSAuthority['lease']>[0]
 interface Grant {agent:object;peer:Peer;sessionId:string;pinned:AuthorityLease;revoked:AbortController}
 interface Invocation {grant:Grant;lease:AuthorityLease;principal:TrustedPrincipal;demandId:string;projectId:string}
@@ -87,6 +89,15 @@ export function createScopedAgentAnalysis<G extends Gateway>(authority:DataOSAut
    return result
   }},
   loadDemandState:read('loadDemandState'),loadInitialIntake:read('getInitialIntake'),
+  async readGovernanceReference(principal,demandId,value,signal){
+   const call=await invocation(principal,demandId,signal)
+   const reference=decodeGovernanceReference(value)
+   if(!reference||reference.demandId!==demandId||reference.projectId!==call.projectId||reference.sessionId!==call.grant.sessionId)return deny()
+   const result=await readGovernanceReference(gateway,call.lease.context,reference,call.grant.sessionId,signal)
+   await invocation(principal,demandId,signal)
+   if(!result)throw Error('REFERENCE_UNAVAILABLE')
+   return result
+  },
   discoverDemandProducts:command('discoverDemandProducts',true),resolveDemandProductPort:command('resolveDemandProductPort',true),getDomainArtifact:command('getDomainArtifact',true),
   saveIntentDraft:command('saveIntentDraft'),saveAgreementDraft:command('saveAgreementDraft'),saveDomainArtifact:command('saveDomainArtifact'),reportIssue:command('reportIssueDraft'),advanceIssue:command('advanceIssue'),requestCollaboration:command('requestIssueCollaboration'),verifyIssue:command('verifyIssueEvidence'),
  }
