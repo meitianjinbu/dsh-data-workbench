@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {StandaloneBrowserService} from '@deepseek-ai/dsh-client-ui-sidebar-browser/client'
 import { DeclaredRelations } from './DeclaredRelations.tsx'
 import { ProductPortToolView } from './ProductPortToolView.tsx'
+import {GovernanceToolView} from './GovernanceToolView.tsx'
 import { DataOSCollaborationFrame } from './CollaborationWorkspace.tsx'
 import { DemandAnalysisPanel } from './DemandAnalysisPanel.tsx'
 import { MyWork } from './MyWork.tsx'
@@ -197,6 +198,7 @@ function registerWorkspace(ctx: Context): void {
     scope.slots.inject('sidebar',()=>scope.slots.register({name:'sidebar',priority:-100,inject:()=>({selectPanel:(panel:typeof homePanel)=>{if(leaveGuard&&!leaveGuard())return;navigation.global();scope.layout.selectPanel(panel)},toggleSidebar:()=>scope.layout.toggleSidebar(),followAssignedWork,followBusinessQuestions,followProfessionalWork})},ProductNavigation))
     scope.slots.inject('shell.leading',()=>scope.slots.register({name:'shell.leading',priority:-100,inject:()=>({toggleSidebar:()=>scope.layout.toggleSidebar()})},ProductLeading))
   })
+  ctx.slots.inject('tool.call.toolview',()=>ctx.slots.register({name:'tool.call.toolview',key:'governance_reference_read'},GovernanceToolView))
   ctx.slots.inject('tool.call.toolview',()=>ctx.slots.register({
     name:'tool.call.toolview',key:'product_port_resolve',
     inject:sessionId=>({openPort:(reference:PortResultReference,view:'contract'|'relations'|'quality')=>{

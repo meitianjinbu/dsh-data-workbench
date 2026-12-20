@@ -1,4 +1,4 @@
-import {useRef,useState,type ReactNode} from 'react'
+import {useEffect,useRef,useState,type ReactNode} from 'react'
 import type {QuoteSummary} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {AssignedWork} from '../types.ts'
 import type {PropsRuntime} from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -7,6 +7,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import {DemandAnalysisPanel} from './DemandAnalysisPanel.tsx'
 import {CollaborationHeaderSession,useSessionWork,type FollowSessionWork} from './WorkScope.tsx'
 import css from './Workbench.module.css'
+import type {GovernanceReference} from '../governance-reference.ts'
+import {GovernanceEvidenceContext,matchesGovernanceWork,type GovernanceFocus} from './GovernanceEvidenceContext.ts'
 
 type Mode='domain'|'split'|'execution'
 type CarrierProps={
@@ -30,12 +32,20 @@ export function CollaborationWorkspace({sessionId,work,followAnalysis,insertQuot
  const exact=work&&sessionId&&work.sessionId===sessionId?work:undefined
  const binding=exact?JSON.stringify([exact.projectId,exact.demandId,sessionId]):undefined
  const [choice,setChoice]=useState<{binding:string;mode:Mode}>()
+ const [governance,setGovernance]=useState<GovernanceFocus&{binding:string}>()
+ const evidenceFocus=governance?.binding===binding?governance:undefined
+ useEffect(()=>{setGovernance(previous=>previous?.binding===binding?previous:undefined)},[binding])
  const live=useRef<string|undefined>(undefined)
  live.current=binding
  const pendingDecision=!!exact&&actionable(pending,sessionId)
  const preferred=choice&&choice.binding===binding?choice.mode:'domain'
  const mode:Mode=preferred==='domain'&&pendingDecision?'split':preferred
  function select(mode:Mode){if(binding&&live.current===binding)setChoice({binding,mode})}
+ const locate=(reference:GovernanceReference)=>{
+  if(!exact||!binding||live.current!==binding||!matchesGovernanceWork(exact,reference))return
+  setGovernance(previous=>({binding,reference,sequence:(previous?.sequence??0)+1}))
+  select('split')
+ }
  const quote=(text:string,summary:QuoteSummary):boolean=>{
   if(!binding||live.current!==binding)return false
   try{
@@ -58,13 +68,13 @@ export function CollaborationWorkspace({sessionId,work,followAnalysis,insertQuot
   </header>}
   <div className={exact?css.collaborationBody:css.collaborationPassthrough}>
    {exact&&<div className={css.collaborationDomain} hidden={mode==='execution'} data-dataos-domain-pane="">
-    <DemandAnalysisPanel primary contextHeader key={binding} work={exact} follow={followAnalysis} insertQuote={quote}
+    <DemandAnalysisPanel primary contextHeader key={binding} work={exact} follow={followAnalysis} insertQuote={quote} {...(evidenceFocus?{evidenceFocus}:{})}
      onClose={()=>{if(live.current===binding)returnToWork(exact)}} closeLabel="返回需求工作区"/>
    </div>}
    {/* Keep a stable key and parent so the native editor, history, tool cards,
        queued submissions and decision overlays remain owned by DSH. */}
    <div key="native" className={exact?css.collaborationExecution:css.collaborationPassthrough} data-dataos-execution-pane="" hidden={!!exact&&mode==='domain'}>
-    <CollaborationHeaderSession.Provider value={exact?.sessionId??undefined}>{children}</CollaborationHeaderSession.Provider>
+    <CollaborationHeaderSession.Provider value={exact?.sessionId??undefined}><GovernanceEvidenceContext.Provider value={exact?{work:exact,locate}:undefined}>{children}</GovernanceEvidenceContext.Provider></CollaborationHeaderSession.Provider>
    </div>
   </div>
  </section>

@@ -21,16 +21,16 @@ function EvidenceRecord({name,selected,children}:{name:string;selected:number|un
  return <article aria-label={name} ref={element} tabIndex={-1} data-selected={selected!==undefined||undefined} className={css.governanceRecord}>{children}</article>
 }
 /** Primary-workspace carrier: an evidence-led view, never an approval/command surface. */
-export function DeliveryJourney({analysis,onQuote,quoting=false}:{analysis:AnalysisSnapshot;onQuote?:(target:GovernanceTarget)=>void;quoting?:boolean}){
+export function DeliveryJourney({analysis,onQuote,quoting=false,initialFocus}:{analysis:AnalysisSnapshot;onQuote?:(target:GovernanceTarget)=>void;quoting?:boolean;initialFocus?:Omit<Target,'scope'>}){
  const journey=deliveryJourney(analysis)
  const d=analysis.deliverySnapshot,h=analysis.verificationHistory
  const unavailable=['BASELINED','HANDED_OFF','FULFILLED','CLOSED'].includes(analysis.demandStatus??'')&&!d
  const alert=journey.stages.some(s=>s.tone==='warning')
- const [expanded,setExpanded]=useState(alert)
+ const [expanded,setExpanded]=useState(alert||!!initialFocus)
  const [desk,setDesk]=useState(false)
  const scope={projectId:analysis.projectId,demandId:analysis.demandId,revision:analysis.revision}
  const scopeKey=JSON.stringify(scope)
- const [target,setTarget]=useState<Target>()
+ const [target,setTarget]=useState<Target|undefined>(()=>initialFocus?{...initialFocus,scope:scopeKey}:undefined)
  const selected=target?.scope===scopeKey?target:undefined
  const locate=(kind:EvidenceKind,id:string)=>setTarget(previous=>({kind,id,scope:scopeKey,sequence:(previous?.sequence??0)+1}))
  const highlight=(kind:EvidenceKind,id:string)=>selected?.kind===kind&&selected.id===id?selected.sequence:undefined

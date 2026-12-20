@@ -2,7 +2,8 @@ import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {Button,Tag,type QuoteSummary} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {AssignedWork,AnalysisSnapshot,ContractCatalog} from '../types.ts'
 import type {FollowSessionWork} from './WorkScope.tsx'
-import type {GovernanceTarget} from '../governance-reference.ts'
+import {resolveGovernanceReference,type GovernanceTarget} from '../governance-reference.ts'
+import type {GovernanceFocus} from './GovernanceEvidenceContext.ts'
 import {analysisQuoteReference,governanceQuoteReference} from './work-navigation.ts'
 import type {FollowDemandAnalysis} from './authorized-work-stream.ts'
 import {sameWorkBinding,sameDomainSnapshot,verifyAssignedWork} from './assigned-work.ts'
@@ -14,7 +15,7 @@ export type RenderProjectContracts=(catalog:ContractCatalog,onClose:()=>void)=>R
 const agentStatus:Readonly<Record<NonNullable<AnalysisSnapshot['execution']>['agent'],string>>={running:'AI 执行中',idle:'Agent 已授权 · 空闲','not-authorized':'当前无有效 Agent 授权',unavailable:'Agent 状态不可用'}
 const resumeStatus:Readonly<Record<NonNullable<AnalysisSnapshot['execution']>['resume'],string>>={pending:'存在待恢复事件',empty:'无待恢复事件',unavailable:'待恢复状态不可用'}
 /** No approval surface. An exact authorized snapshot is discarded on carrier loss. */
-export function DemandAnalysisPanel({work,follow,followDemand,onClose,onResume,insertQuote,resumeBusy=false,primary=false,renderContracts,closeLabel,contextHeader=false}:{work:AssignedWork;follow:FollowSessionWork;followDemand?:FollowDemandAnalysis;onClose:()=>void;onResume?:()=>void;insertQuote?:(text:string,summary:QuoteSummary)=>boolean;resumeBusy?:boolean;primary?:boolean;renderContracts?:RenderProjectContracts;closeLabel?:string;contextHeader?:boolean}){
+export function DemandAnalysisPanel({work,follow,followDemand,onClose,onResume,insertQuote,resumeBusy=false,primary=false,renderContracts,closeLabel,contextHeader=false,evidenceFocus}:{work:AssignedWork;follow:FollowSessionWork;followDemand?:FollowDemandAnalysis;onClose:()=>void;onResume?:()=>void;insertQuote?:(text:string,summary:QuoteSummary)=>boolean;resumeBusy?:boolean;primary?:boolean;renderContracts?:RenderProjectContracts;closeLabel?:string;contextHeader?:boolean;evidenceFocus?:GovernanceFocus}){
  const [state,setState]=useState<{binding:string;value:AnalysisSnapshot|null}>()
  const [refresh,setRefresh]=useState(0)
  const [studio,setStudio]=useState(false)
@@ -22,7 +23,7 @@ export function DemandAnalysisPanel({work,follow,followDemand,onClose,onResume,i
  const [quoteStatus,setQuoteStatus]=useState('')
  const quoteController=useRef<AbortController|undefined>(undefined)
  const latest=useRef<AnalysisSnapshot|undefined>(undefined)
- const binding=JSON.stringify([work.projectId,work.demandId,work.sessionId,work.revision,refresh])
+ const binding=JSON.stringify([work.projectId,work.demandId,work.sessionId,work.revision,refresh,evidenceFocus?.sequence])
  useEffect(()=>{
   setState(undefined);latest.current=undefined;setQuoteStatus('')
   if(!work.sessionId&&!followDemand){setState({binding,value:null});return}
@@ -43,6 +44,9 @@ export function DemandAnalysisPanel({work,follow,followDemand,onClose,onResume,i
   return()=>{controller.abort();quoteController.current?.abort();latest.current=undefined}
  },[binding,follow,followDemand,work])
  const current=state?.binding===binding?state.value:undefined
+ const resolvedFocus=current&&evidenceFocus?resolveGovernanceReference(work,current,evidenceFocus.reference):undefined
+ const selectedEvidence=resolvedFocus&&evidenceFocus?{kind:resolvedFocus.component?'handoff' as const:'verification' as const,id:resolvedFocus.component?.id??String(resolvedFocus.verification.revision),sequence:evidenceFocus.sequence}:undefined
+
  useEffect(()=>{if(!current)setStudio(false)},[current===undefined||current===null])
  const pendingIssues=current?.issues.filter(i=>!i.stale&&!['RESOLVED','DEFERRED','NOT_APPLICABLE'].includes(i.status)).length??0
  const pendingRequests=current?.collaboration.filter(q=>!q.stale&&q.status==='OPEN').length??0
@@ -72,7 +76,8 @@ export function DemandAnalysisPanel({work,follow,followDemand,onClose,onResume,i
   <header style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><div><h2 style={{margin:0,fontSize:18}}>{contextHeader?'需求调查':'需求分析 · '+work.title}</h2>{!contextHeader&&<small>项目 {work.projectId} / {work.demandId}</small>}</div><div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}>{onResume&&work.sessionId&&current&&<Button size="sm" variant="primary" disabled={resumeBusy||quoting} onClick={()=>{if(latest.current===current)onResume()}}>{primary?'进入 AI 协作':'返回原生协作会话'}</Button>}{primary&&renderContracts&&current?.contractCatalog?.status==='available'&&<Button size="sm" variant="outline" onClick={()=>{if(latest.current===current)setStudio(true)}}>查看可复用契约</Button>}<Button size="sm" variant="outline" disabled={quoting||resumeBusy} onClick={()=>{latest.current=undefined;setState(undefined);setRefresh(v=>v+1)}}>刷新调查</Button><Button size="sm" variant="ghost" onClick={onClose}>{closeLabel??(primary?'返回工作清单':'关闭调查')}</Button></div></header>
   {current===undefined?<p role="status">正在读取授权调查…</p>:current===null?<p role="status">当前需求调查不可用，请重新确认工作授权。</p>:<>
    <div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}><Tag tone={pendingIssues?'warning':'neutral'}>待处理问题 {pendingIssues}{current.hasMore?'（摘要）':''}</Tag><Tag tone={pendingRequests?'warning':'neutral'}>待答复 {pendingRequests}{current.hasMore?'（摘要）':''}</Tag><small>r{current.revision} · 调查快照</small></div>
-   {primary&&<DeliveryJourney key={current.demandId+':'+current.revision} analysis={current} quoting={quoting} {...(work.sessionId&&insertQuote?{onQuote:(target:GovernanceTarget)=>void quote(target)}:{})}/>}
+   {evidenceFocus&&<small role="status">{resolvedFocus?'已定位当前治理证据':'治理证据已变化或不可用，请重新调查。'}</small>}
+   {primary&&<DeliveryJourney key={current.demandId+':'+current.revision+':'+(evidenceFocus?.sequence??0)+':'+(selectedEvidence?'located':'normal')} {...(selectedEvidence?{initialFocus:selectedEvidence}:{})} analysis={current} quoting={quoting} {...(work.sessionId&&insertQuote?{onQuote:(target:GovernanceTarget)=>void quote(target)}:{})}/>}
    {current.sessionId===null&&<Tag>尚未启动 AI 执行会话</Tag>}
    {current.execution&&<div aria-label="执行状态快照" style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}><Tag tone={current.execution.agent==='not-authorized'?'warning':'neutral'}>{agentStatus[current.execution.agent]}</Tag><Tag tone={current.execution.resume==='pending'?'warning':'neutral'}>{resumeStatus[current.execution.resume]}</Tag></div>}
    <section className={primary?css.investigationBlock:undefined} aria-label="业务目标" style={{display:'grid',gap:6}}>

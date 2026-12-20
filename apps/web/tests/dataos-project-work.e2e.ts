@@ -13,6 +13,8 @@ import {createSqliteReviewGateway} from '../../../workbench/requirements/src/sql
 import {seedFixtureNativeProducts,authorizeFixtureProductMetadata} from '../../../workbench/requirements/src/fixture-native-products.mjs'
 import {nativeDocumentHash} from '../../../workbench/requirements/src/native-contracts.mjs'
 import {installDataOSAuthority} from '../../../workbench/requirements/src/dataos-host-plugin.ts'
+import {readAnalysisFrame,readGovernanceReference} from '../../../workbench/requirements/src/dataos-analysis-reader.ts'
+import {governanceReference,resolveGovernanceReference} from '../../../packages/extensions/dataos/src/governance-reference.ts'
 import {orderFormalFixture} from './dataos-order-formal-fixture.ts'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 const manifest=fileURLToPath(new URL('../../../packages/extensions/dataos/package.json',import.meta.url))
@@ -29,24 +31,49 @@ const isRecord=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='ob
 /** Adapt one recorded closed turn, not a fabricated browser data provider. The exact tool
  * receipt is obtained from the real Gateway below. The independent Headless N01 test owns
  * Agent execution evidence; this test owns display, navigation and authorization lifecycle. */
-function portHistory(text:string,args:string,result:string):string{
+function portHistory(text:string,args:string,result:string,toolName='product_port_resolve'):string{
  const rows=text.trim().split('\n').map(line=>JSON.parse(line))
  const first=rows.find(row=>row.type==='tool/call')
  if(!first)throw Error('Missing fixture tool call')
  const callId=first.data.callId
  let calls=0,results=0
  for(const row of rows){
-  if(row.type==='tool/call'&&row.data.callId===callId){row.data.name='product_port_resolve';row.data.arguments=args;calls++}
+  if(row.type==='tool/call'&&row.data.callId===callId){row.data.name=toolName;row.data.arguments=args;calls++}
   if(row.type==='assistant/message'){
-   for(const block of row.data.message.content)if(block.type==='tool-call'&&block.id===callId){block.name='product_port_resolve';block.arguments=args}
+   for(const block of row.data.message.content)if(block.type==='tool-call'&&block.id===callId){block.name=toolName;block.arguments=args}
    for(const part of row.data.stream??[]){
-    if(part.type==='tool-call-chunks'&&part.id===callId){part.name='product_port_resolve';part.args=[args];part.dt=[0]}
-    if(part.type==='chunk'&&part.chunk?.type==='block-end'&&part.chunk.block?.id===callId){part.chunk.block.name='product_port_resolve';part.chunk.block.arguments=args}
+    if(part.type==='tool-call-chunks'&&part.id===callId){part.name=toolName;part.args=[args];part.dt=[0]}
+    if(part.type==='chunk'&&part.chunk?.type==='block-end'&&part.chunk.block?.id===callId){part.chunk.block.name=toolName;part.chunk.block.arguments=args}
    }
   }
   if(row.type==='tool/result')for(const block of row.data.message.content)if(block.type==='tool-result'&&block.toolCallId===callId){block.content=[{type:'text',text:result}];block.isError=false;results++}
  }
  if(calls!==1||results!==1)throw Error('Invalid seed rewrite')
+ return rows.map(row=>JSON.stringify(row)).join('\n')+'\n'
+}
+
+/** Preserve a recorded native tool turn's event structure, but label all
+ * synthetic visible prose as a display fixture. Only the SQLite-backed receipt
+ * supplied above is evidence; neither rewritten prompt nor reply is execution. */
+function governanceHistory(text:string,args:string,result:string):string{
+ const rows=portHistory(text,args,result,'governance_reference_read').trim().split('\n').map(line=>JSON.parse(line))
+ const prompt='请查看订单验收的修复证据（展示测试）'
+ const reasoning='展示测试：核对已存证的治理回执。'
+ const response='已展示只读回执，未执行修复。'
+ const replacePrompt=(message:{content?:Array<{type:string;text?:string}>})=>{
+  for(const block of message.content??[])if(block.type==='text'&&block.text?.startsWith('Use the bash tool to run exactly:'))block.text=prompt
+ }
+ for(const row of rows){
+  if(row.type==='user/message')replacePrompt(row.data)
+  if(row.type==='agent/inbox/spliced')for(const message of row.data.inserted??[])replacePrompt(message)
+  if(row.type==='assistant/message'){
+   for(const block of row.data.message.content)if(block.type==='reasoning'||block.type==='text')block.text=block.type==='reasoning'?reasoning:response
+   for(const part of row.data.stream??[]){
+    if(part.type==='reasoning-chunks'||part.type==='text-chunks'){part.texts=[part.type==='reasoning-chunks'?reasoning:response];part.dt=[]}
+    if(part.type==='chunk'&&part.chunk?.type==='block-end'&&(part.chunk.block?.type==='reasoning'||part.chunk.block?.type==='text'))part.chunk.block.text=part.chunk.block.type==='reasoning'?reasoning:response
+   }
+  }
+ }
  return rows.map(row=>JSON.stringify(row)).join('\n')+'\n'
 }
 
@@ -818,6 +845,72 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     await page.setViewportSize({width,height})
     await capture('04-relations-'+width)
    }
+   // Independent, real SQLite-backed receipt fixture. A closed native history
+   // tests the registered tool rendering slot; it is not a claim that the LLM
+   // executed this call. The exact receipt is cross-checked by the real scoped
+   // reader immediately after native Session binding, before any browser opens.
+   const receiptDemand='v5-order-governance-receipt'
+   const receiptFormal=orderFormalFixture(bp.tenantId,receiptDemand)
+   const receiptCommand=(suffix:string)=>({demandId:receiptDemand,commandId:'receipt-'+suffix,idempotencyKey:'receipt-'+suffix})
+   await gateway.submitDemand(business,{...receiptCommand('submit'),projectId:'second-project',title:'订单治理证据回执',intake:{message:'订单时效治理回执',sourceRefs:[],attachments:[]}})
+   await gateway.advanceDemand(bp,{...receiptCommand('claim'),expectedRevision:1,next:'ANALYZING'})
+   const receiptIntent=await gateway.saveIntentDraft(bp,{...receiptCommand('intent'),expectedRevision:2,intent:{goal:'监控订单数据到达时效',consumptionRequirements:[{scenario:'实时经营看板'}]}})
+   let receiptRevision=3
+   for(const artifact of receiptFormal.documents)await gateway.saveDomainArtifact(bp,{...receiptCommand('artifact-'+artifact.kind),expectedRevision:receiptRevision++,kind:artifact.kind,document:artifact.document})
+   await gateway.saveAgreementDraft(bp,{...receiptCommand('draft'),expectedRevision:receiptRevision++,intentRevision:1,intentHash:receiptIntent.contentHash,components:receiptFormal.components,formalAgreement:receiptFormal.agreement})
+   await gateway.advanceDemand(bp,{...receiptCommand('review'),expectedRevision:receiptRevision++,next:'READY_FOR_REVIEW'})
+   const receiptReady=await gateway.prepareAgreementBaseline(bp,{demandId:receiptDemand,draftRevision:1})
+   const receiptBaseline=await gateway.baselineAgreement(bp,{...receiptCommand('baseline'),expectedRevision:receiptRevision++,draftRevision:1,subjectHash:receiptReady.subjectHash})
+   for(const componentId of ['order_metric','order_dashboard','order_lag_alert'])await gateway.handoffComponent(bp,{...receiptCommand('handoff-'+componentId),expectedRevision:receiptRevision++,agreementHash:receiptBaseline.contentHash,componentId})
+   const receiptCheck=await gateway.recordConsumptionVerification(bp,{...receiptCommand('verify'),expectedRevision:receiptRevision++,agreementHash:receiptBaseline.contentHash})
+   await gateway.invalidateComponents(bp,{...receiptCommand('invalidate'),expectedRevision:receiptRevision++,agreementHash:receiptBaseline.contentHash,verificationRevision:receiptCheck.revision})
+   const receiptSignal=new AbortController().signal
+   const actual=await readAnalysisFrame(gateway,bp,{projectId:'second-project',demandId:receiptDemand},receiptSignal)
+   if(actual.status!=='available'||!actual.analysis||!actual.items[0]||actual.items[0].sessionId!==null)throw Error('Missing unbound receipt evidence')
+   const plannedSession='session-e4421b66-252e-44c0-80ed-6e320abeba25'
+   const projectedWork={...actual.items[0],sessionId:plannedSession}
+   const projectedAnalysis={...actual.analysis,sessionId:plannedSession}
+   const ref=governanceReference(projectedWork,projectedAnalysis,plannedSession,{kind:'repair',verificationRevision:receiptCheck.revision,componentId:'order_dashboard'})
+   if(!ref)throw Error('Missing exact fixture reference')
+   const projectedReceipt=resolveGovernanceReference(projectedWork,projectedAnalysis,ref)
+   if(!projectedReceipt)throw Error('Missing persisted fixture receipt')
+   const receiptHistory=governanceHistory(await readFile(fileURLToPath(new URL('../../../snapshots/web/fresh-round-trip/session.v3.jsonl',import.meta.url)),'utf8'),JSON.stringify({demandId:receiptDemand,referenceJson:JSON.stringify(ref)}),JSON.stringify(projectedReceipt))
+   const receiptCallId=receiptHistory.trim().split('\n').map(line=>JSON.parse(line)).find(row=>row.type==='tool/call'&&row.data.name==='governance_reference_read')?.data.callId
+   if(typeof receiptCallId!=='string'||!/^[A-Za-z0-9_-]+$/.test(receiptCallId))throw Error('Invalid receipt call identity')
+   const receiptSession=await seedSession(scaffold,receiptHistory,plannedSession)
+   await workspace.attachSession(receiptSession)
+   await scaffold.ctx.sessionController.rename({sessionId:receiptSession,title:'治理证据回执测试'})
+   await gateway.bindDemandSession(bp,{demandId:receiptDemand,sessionId:receiptSession})
+   expect(await readGovernanceReference(gateway,bp,ref,receiptSession,receiptSignal)).toEqual(projectedReceipt)
+   const savedMux=muxPeer,savedPage=pagePeer
+   const receiptPage=await newEnglishPage(browser)
+   try{
+    await receiptPage.context().addCookies([{name:fixtureCookie,value:fixtureMarker,url:new URL(scaffold.baseUrl).origin,httpOnly:true,sameSite:'Strict'}])
+    await receiptPage.setViewportSize({width:1440,height:900})
+    await receiptPage.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
+    const receiptRoster=receiptPage.getByRole('region',{name:'项目工作空间'})
+    const receiptWork=receiptRoster.getByRole('article').filter({has:receiptPage.getByText('订单治理证据回执',{exact:true})})
+    await receiptWork.getByRole('button',{name:'查看需求调查',exact:true}).click({timeout:30_000})
+    await receiptRoster.getByRole('button',{name:'进入 AI 协作',exact:true}).click({timeout:20_000})
+    const receiptCollaboration=receiptPage.getByRole('region',{name:'AI 协作工作台'})
+    await receiptCollaboration.getByRole('button',{name:'专注 AI 执行',exact:true}).click()
+    const call=receiptPage.locator('[data-chat-call-id="'+receiptCallId+'"]')
+    await call.waitFor({state:'attached',timeout:30_000})
+    await expandOwningTurnProcess(receiptPage,call)
+    const receiptCard=call.getByRole('region',{name:'治理证据回执'})
+    await receiptCard.getByRole('button',{name:'定位当前治理证据'}).waitFor({timeout:20_000})
+    await receiptCard.scrollIntoViewIfNeeded()
+    expect(await receiptCard.getByText('组件通过 · 消费未通过',{exact:true}).count()).toBe(1)
+    expect(await receiptCard.textContent()).not.toContain('DataOSGovernanceReference')
+    const evidenceDir=process.env.DATAOS_WEB_EVIDENCE_DIR
+    if(evidenceDir)await receiptPage.screenshot({path:join(evidenceDir,'06-governance-native-receipt-1440.png')})
+    await receiptCard.getByRole('button',{name:'定位当前治理证据'}).click()
+    await receiptCollaboration.getByText('已定位当前治理证据',{exact:true}).waitFor({timeout:20_000})
+    expect(await receiptCollaboration.getAttribute('data-dataos-collaboration-mode')).toBe('split')
+    const located=receiptCollaboration.getByRole('article',{name:'组件 order_dashboard',exact:true})
+    await expect.poll(()=>located.evaluate(el=>el===el.ownerDocument.activeElement)).toBe(true)
+    if(evidenceDir)await receiptPage.screenshot({path:join(evidenceDir,'06a-governance-receipt-focus-1440.png')})
+   }finally{await receiptPage.context().close();muxPeer=savedMux;pagePeer=savedPage}
    expect(muxPeer).toBeDefined()
    if(!muxPeer)throw Error('No authenticated fixture mux peer')
    expect(authority.lease(muxPeer)).toBeDefined()
