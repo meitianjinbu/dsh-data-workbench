@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest'
-import {initialToolOpen,investigationQuote,makeToolFocus,verifiedSuggestion,analysisQuote} from '../src/client/work-navigation.ts'
+import {initialToolOpen,investigationQuote,makeToolFocus,verifiedSuggestion,analysisQuote,publishedQuoteReference} from '../src/client/work-navigation.ts'
 import type {PortView} from '../src/client/contract-view.ts'
 const address='dsh-resource://dataos-port/d1/sales/orders/v1/'+'a'.repeat(64)+'/out/'+'b'.repeat(64)
 const baseHash='c'.repeat(64),scope={sessionId:'s1',address,baseHash}
@@ -35,6 +35,8 @@ describe('authorized work presentation navigation',()=>{
   expect(JSON.parse(quote)).toEqual({kind:'DataOSPublishedReference',address,contractId:'c',contractVersion:'1',baseHash,fieldPointer:'/schema/0/properties/0'})
   expect(quote).not.toContain('sensitive definition')
   expect(quote).not.toContain('secret')
+  expect(publishedQuoteReference(address,view,'/schema/0/properties/0')).toEqual({text:quote,summary:{label:'字段 · v1',title:'Orders / out',detail:'契约 c · v1',body:'orders / amount'}})
+  expect(publishedQuoteReference(address,view,'/wrong')).toBeUndefined()
   expect(investigationQuote(address,view,'/wrong')).toBeUndefined()
   expect(investigationQuote(address.replace('/out/','/other/'),view)).toBeUndefined()
  })

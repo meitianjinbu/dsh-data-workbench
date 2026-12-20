@@ -23,7 +23,7 @@ import { createAuthorizedWorkFollower,createBusinessQuestionFollower,createAutho
 import type { PortResultReference } from './port-result-reference.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { initialToolOpen,investigationQuote,makeToolFocus,verifiedSuggestion,type FocusNavigationParams } from './work-navigation.ts'
+import { initialToolOpen,publishedQuoteReference,makeToolFocus,verifiedSuggestion,type FocusNavigationParams } from './work-navigation.ts'
 import type { CandidateRequest, CandidateResult, PortRequest, CandidateRevisionResult, SaveCandidateRequest, SaveCandidateResult, CandidateRecoveryRequest, CandidateRecoveryResult, CandidateListRequest, CandidateListResult } from '../types.ts'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { parsePortAddress } from './address.ts'
@@ -93,9 +93,9 @@ function PortBody({ useTabInfo, useResource, sessionId, inputActions, validate, 
   const initialSuggestion=initialToolOpen(tab.navigation.params,focusContext,view.contract,tab.navigation.revision,tab.visible)
   function quoteForAI(pointer?:string):boolean {
     if(!tab.visible||tab.signal.aborted||!matchesWorkDemand(work,sessionId,demandId))return false
-    const quote=investigationQuote(address,view,pointer)
+    const quote=publishedQuoteReference(address,view,pointer)
     if(!quote)return false
-    try{return inputActions.insertQuote(quote)}catch{return false}
+    try{return inputActions.insertQuote(quote.text,quote.summary)}catch{return false}
   }
   return <ContractWorkspace tabVisible={tab.visible} {...(initialSuggestion===undefined?{}:{initialSuggestion})} {...(focusSuggestion===undefined?{}:{focusSuggestion})} {...(matchesWorkDemand(work,sessionId,port.demandId)?{quoteForAI}:{})} workScope={<WorkScopeLine work={work} sessionId={sessionId} demandId={port.demandId}/>} listCandidates={signal=>listCandidates({port,baseHash:view.contractRef.contentHash},signal)} workspaceTools={{openRelations:placement=>liveAction(()=>{if(placement==='float'){sidebar.openResourceIn(sessionId,address,{kind:relationsKind,destination:'float'});return}sidebar.openResourceIn(sessionId,address,{kind:relationsKind,paneId:panel.id,preferNewPane:true})}),openBrowser:url=>liveAction(()=>tab.actions.openTab('browser',{preferNewPane:true,params:{url}})),...(!panel.isFloating?{presentation:{fullscreen:presentation.fullscreen,toggle:()=>liveAction(()=>{if(presentation.fullscreen)sidebar.exitFullscreen();else sidebar.enterFullscreen()})}}:{})}} {...(navigationField === undefined ? {} : { navigationField })} navigationRevision={tab.navigation.revision} key={JSON.stringify([sessionId,address,verified.view.contractRef.contentHash])} view={view} port={port} revision={signal => revision(port, signal)} save={save} recover={(id, signal) => recover({ port, id, baseHash: view.contractRef.contentHash }, signal)} validate={(documentJson, signal) => validate({ port, baseHash: view.contractRef.contentHash, documentJson }, signal)} />
 }
@@ -155,7 +155,7 @@ function registerWorkspace(ctx: Context): void {
    const work=useSessionWork(tab.visible?sessionId:undefined,followSessionWork)
    if(!tab.visible||tab.signal.aborted)return null
    if(!work)return <p role="status">当前会话工作归属不可用。</p>
-   return <div style={{height:'100%',overflow:'auto',padding:8,boxSizing:'border-box'}}><DemandAnalysisPanel key={JSON.stringify([work.projectId,work.demandId,sessionId])} work={work} follow={followAnalysis} onClose={()=>tab.actions.close()} insertQuote={text=>{if(tab.signal.aborted||!tab.visible)return false;try{return inputActions.insertQuote(text)}catch{return false}}}/></div>
+   return <div style={{height:'100%',overflow:'auto',padding:8,boxSizing:'border-box'}}><DemandAnalysisPanel key={JSON.stringify([work.projectId,work.demandId,sessionId])} work={work} follow={followAnalysis} onClose={()=>tab.actions.close()} insertQuote={(text,summary)=>{if(tab.signal.aborted||!tab.visible)return false;try{return inputActions.insertQuote(text,summary)}catch{return false}}}/></div>
   }
   ctx.effect(()=>ctx.slots.inject('sidebar.right.pane.tab',()=>ctx.slots.register({name:'sidebar.right.pane.tab',key:analysisId},AnalysisBody)),'dataos: native demand analysis body')
   ctx.inject(['layout','uiWorkspace','uiSession.sessionStatus','slots'],(scope:Context)=>{

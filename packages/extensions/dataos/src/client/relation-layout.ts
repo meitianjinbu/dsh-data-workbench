@@ -3,7 +3,8 @@ import ELK from 'elkjs/lib/elk.bundled.js'
 import type {RelationGraph} from './declared-graph-slice.ts'
 export type RelationDirection='RIGHT'|'DOWN'
 export type RelationPositions=Record<string,{x:number;y:number}>
-export const relationNodeWidth=216,relationNodeHeight=76
+import {relationNodeWidth,relationNodeHeight} from './relation-geometry.ts'
+export {relationNodeWidth,relationNodeHeight} from './relation-geometry.ts'
 /** Use measured canvas room, not window width; explicit user choice wins. */
 export function preferredRelationDirection(width:number,manual?:RelationDirection):RelationDirection{
  return manual??(Number.isFinite(width)&&width>0&&width<560?'DOWN':'RIGHT')

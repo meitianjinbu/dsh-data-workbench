@@ -2,6 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react'
 import {ReactFlow,Background,Controls,MiniMap,Handle,Position,type Node,type Edge,type NodeProps,type ReactFlowInstance} from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import {layoutDeclaredGraph,relationNodeWidth,relationNodeHeight,preferredRelationDirection,type RelationDirection,type RelationPositions} from './relation-layout.ts'
+import {relationFocusViewport} from './relation-geometry.ts'
 import {Button,Tag} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {declaredTrace,declaredTraceSlice,type RelationGraph} from './declared-graph-slice.ts'
 import type {RelationNode} from './relation-projection.ts'
@@ -45,6 +46,7 @@ export function RelationCanvas({graph,canLocate,onLocate,workspace=false,profess
  const positions=settled?.positions
  const layoutState=settled?.failed?'failed':positions?'ready':'running'
  const [minimap,setMinimap]=useState(false)
+ const [reading,setReading]=useState(false)
  const instance=useRef<ReactFlowInstance<CanvasNode,Edge>|null>(null)
  const trace=useMemo(()=>declaredTrace(graph,current?.id),[graph,current?.id])
  const nodes:CanvasNode[]=useMemo(()=>initial(activeGraph,direction).map(node=>({...node,position:positions?.[node.id]??node.position,selected:node.id===current?.id,data:{...node.data,highlighted:!current||trace.nodes.has(node.id)}})),[activeGraph,direction,positions,current,trace])
@@ -59,19 +61,24 @@ export function RelationCanvas({graph,canLocate,onLocate,workspace=false,profess
   )
   return()=>{live=false}
  },[activeGraph,direction,retry])
+ const focusViewport=useMemo(()=>reading&&current&&positions?relationFocusViewport(positions,current.id,canvasSize.width,canvasSize.height):undefined,[reading,current,positions,canvasSize.width,canvasSize.height])
  useEffect(()=>{
   if(!positions)return
-  const frame=requestAnimationFrame(()=>{void instance.current?.fitView({padding:.18,duration:0})})
+  const frame=requestAnimationFrame(()=>{
+   if(focusViewport){void instance.current?.setCenter(focusViewport.x,focusViewport.y,{zoom:focusViewport.zoom,duration:0});return}
+   void instance.current?.fitView({padding:.18,duration:0})
+  })
   return()=>cancelAnimationFrame(frame)
- },[positions,canvasSize.width,canvasSize.height])
+ },[positions,canvasSize.width,canvasSize.height,focusViewport])
  const controls=<div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}>
     <Button size="sm" variant="outline" aria-pressed={direction==='DOWN'} onClick={()=>setManualDirection(direction==='RIGHT'?'DOWN':'RIGHT')}>{direction==='RIGHT'?'纵向布局':'横向布局'}</Button>
     {manualDirection!==undefined&&<Button size="sm" variant="ghost" onClick={()=>setManualDirection(undefined)}>自动布局方向</Button>}
     {layoutState==='failed'&&<Button size="sm" variant="outline" onClick={()=>setRetry(v=>v+1)}>重试自动布局</Button>}
-    <Button size="sm" variant="ghost" onClick={()=>void instance.current?.fitView({padding:.18,duration:180})}>适应画布</Button>
+    <Button size="sm" variant="ghost" onClick={()=>{setReading(false);void instance.current?.fitView({padding:.18,duration:0})}}>适应画布</Button>
+    <Button size="sm" variant="outline" disabled={!current||!positions||!canvasSize.width||!canvasSize.height} aria-pressed={!!focusViewport} onClick={()=>{if(current&&positions){const target=relationFocusViewport(positions,current.id,canvasSize.width,canvasSize.height);if(target){setReading(true);void instance.current?.setCenter(target.x,target.y,{zoom:target.zoom,duration:0})}}}}>阅读选中对象</Button>
     <Button size="sm" variant="ghost" aria-pressed={minimap} onClick={()=>setMinimap(v=>!v)}>缩略图</Button>
     <Button size="sm" variant="outline" disabled={!current} aria-pressed={!!current&&traceOnly} onClick={()=>setTraceOnly(v=>!v)}>{traceOnly&&current?'显示全部声明':'仅当前声明路径'}</Button>
-    <Button size="sm" variant="ghost" disabled={!current} onClick={()=>{setSelected(undefined);setTraceOnly(false)}}>清除选择</Button>
+    <Button size="sm" variant="ghost" disabled={!current} onClick={()=>{setSelected(undefined);setTraceOnly(false);setReading(false)}}>清除选择</Button>
     <small role="status">{layoutState==='running'?'正在计算布局':layoutState==='failed'?'布局不可用，保留原布局':professional?'交付关系 · 非运行血缘':'声明关系 · 非运行血缘'}</small>
    </div>
  const pointer=current?.pointer
@@ -84,14 +91,15 @@ export function RelationCanvas({graph,canLocate,onLocate,workspace=false,profess
   const observer=new ResizeObserver(measure);observer.observe(host)
   return()=>observer.disconnect()
  },[])
- return <section aria-label={professional?'交付关系画布':'声明关系画布'} data-dataos-relation-direction={direction} style={{display:'flex',flexDirection:'column',gap:8,minWidth:0,...(professional?{height:'100%',minHeight:0,overflow:'hidden'}:workspace?{flex:'1 0 auto',minHeight:'min-content'}:{})}}>
+ return <section aria-label={professional?'交付关系画布':'声明关系画布'} data-dataos-relation-direction={direction} data-dataos-relation-viewport={focusViewport?'object':'overview'} style={{display:'flex',flexDirection:'column',gap:8,minWidth:0,...(professional?{height:'100%',minHeight:0,overflow:'hidden'}:workspace?{flex:'1 0 auto',minHeight:'min-content'}:{})}}>
    {(!workspace||professional)&&controls}
    <div ref={canvasHost} style={{...(professional?{flex:'1 1 0',minHeight:180}:workspace?{flex:'1 0 280px',minHeight:280}:{height:460,minHeight:300}),width:'100%',minWidth:0,border:'1px solid var(--dsw-alias-border-l2)',borderRadius:10,overflow:'hidden'}}>
-    <ReactFlow<CanvasNode,Edge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} onInit={flow=>{instance.current=flow}} onNodeClick={(_,node)=>setSelected(node.id)} onSelectionChange={({nodes:selection})=>{if(selection.length===1)setSelected(selection[0]?.id)}} onPaneClick={()=>{setSelected(undefined);setTraceOnly(false)}} nodesDraggable={false} nodesConnectable={false} elementsSelectable multiSelectionKeyCode={null} deleteKeyCode={null} fitView minZoom={.15} maxZoom={2} proOptions={{hideAttribution:false}}>
+    <ReactFlow<CanvasNode,Edge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} onInit={flow=>{instance.current=flow}} onNodeClick={(_,node)=>setSelected(node.id)} onSelectionChange={({nodes:selection})=>{if(selection.length===1)setSelected(selection[0]?.id)}} onPaneClick={()=>{setSelected(undefined);setTraceOnly(false);setReading(false)}} nodesDraggable={false} nodesConnectable={false} elementsSelectable multiSelectionKeyCode={null} deleteKeyCode={null} fitView minZoom={.15} maxZoom={2} proOptions={{hideAttribution:false}}>
      <Background/><Controls showInteractive={false}/>{minimap&&<MiniMap pannable zoomable/>}
     </ReactFlow>
    </div>
    {workspace&&!professional&&controls}
+   {focusViewport&&<small>对象阅读 · 拖动画布探索关系，或适应画布查看全图</small>}
    {current&&<div style={{display:'grid',gap:5,overflowWrap:'anywhere'}}><div><Tag>{names[current.kind]}</Tag></div><strong>{current.label}</strong><small>{professional?'当前交付路径':'当前声明路径'}：{trace.nodes.size} 个对象 · {trace.edges.size} 条关系。{professional?'依赖声明不代表访问权限或运行血缘。':'实际消费影响尚无证据。'}</small>{pointer!==undefined&&<><code>{pointer}</code><div><Button size="sm" variant="primary" disabled={!canLocate(pointer)} onClick={()=>{if(canLocate(pointer))onLocate(pointer)}}>{professional?'定位交付对象':'定位契约字段'}</Button></div></>}</div>}
  </section>
 }

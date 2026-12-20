@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react'
+import {createContext,useContext,useEffect,useState} from 'react'
 import {Button,Tag} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {PropsRuntime} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -31,8 +31,11 @@ export function useSessionWork(sessionId:string|undefined,follow:FollowSessionWo
  },[sessionId,follow])
  return state?.sessionId===sessionId?state?.work:undefined
 }
+/** Exact Session whose outer collaboration carrier already owns work navigation. */
+export const CollaborationHeaderSession=createContext<string|undefined>(undefined)
 export function WorkHeader({sessionId,followSessionWork,openAnalysis,returnToWork}:PropsRuntime<'conversation.session.header.actions'>&{followSessionWork:FollowSessionWork;openAnalysis?:(sessionId:PropsRuntime<'conversation.session.header.actions'>['sessionId'])=>void;returnToWork?:(work:AssignedWork)=>void}){
- const work=useSessionWork(sessionId,followSessionWork)
+ const carrierSession=useContext(CollaborationHeaderSession)
+ const work=useSessionWork(carrierSession===sessionId?undefined:sessionId,followSessionWork)
  if(!work)return null
  return <span style={{display:'inline-flex',alignItems:'center',gap:6}}><span title={'项目 '+work.projectId+' / '+work.title+' / 需求 '+work.demandId} aria-label={'当前项目 '+work.projectId+'，工作 '+work.title} style={{display:'inline-flex',minWidth:0,maxWidth:180,overflow:'hidden',whiteSpace:'nowrap',textOverflow:'ellipsis'}}><Tag tone="info">项目 {work.projectId}</Tag></span>{returnToWork&&<Button size="sm" variant="ghost" aria-label="返回需求工作区" onClick={()=>returnToWork(work)}>返回需求</Button>}{openAnalysis&&<Button size="sm" variant="ghost" onClick={()=>openAnalysis(sessionId)}>需求调查</Button>}</span>
 }

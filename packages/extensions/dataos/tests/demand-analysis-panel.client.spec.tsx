@@ -35,12 +35,14 @@ it('reauthorizes an exact selected issue before inserting a draft reference; ref
   yield value satisfies WorkListFrame
   await new Promise<void>(r=>{if(signal.aborted)r();else signal.addEventListener('abort',()=>r(),{once:true})})
  }
- const insert=vi.fn((_text:string)=>true)
+ const insert=vi.fn((_text:string,_summary?:import('@deepseek-ai/dsh-client-ui-primitives/client').QuoteSummary)=>true)
  const ui=render(<DemandAnalysisPanel work={work} follow={follow} onClose={vi.fn()} insertQuote={insert}/>)
  await ui.findByText('Monthly review')
  fireEvent.click(ui.getByRole('button',{name:'引用此问题到 AI 会话'}))
  await ui.findByText('已将调查引用加入当前 AI 会话草稿；尚未发送。')
  expect(JSON.parse(insert.mock.calls[0]![0] as string)).toMatchObject({kind:'DataOSAnalysisReference',issueId:'scope',aggregateRevision:4,authorized:false})
+ expect(insert.mock.calls[0]![0]).not.toContain('Which grain?')
+ expect(insert.mock.calls[0]![1]).toEqual({label:'问题 · r4',title:'Renewal',detail:'项目 p · 调查版本 r4',body:'Which grain?'})
  fireEvent.click(ui.getByRole('button',{name:'引用需求到 AI 会话'}))
  await ui.findByText('调查已变化或授权不可用，未引用。请刷新后重试。')
  expect(insert).toHaveBeenCalledTimes(1)
@@ -79,4 +81,26 @@ it('opens a project-scoped contract carrier independently of Session, and withdr
  fireEvent.click(ui.getByRole('button',{name:'查看可复用契约'}))
  await act(async()=>lost())
  expect(ui.queryByRole('region',{name:'project contract'})).toBeNull()
+})
+
+
+it('keeps counterevidence and its version visible as decision context; links collaboration to the exact issue without granting actions',async()=>{
+ const value:WorkListFrame={...frame,analysis:{...frame.analysis,issues:[
+  {id:'resolved',question:'Previous question?',status:'RESOLVED',stale:true,evidence:[{evidenceId:'e0',sourceId:'old',revision:1,outcome:'PASS'}],hasMoreEvidence:false},
+  ...frame.analysis.issues,
+  {id:'other',question:'Other question?',status:'OPEN',stale:false,evidence:[],hasMoreEvidence:false}
+ ]}}
+ const follow=async function*(_id:string,signal:AbortSignal){yield value;await new Promise<void>(r=>{if(signal.aborted)r();else signal.addEventListener('abort',()=>r(),{once:true})})}
+ const ui=render(<DemandAnalysisPanel work={work} follow={follow} onClose={vi.fn()} insertQuote={vi.fn()} primary/>)
+ await ui.findByRole('article',{name:'Which grain?'})
+ const target=ui.getByRole('article',{name:'Which grain?'})
+ const historical=ui.getByRole('article',{name:'Previous question?'})
+ expect(target.textContent).toContain('反例 1')
+ expect(target.textContent).toContain('contracts')
+ expect(target.textContent).toContain('r1')
+ expect(historical.textContent).toContain('已失效')
+ expect(historical.querySelector('button')).toBeNull()
+ expect(ui.getByRole('region',{name:'待解决问题与证据'}).querySelector('article')).toBe(target)
+ fireEvent.click(ui.getByRole('button',{name:'定位问题：Which grain?'}))
+ expect(document.activeElement).toBe(target)
 })

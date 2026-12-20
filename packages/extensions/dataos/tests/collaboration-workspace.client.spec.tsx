@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import {afterEach,it,expect,vi} from 'vitest'
 import {act,cleanup,fireEvent,render} from '@testing-library/react'
+import {useContext} from 'react'
+import {CollaborationHeaderSession} from '../src/client/WorkScope.tsx'
 import {CollaborationWorkspace} from '../src/client/CollaborationWorkspace.tsx'
 import type {AssignedWork,WorkListFrame} from '../src/types.ts'
 afterEach(cleanup)
@@ -18,10 +20,12 @@ it('makes exact authorized work primary; quote opens the resident execution pane
  fireEvent.click(ui.getByRole('button',{name:'引用此问题到 AI 会话'}))
  await ui.findByText('已将调查引用加入当前 AI 会话草稿；尚未发送。')
  expect(insert).toHaveBeenCalledTimes(1)
+ expect(insert).toHaveBeenCalledWith(expect.stringContaining('DataOSAnalysisReference'),expect.objectContaining({label:'问题 · r4',body:'Which grain?'}))
  expect(carrier.dataset.dataosCollaborationMode).toBe('split')
  expect(native.closest('[data-dataos-execution-pane]')?.hasAttribute('hidden')).toBe(false)
  fireEvent.click(ui.getByRole('button',{name:'专注 AI 执行'}))
  expect(carrier.dataset.dataosCollaborationMode).toBe('execution')
+ expect(ui.getByRole('button',{name:'返回需求工作区'})).toBeTruthy()
  fireEvent.click(ui.getByRole('button',{name:'调查工作台'}))
  expect(ui.getByLabelText('Native draft')).toBe(native)
  expect(native.value).toBe('keep this')
@@ -55,4 +59,15 @@ it('a current actionable native request reveals execution even when investigatio
  expect(ui.getByRole('button',{name:'调查工作台'}).hasAttribute('disabled')).toBe(true)
  ui.rerender(<CollaborationWorkspace {...props} pending={{sessionId:'other',key:'approval',answerable:true}}><textarea aria-label="Native draft"/></CollaborationWorkspace>)
  expect(ui.getByLabelText('AI 协作工作台').dataset.dataosCollaborationMode).toBe('domain')
+})
+
+
+it('shares the exact Session with resident header navigation and clears it on loss of work',async()=>{
+ const Child=()=>{const session=useContext(CollaborationHeaderSession);return <div data-testid="header-owner">{session??'native'}</div>}
+ const props={sessionId:'s',followAnalysis:follow,insertQuote:vi.fn(()=>true),returnToWork:vi.fn()}
+ const ui=render(<CollaborationWorkspace {...props} work={work}><Child/></CollaborationWorkspace>)
+ await ui.findByText('Monthly review')
+ expect(ui.getByTestId('header-owner').textContent).toBe('s')
+ ui.rerender(<CollaborationWorkspace {...props} work={undefined}><Child/></CollaborationWorkspace>)
+ expect(ui.getByTestId('header-owner').textContent).toBe('native')
 })

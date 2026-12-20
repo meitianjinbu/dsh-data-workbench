@@ -1,3 +1,4 @@
+import type {QuoteSummary} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { resolveFocus,type WorkFocus,type FocusContext,type WorkSection } from './focus.ts'
 import { inspectContract,record,type PortView } from './contract-view.ts'
 import { parsePortAddress } from './address.ts'
@@ -45,4 +46,38 @@ export function analysisQuote(work:import('../types.ts').AssignedWork,snapshot:i
  if(!work.sessionId||work.sessionId!==sessionId||snapshot.sessionId!==sessionId||work.demandId!==snapshot.demandId||work.projectId!==snapshot.projectId||snapshot.revision<work.revision||snapshot.authorized!==false)return undefined
  if(issueId!==undefined&&!snapshot.issues.some(issue=>issue.id===issueId&&!issue.stale))return undefined
  return JSON.stringify({kind:'DataOSAnalysisReference',demandId:snapshot.demandId,projectId:snapshot.projectId,sessionId,aggregateRevision:snapshot.revision,...(issueId===undefined?{}:{issueId}),authorized:false})
+}
+
+
+/** The summary belongs to the user's selected draft, never to the model-visible reference or authorization. */
+export interface WorkQuoteReference {text:string;summary:QuoteSummary}
+
+/** Produce a readable preview from the same verified published object used by the exact reference.
+ * @param address - Current published resource address.
+ * @param view - Verified published port view.
+ * @param pointer - Optional exact published field.
+ * @returns Draft reference and local presentation, or no reference for an invalid target.
+ */
+export function publishedQuoteReference(address:string,view:PortView,pointer?:string):WorkQuoteReference|undefined{
+ const text=investigationQuote(address,view,pointer)
+ if(!text)return undefined
+ const field=pointer===undefined?undefined:inspectContract(view.contract).fields.find(f=>f.pointer===pointer)
+ const version='v'+view.contractRef.version
+ return {text,summary:{label:(field?'字段':'契约')+' · '+version,title:view.productName+' / '+view.port.id,
+  detail:'契约 '+view.contractRef.id+' · '+version,body:field?field.object+' / '+field.name:view.productName}}
+}
+
+/** Produce a readable preview only from the freshly authorized investigation snapshot.
+ * @param work - Exact work assignment.
+ * @param snapshot - Current investigation version.
+ * @param sessionId - Exact native Session.
+ * @param issueId - Optional selected current issue.
+ * @returns Draft reference and local presentation; no reference for an unrelated or stale target.
+ */
+export function analysisQuoteReference(work:import('../types.ts').AssignedWork,snapshot:import('../types.ts').AnalysisSnapshot,sessionId:string,issueId?:string):WorkQuoteReference|undefined{
+ const text=analysisQuote(work,snapshot,sessionId,issueId)
+ if(!text)return undefined
+ const issue=issueId===undefined?undefined:snapshot.issues.find(i=>i.id===issueId)
+ return {text,summary:{label:(issue?'问题':'需求')+' · r'+snapshot.revision,title:work.title,
+  detail:'项目 '+snapshot.projectId+' · 调查版本 r'+snapshot.revision,body:issue?.question??work.title}}
 }

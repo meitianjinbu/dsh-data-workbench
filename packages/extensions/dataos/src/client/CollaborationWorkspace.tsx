@@ -1,10 +1,11 @@
 import {useRef,useState,type ReactNode} from 'react'
+import type {QuoteSummary} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {AssignedWork} from '../types.ts'
 import type {PropsRuntime} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import {DemandAnalysisPanel} from './DemandAnalysisPanel.tsx'
-import {useSessionWork,type FollowSessionWork} from './WorkScope.tsx'
+import {CollaborationHeaderSession,useSessionWork,type FollowSessionWork} from './WorkScope.tsx'
 import css from './Workbench.module.css'
 
 type Mode='domain'|'split'|'execution'
@@ -12,7 +13,7 @@ type CarrierProps={
  sessionId:string|undefined
  work:AssignedWork|undefined
  followAnalysis:FollowSessionWork
- insertQuote:(text:string)=>boolean
+ insertQuote:(text:string,summary:QuoteSummary)=>boolean
  returnToWork:(work:AssignedWork)=>void
  pending?:unknown
  children:ReactNode
@@ -35,10 +36,10 @@ export function CollaborationWorkspace({sessionId,work,followAnalysis,insertQuot
  const preferred=choice&&choice.binding===binding?choice.mode:'domain'
  const mode:Mode=preferred==='domain'&&pendingDecision?'split':preferred
  function select(mode:Mode){if(binding&&live.current===binding)setChoice({binding,mode})}
- const quote=(text:string):boolean=>{
+ const quote=(text:string,summary:QuoteSummary):boolean=>{
   if(!binding||live.current!==binding)return false
   try{
-   if(!insertQuote(text))return false
+   if(!insertQuote(text,summary))return false
    select('split')
    return true
   }catch{return false}
@@ -52,6 +53,7 @@ export function CollaborationWorkspace({sessionId,work,followAnalysis,insertQuot
     <button type="button" aria-pressed={mode==='split'} onClick={()=>select('split')}>协同执行</button>
     <button type="button" aria-pressed={mode==='execution'} onClick={()=>select('execution')}>专注 AI 执行</button>
    </div>
+   {mode==='execution'&&<button type="button" className={css.collaborationReturn} onClick={()=>{if(live.current===binding)returnToWork(exact)}}>返回需求工作区</button>}
    {pendingDecision&&<span className={css.collaborationDecision} role="status">有待处理的原生请求</span>}
   </header>}
   <div className={exact?css.collaborationBody:css.collaborationPassthrough}>
@@ -62,7 +64,7 @@ export function CollaborationWorkspace({sessionId,work,followAnalysis,insertQuot
    {/* Keep a stable key and parent so the native editor, history, tool cards,
        queued submissions and decision overlays remain owned by DSH. */}
    <div key="native" className={exact?css.collaborationExecution:css.collaborationPassthrough} data-dataos-execution-pane="" hidden={!!exact&&mode==='domain'}>
-    {children}
+    <CollaborationHeaderSession.Provider value={exact?.sessionId??undefined}>{children}</CollaborationHeaderSession.Provider>
    </div>
   </div>
  </section>
@@ -76,5 +78,5 @@ export function DataOSCollaborationFrame({sessionId,useSessionStatus,inputAction
  const work=useSessionWork(sessionId,followSessionWork)
  const pending=useSessionStatus(s=>sessionId===undefined?undefined:s.get(sessionId)?.pendingInteraction)
  return <CollaborationWorkspace sessionId={sessionId} work={work} followAnalysis={followAnalysis} pending={pending}
-  insertQuote={text=>inputActions?.insertQuote(text)??false} returnToWork={returnToWork}>{children}</CollaborationWorkspace>
+  insertQuote={(text,summary)=>inputActions?.insertQuote(text,summary)??false} returnToWork={returnToWork}>{children}</CollaborationWorkspace>
 }
