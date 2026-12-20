@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {StandaloneBrowserService} from '@deepseek-ai/dsh-client-ui-sidebar-browser/client'
 import { DeclaredRelations } from './DeclaredRelations.tsx'
 import { ProductPortToolView } from './ProductPortToolView.tsx'
+import { DataOSCollaborationFrame } from './CollaborationWorkspace.tsx'
 import { DemandAnalysisPanel } from './DemandAnalysisPanel.tsx'
 import { MyWork } from './MyWork.tsx'
 import { ProductNavigation,ProductLeading,homePanel,projectsPanel,focusPanel } from './ProductNavigation.tsx'
@@ -181,6 +182,7 @@ function registerWorkspace(ctx: Context): void {
       const origin=navigation.closeFocus()
       scope.layout.selectPanel(origin==='projects'?projectsPanel:homePanel)
     }
+    scope.slots.inject('conversation.workspace.frame',()=>scope.slots.register({name:'conversation.workspace.frame',id:'dataos-collaboration-workspace',inject:()=>({followSessionWork,followAnalysis,returnToWork:(work:AssignedWork)=>showFocus(work)})},DataOSCollaborationFrame))
     scope.slots.inject('conversation.session.header.actions',()=>scope.slots.register({name:'conversation.session.header.actions',id:'dataos-work-scope',order:10,inject:()=>({followSessionWork,returnToWork:(work:AssignedWork)=>showFocus(work),openAnalysis:(sessionId:PropsRuntime<'conversation.session.header.actions'>['sessionId'])=>{scope.sidebarRight.openTabIn(sessionId,analysisKind)}})},WorkHeader))
     const enterImmersive=()=>scope.layout.focusMainPanel?.(homePanel)
     const workProps=()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),followAssignedWork,followAnalysis,followDemandAnalysis,followBusinessQuestions,followProfessionalWork,submitBusinessAnswer,navigation,renderContracts,openPlatform,enterImmersive})

@@ -602,37 +602,48 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await analysisHome.getByText('月度客户续约业务目标',{exact:true}).waitFor()
    expect(await page.locator('[data-conversation-scroll]:visible').count()).toBe(0)
    await resumeAnalysis.click()
-   // Native settled Turns fold their process by default. Exercise the same
-   // disclosure path as the shipped seeded-history/tool-details E2Es; never
-   // bypass the native history with an injected card or synthetic locator.
-   await page.locator('[data-conversation-scroll]').waitFor({state:'visible',timeout:30_000})
-   // The native conversation is an explicit collaboration mode, not the only work route.
-   await page.getByRole('button',{name:'返回需求工作区',exact:true}).click({timeout:20_000})
+   // This is the actual Session main shell, not a second demo surface.
+   const collaboration=page.getByRole('region',{name:'AI 协作工作台'})
+   await collaboration.waitFor({timeout:30_000})
+   await collaboration.getByText('月度客户续约业务目标',{exact:true}).waitFor({timeout:20_000})
+   expect(await collaboration.getAttribute('data-dataos-collaboration-mode')).toBe('domain')
+   expect(await collaboration.locator('[data-conversation-scroll]:visible').count()).toBe(0)
+   expect(await page.locator('[data-conversation-scroll]').count()).toBe(1)
+   await capture('01d-native-demand-analysis-session')
+   await collaboration.getByRole('button',{name:'返回需求工作区',exact:true}).click()
    await analysisHome.getByText('月度客户续约业务目标',{exact:true}).waitFor({timeout:20_000})
    expect(await work.getByText('订单实时链路需求',{exact:true}).count()).toBe(0)
    expect(await page.locator('[data-conversation-scroll]:visible').count()).toBe(0)
    await capture('01f-ai-return-work-1440')
    await resumeAnalysis.click()
-   await page.locator('[data-conversation-scroll]').waitFor({state:'visible',timeout:30_000})
-   await page.getByRole('button',{name:'需求调查',exact:true}).click()
-   const analysisTab=page.getByRole('region',{name:'需求分析工作区'})
+   const analysisTab=collaboration.getByRole('region',{name:'需求分析工作区'})
    await analysisTab.getByText('客户与合同统计粒度如何对齐？',{exact:true}).waitFor({timeout:20_000})
    await analysisTab.getByText('Agent 状态不可用',{exact:true}).waitFor()
    await analysisTab.getByText('无待恢复事件',{exact:true}).waitFor()
-   // Visible in DOM is insufficient during DockKit's opening transition.
-   // Verify the panel occupies usable viewport area before recording evidence.
-   await expect.poll(async()=>{
-    const rect=await analysisTab.boundingBox(),viewport=page.viewportSize()
-    if(!rect||!viewport)return 0
-    return Math.max(0,Math.min(rect.x+rect.width,viewport.width)-Math.max(rect.x,0))
-   },{timeout:20_000}).toBeGreaterThanOrEqual(240)
    const issueQuote=analysisTab.getByRole('button',{name:'引用此问题到 AI 会话'})
-   await issueQuote.scrollIntoViewIfNeeded()
-   await page.screenshot({animations:'disabled',...(process.env.DATAOS_WEB_EVIDENCE_DIR?{path:join(process.env.DATAOS_WEB_EVIDENCE_DIR,'01d-native-demand-analysis-session.png')}:{})})
    await issueQuote.click()
    await analysisTab.getByText('已将调查引用加入当前 AI 会话草稿；尚未发送。',{exact:true}).waitFor({timeout:20_000})
+   await collaboration.locator('[data-conversation-scroll]').waitFor({state:'visible'})
+   expect(await collaboration.getAttribute('data-dataos-collaboration-mode')).toBe('split')
+   await collaboration.locator('[data-composer-quote]').waitFor({state:'visible',timeout:20_000})
+   const domainPane=collaboration.locator('[data-dataos-domain-pane]')
+   const executionPane=collaboration.locator('[data-dataos-execution-pane]')
+   await expect.poll(async()=>{const d=await domainPane.boundingBox(),e=await executionPane.boundingBox();return !!d&&!!e&&d.width>e.width&&d.x+d.width<=e.x+2},{timeout:20_000}).toBe(true)
    await capture('01e-native-demand-analysis-quoted')
-   await analysisTab.getByRole('button',{name:'关闭调查',exact:true}).click()
+   const baselineViewport=page.viewportSize()
+   try{
+    await page.setViewportSize({width:1280,height:900})
+    await expect.poll(async()=>{const d=await domainPane.boundingBox(),e=await executionPane.boundingBox();return !!d&&!!e&&d.width>300&&e.width>=315&&e.x+e.width<=1282},{timeout:20_000}).toBe(true)
+    await capture('01e2-collaboration-split-1280')
+   }finally{if(baselineViewport)await page.setViewportSize(baselineViewport)}
+   await collaboration.getByRole('button',{name:'调查工作台',exact:true}).click()
+   expect(await collaboration.locator('[data-conversation-scroll]:visible').count()).toBe(0)
+   await collaboration.getByRole('button',{name:'专注 AI 执行',exact:true}).click()
+   expect(await collaboration.getAttribute('data-dataos-collaboration-mode')).toBe('execution')
+   await collaboration.locator('[data-composer-quote]').waitFor({state:'visible',timeout:20_000})
+   await capture('01e3-collaboration-execution-1440')
+   // Native settled Turns fold their process by default. Exercise the actual
+   // native disclosure path, with the same resident draft and original tools.
    const recordedCall=page.locator('[data-chat-call-id="'+recordedCallId+'"]')
    await recordedCall.waitFor({state:'attached',timeout:30_000})
    await expandOwningTurnProcess(page,recordedCall)

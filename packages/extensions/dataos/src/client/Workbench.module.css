@@ -212,3 +212,26 @@
 .obligationLink:focus-visible{outline:2px solid #315cd5;outline-offset:2px}
 .inputCard[data-obligation-focus=true]{border-color:#315cd5;background:#f4f7ff}
 .inputCard[data-obligation-focus=true]>summary{color:#2445a0;font-weight:650}
+
+/* Session collaboration: a DataOS-owned carrier in the main shell, not a
+ * second transcript. Actual DSH execution remains a resident professional tool. */
+.collaborationPassthrough{display:contents}
+.collaborationWorkspace{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;background:#f5f7fa;color:#182337;box-sizing:border-box;container-type:inline-size}
+.collaborationToolbar{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px 16px;flex-wrap:wrap;padding:12px 20px;background:#fff;border-bottom:1px solid #e1e7ef}
+.collaborationIdentity{display:flex;flex-direction:column;gap:2px;min-width:0}
+.collaborationIdentity>span{font-size:12px;color:#68788e}
+.collaborationIdentity>strong{font-size:16px;overflow-wrap:anywhere}
+.collaborationModes{display:flex;align-items:center;gap:3px;padding:3px;background:#edf1f7;border:1px solid #e1e7ef;border-radius:8px;flex-wrap:wrap}
+.collaborationModes>button{border:0;border-radius:6px;background:transparent;color:#52647e;cursor:pointer;padding:7px 12px;font:inherit;font-size:13px;white-space:nowrap}
+.collaborationModes>button[aria-pressed="true"]{background:#fff;color:#315cd5;box-shadow:0 1px 3px #16243d16;font-weight:600}
+.collaborationModes>button:disabled{opacity:.55;cursor:not-allowed}
+.collaborationDecision{font-size:12px;color:#946200}
+.collaborationBody{flex:1;min-height:0;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);overflow:hidden}
+.collaborationWorkspace[data-dataos-collaboration-mode="split"] .collaborationBody{grid-template-columns:minmax(0,1.45fr) minmax(320px,1fr)}
+.collaborationDomain{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:18px;container-type:inline-size}
+.collaborationDomain .investigation{max-width:1420px;margin-inline:auto}
+.collaborationExecution{min-width:0;min-height:0;overflow:hidden;background:var(--dsw-alias-bg-l1,#fff);border-inline-start:1px solid #e1e7ef}
+.collaborationDomain[hidden],.collaborationExecution[hidden]{display:none!important}
+.collaborationWorkspace[data-dataos-collaboration-mode="execution"] .collaborationExecution{border-inline-start:0}
+@container (max-width:720px){.collaborationWorkspace .collaborationToolbar{padding:10px 12px}.collaborationWorkspace[data-dataos-collaboration-mode="split"] .collaborationBody{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(210px,43%) minmax(0,1fr)}.collaborationWorkspace[data-dataos-collaboration-mode="split"] .collaborationExecution{border-inline-start:0;border-block-start:1px solid #e1e7ef}}
+@container (max-width:690px){.collaborationDomain .investigationGrid{grid-template-columns:minmax(0,1fr);gap:12px}.collaborationDomain .investigation{padding:14px!important}.collaborationDomain .investigationBlock{padding:12px}}

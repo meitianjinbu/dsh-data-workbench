@@ -233,6 +233,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       scope: 'session'
       owner: { view?: string }
     }
+    /** Optional main-shell presentation layer; the owner retains the native conversation subtree. */
+    'conversation.workspace.frame': { kind: 'hoc'; scope: 'session-maybe' }
     /** Resident navigation container, including when no Session is selected. */
     'conversation.header': { kind: 'single'; scope: 'session-maybe' }
     /** Strict per-Session title, actions, and View navigation. */
@@ -741,7 +743,7 @@ export interface HeroBrandMarkOwnerProps {
 /** Full props of the resident optional-Session Conversation shell. */
 export type ConversationSlotProps =
   PropsRuntime<'main.conversation'>
-  & PropsRenderSlots<'conversation.header'>
+  & PropsRenderSlots<'conversation.header' | 'conversation.workspace.frame'>
   & PropsRenderFactories
 
 /** Inputs shared by main and embedded Conversation content occurrences. */

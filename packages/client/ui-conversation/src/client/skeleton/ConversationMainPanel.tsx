@@ -34,7 +34,7 @@ export function ConversationMainPanel(props: ConversationSlotProps) {
     || (shellPhase === 'blank' && (openState === 'open' || summaryBlank === true))
   const phase = settling ? 'settling' : hero ? 'hero' : 'active'
 
-  return (
+  return renderSlot('conversation.workspace.frame', {}, { children: (
     <div className={css.root} data-phase={phase}>
       {renderSlot('conversation.header', {})}
       {renderFactorySlot('conversation.content', {
@@ -46,5 +46,5 @@ export function ConversationMainPanel(props: ConversationSlotProps) {
         slots: CONTENT_SLOTS,
       })}
     </div>
-  )
+  ) })
 }

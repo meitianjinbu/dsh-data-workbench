@@ -1,0 +1,58 @@
+// @vitest-environment jsdom
+import {afterEach,it,expect,vi} from 'vitest'
+import {act,cleanup,fireEvent,render} from '@testing-library/react'
+import {CollaborationWorkspace} from '../src/client/CollaborationWorkspace.tsx'
+import type {AssignedWork,WorkListFrame} from '../src/types.ts'
+afterEach(cleanup)
+const work:AssignedWork={demandId:'d',projectId:'p',sessionId:'s',revision:4,status:'ANALYZING',title:'Renewal'}
+const frame:WorkListFrame={status:'available',items:[work],hasMore:false,analysis:{demandId:'d',projectId:'p',sessionId:'s',revision:4,intent:{goal:'Monthly review',revision:1,scenarios:['Dashboard']},issues:[{id:'scope',question:'Which grain?',status:'OPEN',stale:false,evidence:[],hasMoreEvidence:false}],collaboration:[],hasMore:false,authorized:false}}
+const follow=async function*(_id:string,signal:AbortSignal){yield frame;await new Promise<void>(resolve=>{if(signal.aborted)resolve();else signal.addEventListener('abort',()=>resolve(),{once:true})})}
+it('makes exact authorized work primary; quote opens the resident execution pane without sending or remounting',async()=>{
+ const insert=vi.fn(()=>true),exit=vi.fn()
+ const ui=render(<CollaborationWorkspace sessionId="s" work={work} followAnalysis={follow} insertQuote={insert} returnToWork={exit}><textarea aria-label="Native draft" defaultValue="keep this"/></CollaborationWorkspace>)
+ await ui.findByText('Monthly review')
+ const carrier=ui.getByLabelText('AI 协作工作台')
+ const native=ui.getByLabelText('Native draft') as HTMLTextAreaElement
+ expect(carrier.dataset.dataosCollaborationMode).toBe('domain')
+ expect(native.closest('[data-dataos-execution-pane]')?.hasAttribute('hidden')).toBe(true)
+ fireEvent.click(ui.getByRole('button',{name:'引用此问题到 AI 会话'}))
+ await ui.findByText('已将调查引用加入当前 AI 会话草稿；尚未发送。')
+ expect(insert).toHaveBeenCalledTimes(1)
+ expect(carrier.dataset.dataosCollaborationMode).toBe('split')
+ expect(native.closest('[data-dataos-execution-pane]')?.hasAttribute('hidden')).toBe(false)
+ fireEvent.click(ui.getByRole('button',{name:'专注 AI 执行'}))
+ expect(carrier.dataset.dataosCollaborationMode).toBe('execution')
+ fireEvent.click(ui.getByRole('button',{name:'调查工作台'}))
+ expect(ui.getByLabelText('Native draft')).toBe(native)
+ expect(native.value).toBe('keep this')
+ fireEvent.click(ui.getByRole('button',{name:'返回需求工作区'}))
+ expect(exit).toHaveBeenCalledWith(work)
+})
+it('does not leak domain data into unrelated or revoked sessions; preserves the native child',async()=>{
+ const insert=vi.fn(()=>true)
+ const native=<textarea aria-label="Native draft"/>
+ const props={followAnalysis:follow,insertQuote:insert,returnToWork:vi.fn()}
+ const ui=render(<CollaborationWorkspace {...props} sessionId="s" work={work}>{native}</CollaborationWorkspace>)
+ await ui.findByText('Monthly review')
+ const original=ui.getByLabelText('Native draft')
+ ui.rerender(<CollaborationWorkspace {...props} sessionId="other" work={work}>{native}</CollaborationWorkspace>)
+ expect(ui.queryByLabelText('AI 协作工作台')).toBeNull()
+ expect(ui.queryByText('Monthly review')).toBeNull()
+ expect(ui.getByLabelText('Native draft')).toBe(original)
+ expect(original.closest('[data-dataos-execution-pane]')?.hasAttribute('hidden')).toBe(false)
+ ui.rerender(<CollaborationWorkspace {...props} sessionId="s" work={work}>{native}</CollaborationWorkspace>)
+ await ui.findByText('Monthly review')
+ await act(async()=>ui.rerender(<CollaborationWorkspace {...props} sessionId="s" work={undefined}>{native}</CollaborationWorkspace>))
+ expect(ui.queryByText('Monthly review')).toBeNull()
+ expect(insert).not.toHaveBeenCalled()
+})
+it('a current actionable native request reveals execution even when investigation was selected',async()=>{
+ const props={sessionId:'s',work,followAnalysis:follow,insertQuote:vi.fn(()=>true),returnToWork:vi.fn()}
+ const ui=render(<CollaborationWorkspace {...props}><textarea aria-label="Native draft"/></CollaborationWorkspace>)
+ await ui.findByText('Monthly review')
+ ui.rerender(<CollaborationWorkspace {...props} pending={{sessionId:'s',key:'approval',answerable:true}}><textarea aria-label="Native draft"/></CollaborationWorkspace>)
+ expect(ui.getByLabelText('AI 协作工作台').dataset.dataosCollaborationMode).toBe('split')
+ expect(ui.getByRole('button',{name:'调查工作台'}).hasAttribute('disabled')).toBe(true)
+ ui.rerender(<CollaborationWorkspace {...props} pending={{sessionId:'other',key:'approval',answerable:true}}><textarea aria-label="Native draft"/></CollaborationWorkspace>)
+ expect(ui.getByLabelText('AI 协作工作台').dataset.dataosCollaborationMode).toBe('domain')
+})
