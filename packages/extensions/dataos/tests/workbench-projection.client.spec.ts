@@ -1,5 +1,6 @@
 import {describe,expect,it} from 'vitest'
 import {workbenchAudience,projectDirectory,workInProject,workTarget,resolveWorkTarget,exactFocusWork} from '../src/client/workbench-projection.ts'
+import {executionAttention,resumableExecutionRows} from '../src/client/execution-attention.ts'
 import type {AssignedWork,WorkListFrame} from '../src/types.ts'
 const row:AssignedWork={projectId:'sales',demandId:'renewal',sessionId:'s1',title:'续约率',revision:2,status:'ANALYZING'}
 const other:AssignedWork={...row,projectId:'logistics',sessionId:'s2',demandId:'orders',title:'订单实时链路'}
@@ -34,6 +35,21 @@ describe('DataOS workbench projection: UX-D03/04 and AUD-A01/02/04',()=>{
   expect(exactFocusWork({status:'available',items:[row],hasMore:true},target)).toBeUndefined()
   expect(exactFocusWork({status:'available',items:[row],hasMore:false},target)).toEqual(row)
   expect(exactFocusWork({status:'available',items:[other],hasMore:false},target)).toBeUndefined()
+ })
+ it('allows an explicitly bound blank Session to resume without surfacing idle blank Sessions as attention items',()=>{
+  const native=[
+   {id:'s1',displayTitle:'blank bound',blank:true,running:false,updatedAt:4},
+   {id:'s2',displayTitle:'recent',blank:false,running:false,updatedAt:3},
+   {id:'archived',displayTitle:'archived',blank:false,running:true,updatedAt:2},
+   {id:'unbound',displayTitle:'blank unbound',blank:true,running:false,updatedAt:1},
+  ]
+  const archived=new Set(['archived'])
+  const eligible=resumableExecutionRows(native,archived)
+  expect(eligible.map(item=>item.id)).toEqual(['s1','s2','unbound'])
+  expect(executionAttention(native,new Map(),archived).map(item=>item.id)).toEqual(['s2'])
+  // Availability is not visibility or authority: the domain roster still owns entry.
+  expect(resolveWorkTarget(frame,{...workTarget(row),sessionId:'unbound'})).toBeUndefined()
+  expect(resolveWorkTarget(frame,workTarget(row))?.sessionId).toBe('s1')
  })
  it('groups actual authorized project references, never selects a default project',()=>{
   expect(projectDirectory(frame)).toEqual([{projectId:'logistics',workCount:1},{projectId:'sales',workCount:1}])

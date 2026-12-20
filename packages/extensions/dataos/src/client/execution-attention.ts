@@ -8,11 +8,16 @@ export interface ExecutionStatus{
 }
 export type AttentionRow<Id extends string> = ExecutionRow<Id>&{attention:Attention}
 const priority:Record<Attention,number>={decision:0,failed:1,running:2,unread:3,recent:4}
+/** Native catalog membership and archive state determine resumability. A blank
+ * idle Session has no attention item, but may be bound to an authorized Demand.
+ * This function establishes availability only, never domain authorization. */
+export function resumableExecutionRows<Id extends string>(rows:readonly ExecutionRow<Id>[],archived:ReadonlySet<Id>):ExecutionRow<Id>[]{
+ return rows.filter(row=>!archived.has(row.id))
+}
 export function executionAttention<Id extends string>(
  rows:readonly ExecutionRow<Id>[],status:ReadonlyMap<Id,ExecutionStatus>,archived:ReadonlySet<Id>
 ):AttentionRow<Id>[]{
- return rows.flatMap(row=>{
-   if(archived.has(row.id))return []
+ return resumableExecutionRows(rows,archived).flatMap(row=>{
    const state=status.get(row.id)
    const running=state?.running??row.running
    const attention:Attention=state?.pendingInteraction?'decision':state?.completionUnread&&state.completionFailed?'failed':running?'running':state?.completionUnread?'unread':'recent'

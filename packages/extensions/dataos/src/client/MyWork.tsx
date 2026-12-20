@@ -10,7 +10,7 @@ import {AssignedWorkPanel,type FollowAssignedWork} from './AssignedWorkPanel.tsx
 import type {FollowSessionWork} from './WorkScope.tsx'
 import {BusinessQuestionPanel,useBusinessQuestions,type SubmitBusinessAnswer} from './BusinessQuestionPanel.tsx'
 import type {BusinessQuestionFollower,FollowDemandAnalysis,ProfessionalWorkFollower} from './authorized-work-stream.ts'
-import {attentionPresentation,executionAttention} from './execution-attention.ts'
+import {attentionPresentation,executionAttention,resumableExecutionRows} from './execution-attention.ts'
 import type {AssignedWork} from '../types.ts'
 import type {WorkbenchNavigation} from './workbench-navigation.ts'
 import type {RenderProjectContracts} from './DemandAnalysisPanel.tsx'
@@ -29,7 +29,10 @@ export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,f
  const sessions=useSessions(s=>s)
  const workspaces=useWorkspaces(s=>s)
  const statuses=useSessionStatus(s=>s)
- const rows=useMemo(()=>executionAttention(sessions.ids.flatMap(id=>{const row=sessions.byId[id];return row?[row]:[]}),statuses,new Set(workspaces.archivedSessionIds)),[sessions,statuses,workspaces.archivedSessionIds])
+ const catalog=useMemo(()=>sessions.ids.flatMap(id=>{const row=sessions.byId[id];return row?[row]:[]}),[sessions])
+ const archived=useMemo(()=>new Set(workspaces.archivedSessionIds),[workspaces.archivedSessionIds])
+ const resumable=useMemo(()=>resumableExecutionRows(catalog,archived),[catalog,archived])
+ const rows=useMemo(()=>executionAttention(catalog,statuses,archived),[catalog,statuses,archived])
  const ready=sessions.phase==='ready'&&workspaces.phase==='ready'
  const business=inbox.seen||inbox.state.status==='available'
  const professional=useProfessionalWork(followProfessionalWork,view==='home'&&!inbox.seen&&inbox.state.status==='unavailable')
@@ -46,7 +49,7 @@ export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,f
     business?<div className={css.panel}><BusinessQuestionPanel inbox={inbox} submit={submitBusinessAnswer}/></div>:
     professionalVisible?<ProfessionalWork work={professional} onImmersiveChange={setProfessionalFocus} {...(openPlatform?{openPlatform}:{})}/>: 
     view==='focus'&&!focusTarget?<div className={css.panel}><p role="status">未选择授权需求。</p><Button onClick={closeFocus}>返回工作清单</Button></div>:
-    <AssignedWorkPanel {...(renderContracts?{renderContracts}:{})} key={view+':'+intent.revision} view={view==='projects'?'projects':'home'} {...(focusTarget===undefined?{}:{focusTarget})} {...(closeFocus===undefined?{}:{onCloseFocus:closeFocus})} {...(openInvestigation===undefined?{}:{onOpenInvestigation:openInvestigation})} {...(initialProject===undefined?{}:{initialProject})} follow={selectedFollow} followAnalysis={followAnalysis} {...(followDemandAnalysis?{followDemandAnalysis}:{})} attentionOrder={ready?rows.map(row=>row.id):[]} sessionAvailable={id=>ready&&rows.some(row=>row.id===id)} attention={id=>{const row=rows.find(row=>row.id===id);return ready&&row?attentionPresentation(row.id,row.attention,statuses.get(row.id)):undefined}} openSession={id=>{const row=rows.find(row=>row.id===id);if(row)openSession(row.id)}}/>}
+    <AssignedWorkPanel {...(renderContracts?{renderContracts}:{})} key={view+':'+intent.revision} view={view==='projects'?'projects':'home'} {...(focusTarget===undefined?{}:{focusTarget})} {...(closeFocus===undefined?{}:{onCloseFocus:closeFocus})} {...(openInvestigation===undefined?{}:{onOpenInvestigation:openInvestigation})} {...(initialProject===undefined?{}:{initialProject})} follow={selectedFollow} followAnalysis={followAnalysis} {...(followDemandAnalysis?{followDemandAnalysis}:{})} attentionOrder={ready?rows.map(row=>row.id):[]} sessionAvailable={id=>ready&&resumable.some(row=>row.id===id)} attention={id=>{const row=rows.find(row=>row.id===id);return ready&&row?attentionPresentation(row.id,row.attention,statuses.get(row.id)):undefined}} openSession={id=>{const row=resumable.find(row=>row.id===id);if(ready&&row)openSession(row.id)}}/>}
   </div>
  </main>
 }

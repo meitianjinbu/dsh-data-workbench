@@ -534,8 +534,12 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await workspace.attachSession(orderSession)
    await scaffold.ctx.sessionController.rename({sessionId:orderSession,title:'订单验收修复协作'})
    await gateway.bindDemandSession(bp,{demandId:'v5-order-freshness',sessionId:orderSession})
+   expect(await gateway.listAssignedWork(bp)).toMatchObject({status:'available',items:expect.arrayContaining([expect.objectContaining({demandId:'v5-order-freshness',projectId:'second-project',sessionId:orderSession})])})
    await work.getByRole('button',{name:'刷新工作',exact:true}).click()
-   await work.getByRole('button',{name:'查看需求调查',exact:true}).click()
+   const boundOrder=work.getByRole('article').filter({has:page.getByText('订单实时链路需求',{exact:true})})
+   // The native Session remains blank; no historical attention item is required.
+   await boundOrder.getByRole('button',{name:'继续工作',exact:true}).waitFor({timeout:20_000})
+   await boundOrder.getByRole('button',{name:'查看需求调查',exact:true}).click()
    await orderAnalysis.getByRole('button',{name:'进入 AI 协作',exact:true}).click({timeout:20_000})
    const repairCollaboration=page.getByRole('region',{name:'AI 协作工作台'})
    await repairCollaboration.getByText('订单实时链路需求',{exact:true}).waitFor({timeout:20_000})
