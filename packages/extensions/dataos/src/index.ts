@@ -2,7 +2,7 @@
 import {setTimeout as delay} from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService, type TypertResource } from '@deepseek-ai/dsh-typert-protocol'
-import type { PortFrame, PortRequest, DataOSRemoteAuthority, CandidateRequest, CandidateResult, SaveCandidateRequest, SaveCandidateResult, CandidateRevisionResult, CandidateRecoveryRequest, CandidateRecoveryResult, CandidateListRequest, CandidateListResult, WorkListRequest, WorkListFrame, BusinessQuestionListRequest, BusinessQuestionFrame, BusinessAnswerRequest, BusinessAnswerResult, ProfessionalWorkRequest, ProfessionalWorkFrame } from './types.ts'
+import type { PortFrame, PortRequest, DataOSRemoteAuthority, CandidateRequest, CandidateResult, SaveCandidateRequest, SaveCandidateResult, CandidateRevisionResult, CandidateRecoveryRequest, CandidateRecoveryResult, CandidateListRequest, CandidateListResult, WorkListRequest, WorkListFrame, WorkSelector, BusinessQuestionListRequest, BusinessQuestionFrame, BusinessAnswerRequest, BusinessAnswerResult, ProfessionalWorkRequest, ProfessionalWorkFrame } from './types.ts'
 export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -129,24 +129,27 @@ export default class DataOSRemote extends TypertRemoteService {
     }catch{return unavailable}
   }
 
-  /** Assigned project roster stays live only for the current trusted authorization generation.
-   * This is a snapshot plus invalidation, not a continuously updated demand event subscription. */
+  /** Assigned, exact-demand and exact-Session work metadata are re-observed within
+   * the trusted authorization generation. Full analysis remains a scoped snapshot. */
   @Remote({mode:'stream'})
   async *followAssignedWork(request:WorkListRequest,signal:AbortSignal):AsyncIterable<WorkListFrame>{
     const unavailable:WorkListFrame={status:'unavailable'}
     const peer=this.ctx.invocation?.peer
     const validId=(value:unknown,max:number)=>typeof value==='string'&&value.trim().length>0&&value.length<=max
-    if(!peer||!request||!(request.scope==='assigned'||((request.scope==='session'||request.scope==='analysis')&&validId(request.sessionId,256))||(request.scope==='demand-analysis'&&validId(request.projectId,512)&&validId(request.demandId,512)))){yield unavailable;return}
+    if(!peer||!request||!(request.scope==='assigned'||((request.scope==='session'||request.scope==='analysis')&&validId(request.sessionId,256))||((request.scope==='demand'||request.scope==='demand-analysis')&&validId(request.projectId,512)&&validId(request.demandId,512)))){yield unavailable;return}
     const authority=this.ctx.dataosAuthority
     const lease=authority.lease(peer)
-    if(!lease||!authority.listAssignedWork||((request.scope==='analysis'||request.scope==='demand-analysis')&&!authority.readAnalysis)){yield unavailable;return}
+    const analysis=request.scope==='analysis'||request.scope==='demand-analysis'
+    if(!lease||!authority.listAssignedWork||(analysis&&!authority.readAnalysis)){yield unavailable;return}
+    let selector:WorkSelector|undefined
+    if(request.scope==='session'||request.scope==='analysis')selector=request.sessionId
+    if(request.scope==='demand'||request.scope==='demand-analysis')selector={projectId:request.projectId,demandId:request.demandId}
     const lifetime=AbortSignal.any([signal,peer.signal,this.lifetime.signal])
     const generation=AbortSignal.any([lifetime,lease.signal])
     try{
       let previous:string|undefined
-      // Roster only: bounded re-observation of the trusted DB projection lets a
-      // committed answer or receipt from another actor/process reach My Work.
-      // Exact-session and evidence snapshots keep their existing semantics.
+      // Lightweight DB metadata only. The focused view requests full evidence
+      // when its exact assignment, revision or pending-receipt fact changes.
       while(!generation.aborted){
         let wake:(()=>void)|undefined
         const invalidated=new Promise<WorkListFrame>(resolve=>{
@@ -155,13 +158,13 @@ export default class DataOSRemote extends TypertRemoteService {
           else generation.addEventListener('abort',wake,{once:true})
         })
         try{
-          const read=request.scope==='demand-analysis'?authority.readAnalysis!(lease.context,generation,{projectId:request.projectId,demandId:request.demandId}):request.scope==='analysis'?authority.readAnalysis!(lease.context,generation,request.sessionId):authority.listAssignedWork(lease.context,generation,request.scope==='session'?request.sessionId:undefined)
+          const read=analysis?authority.readAnalysis!(lease.context,generation,selector!):authority.listAssignedWork(lease.context,generation,selector)
           const result=await Promise.race([invalidated,read])
           if(lifetime.aborted)return
           if(generation.aborted||result.status!=='available'){yield unavailable;return}
           const fingerprint=JSON.stringify(result)
           if(fingerprint!==previous){previous=fingerprint;yield result}
-          if(request.scope!=='assigned'){await invalidated;break}
+          if(analysis){await invalidated;break}
         }finally{if(wake)generation.removeEventListener('abort',wake)}
         // No overlapping reads and no unchanged payloads; an abort clears the timer.
         await delay(8_000,undefined,{signal:generation})

@@ -25,13 +25,14 @@ describe('trusted native Host gateway composition',()=>{
   const scope={tenantId:'t',projectId:'p',demandId:'d'}
   const commit=vi.fn(async()=>({answer:await answer(),scope}))
   const command={requestId:'q',subjectRevision:3,subjectHash:'hash',answer:'Sales',commandId:'c',idempotencyKey:'c'}
+  const assigned=vi.fn(async(context:unknown,_selector?:import('../../../packages/extensions/dataos/src/types.ts').WorkSelector)=>{
+   if(!authenticate(context))throw Error('FORBIDDEN')
+   return {status:'available' as const,items:[],hasMore:false}
+  })
   const gateway:HostReviewGateway={
    resolveDemandProductPort:denied,loadDemandState:denied,getDemand:denied,getAgreementBaseline:denied,getComponentState:denied,listConsumptionVerifications:denied,
    listContractChangeCandidates:denied,getContractChangeCandidate:denied,saveContractChangeCandidate:denied,
-   listAssignedWork:async context=>{
-    if(!authenticate(context))throw Error('FORBIDDEN')
-    return {status:'available',items:[],hasMore:false}
-   },
+   listAssignedWork:assigned,
    listBusinessQuestions:read,answerBusinessQuestion:answer,commitBusinessQuestionAnswer:commit,close,
   }
   const create=vi.fn((resolver:typeof authenticate)=>{authenticate=resolver;return gateway})
@@ -46,6 +47,11 @@ describe('trusted native Host gateway composition',()=>{
   if(!lease)throw Error('missing lease')
   leasedContext=lease.context
   expect(await exposed.listAssignedWork?.(lease.context,lease.signal)).toEqual({status:'available',items:[],hasMore:false})
+  const exact={projectId:'p',demandId:'d'}
+  expect(await exposed.listAssignedWork?.(lease.context,lease.signal,exact)).toEqual({status:'available',items:[],hasMore:false})
+  expect(assigned).toHaveBeenLastCalledWith(lease.context,exact)
+  expect(await exposed.listAssignedWork?.(lease.context,lease.signal,'s')).toEqual({status:'available',items:[],hasMore:false})
+  expect(assigned).toHaveBeenLastCalledWith(lease.context,'s')
   expect(await exposed.listBusinessQuestions?.(lease.context,lease.signal)).toEqual({status:'unavailable'})
   expect(await exposed.answerBusinessQuestion?.(lease.context,command,lease.signal)).toEqual({status:'unavailable',authorized:false})
   expect(read).not.toHaveBeenCalled();expect(answer).not.toHaveBeenCalled()

@@ -144,3 +144,50 @@ it('revalidates a governance repair target and passes only versioned identifiers
  await ui.findByText('调查已变化或授权不可用，未引用。请刷新后重试。')
  expect(insert).toHaveBeenCalledTimes(1)
 })
+
+it('refreshes on receipt-only changes but not unrelated roster replacement',async()=>{
+ const pendingWork={...work,resumePending:true as const}
+ let observed:WorkListFrame={...frame,items:[pendingWork],analysis:{...frame.analysis,execution:{agent:'unavailable',resume:'pending'}}}
+ const follow=vi.fn(async function*(_sessionId:string,signal:AbortSignal){
+  yield observed
+  await new Promise<void>(resolve=>{if(signal.aborted)resolve();else signal.addEventListener('abort',()=>resolve(),{once:true})})
+ })
+ const onClose=vi.fn()
+ const ui=render(<DemandAnalysisPanel work={pendingWork} follow={follow} onClose={onClose}/>)
+ await ui.findByText('协作答复待 AI 接续')
+ ui.rerender(<DemandAnalysisPanel work={{...pendingWork}} follow={follow} onClose={onClose}/>)
+ expect(follow).toHaveBeenCalledTimes(1)
+ expect(ui.getByText('存在待恢复事件')).toBeTruthy()
+ observed={...frame,analysis:{...frame.analysis,execution:{agent:'unavailable',resume:'empty'}}}
+ ui.rerender(<DemandAnalysisPanel work={work} follow={follow} onClose={onClose}/>)
+ await ui.findByText('无待恢复事件')
+ expect(follow).toHaveBeenCalledTimes(2)
+ expect(ui.queryByText('协作答复待 AI 接续')).toBeNull()
+ expect(ui.getByText('Agent 状态不可用')).toBeTruthy()
+ expect(ui.getByText('待答复 1')).toBeTruthy()
+})
+
+it('keeps an authorized contract editor mounted across receipt-only updates, then refreshes investigation',async()=>{
+ const pendingWork={...work,resumePending:true as const}
+ const catalog={status:'available',demandId:'d',projectId:'p',items:[],hasMore:false,authorized:false} as const
+ let observed:WorkListFrame={...frame,items:[pendingWork],analysis:{...frame.analysis,contractCatalog:{...catalog,items:[]},execution:{agent:'unavailable',resume:'pending'}}}
+ const follow=vi.fn(async function*(_sessionId:string,signal:AbortSignal){
+  yield observed
+  await new Promise<void>(resolve=>{if(signal.aborted)resolve();else signal.addEventListener('abort',()=>resolve(),{once:true})})
+ })
+ const props={primary:true,follow,onClose:vi.fn(),renderContracts:(_catalog:unknown,close:()=>void)=><section aria-label="project contract"><input aria-label="unsaved draft"/><button onClick={close}>Return</button></section>}
+ const ui=render(<DemandAnalysisPanel {...props} work={pendingWork}/>)
+ await ui.findByText('协作答复待 AI 接续')
+ fireEvent.click(ui.getByRole('button',{name:'查看可复用契约'}))
+ const editor=ui.getByRole<HTMLInputElement>('textbox',{name:'unsaved draft'})
+ fireEvent.change(editor,{target:{value:'keep draft'}})
+ observed={...frame,analysis:{...frame.analysis,contractCatalog:{...catalog,items:[]},execution:{agent:'unavailable',resume:'empty'}}}
+ ui.rerender(<DemandAnalysisPanel {...props} work={work}/>)
+ expect(ui.getByRole('textbox',{name:'unsaved draft'})).toBe(editor)
+ expect(editor.value).toBe('keep draft')
+ expect(follow).toHaveBeenCalledTimes(1)
+ fireEvent.click(ui.getByRole('button',{name:'Return'}))
+ await ui.findByText('无待恢复事件')
+ expect(follow).toHaveBeenCalledTimes(2)
+ expect(ui.queryByText('协作答复待 AI 接续')).toBeNull()
+})

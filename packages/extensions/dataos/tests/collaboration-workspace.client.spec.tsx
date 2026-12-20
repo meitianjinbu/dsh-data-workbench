@@ -7,7 +7,7 @@ import {CollaborationWorkspace} from '../src/client/CollaborationWorkspace.tsx'
 import type {AssignedWork,WorkListFrame} from '../src/types.ts'
 afterEach(cleanup)
 const work:AssignedWork={demandId:'d',projectId:'p',sessionId:'s',revision:4,status:'ANALYZING',title:'Renewal'}
-const frame:WorkListFrame={status:'available',items:[work],hasMore:false,analysis:{demandId:'d',projectId:'p',sessionId:'s',revision:4,intent:{goal:'Monthly review',revision:1,scenarios:['Dashboard']},issues:[{id:'scope',question:'Which grain?',status:'OPEN',stale:false,evidence:[],hasMoreEvidence:false}],collaboration:[],hasMore:false,authorized:false}}
+const frame={status:'available',items:[work],hasMore:false,analysis:{demandId:'d',projectId:'p',sessionId:'s',revision:4,intent:{goal:'Monthly review',revision:1,scenarios:['Dashboard']},issues:[{id:'scope',question:'Which grain?',status:'OPEN',stale:false,evidence:[],hasMoreEvidence:false}],collaboration:[],hasMore:false,authorized:false}} satisfies WorkListFrame
 const follow=async function*(_id:string,signal:AbortSignal){yield frame;await new Promise<void>(resolve=>{if(signal.aborted)resolve();else signal.addEventListener('abort',()=>resolve(),{once:true})})}
 it('makes exact authorized work primary; quote opens the resident execution pane without sending or remounting',async()=>{
  const insert=vi.fn(()=>true),exit=vi.fn()
@@ -70,4 +70,27 @@ it('shares the exact Session with resident header navigation and clears it on lo
  expect(ui.getByTestId('header-owner').textContent).toBe('s')
  ui.rerender(<CollaborationWorkspace {...props} work={undefined}><Child/></CollaborationWorkspace>)
  expect(ui.getByTestId('header-owner').textContent).toBe('native')
+})
+
+it('refreshes the receipt fact in the bound collaboration without recreating the native draft',async()=>{
+ const pendingWork={...work,resumePending:true as const}
+ let observed:WorkListFrame={...frame,items:[pendingWork],analysis:{...frame.analysis,execution:{agent:'unavailable',resume:'pending'}}}
+ const followAnalysis=async function*(_sessionId:string,signal:AbortSignal){
+  yield observed
+  await new Promise<void>(resolve=>{if(signal.aborted)resolve();else signal.addEventListener('abort',()=>resolve(),{once:true})})
+ }
+ const props={sessionId:'s',followAnalysis,insertQuote:vi.fn(()=>true),returnToWork:vi.fn()}
+ const native=<textarea aria-label="Native draft" defaultValue="keep this"/>
+ const ui=render(<CollaborationWorkspace {...props} work={pendingWork}>{native}</CollaborationWorkspace>)
+ await ui.findByText('协作答复待 AI 接续')
+ fireEvent.click(ui.getByRole('button',{name:'协同执行'}))
+ const draft=ui.getByRole<HTMLTextAreaElement>('textbox',{name:'Native draft'})
+ fireEvent.change(draft,{target:{value:'unsent handoff context'}})
+ observed={...frame,analysis:{...frame.analysis,execution:{agent:'unavailable',resume:'empty'}}}
+ ui.rerender(<CollaborationWorkspace {...props} work={work}>{native}</CollaborationWorkspace>)
+ await ui.findByText('无待恢复事件')
+ expect(ui.getByRole('textbox',{name:'Native draft'})).toBe(draft)
+ expect(draft.value).toBe('unsent handoff context')
+ expect(ui.getByLabelText('AI 协作工作台').dataset.dataosCollaborationMode).toBe('split')
+ expect(ui.queryByText('协作答复待 AI 接续')).toBeNull()
 })

@@ -990,6 +990,7 @@ it('loads the business work surface through the native Remote, commits a scoped 
  type GatewayPeer=Parameters<typeof scaffold.ctx.typertGateway.stream>[0]['peer']
  const marker=randomUUID(),bpMarker=randomUUID(),cookie='dataos_business_e2e',expiresAt=Date.now()+300_000
  const bindings=new Map<GatewayPeer,()=>void>()
+ let bpWorkPeer:GatewayPeer|undefined
  let revoked=false
  const revoke=()=>{revoked=true;for(const dispose of bindings.values())dispose();bindings.clear()}
  const offUpgrade=scaffold.ctx.on('webserver/upgrade',async(request,_socket,_head,peer,next)=>{
@@ -998,6 +999,7 @@ it('loads the business work surface through the native Remote, commits a scoped 
    const identity=matches.length===1&&matches[0]===cookie+'='+marker?business:matches.length===1&&matches[0]===cookie+'='+bpMarker?bp:undefined
    if(identity&&!bindings.has(peer)){
     bindings.set(peer,authority.bind(peer,identity,expiresAt))
+    if(identity===bp)bpWorkPeer=peer
     peer.signal.addEventListener('abort',()=>bindings.delete(peer),{once:true})
    }
   }
@@ -1033,6 +1035,7 @@ it('loads the business work surface through the native Remote, commits a scoped 
    await capture('05-business-inbox-1440')
    // BP is already observing My Work when the other actor commits an answer.
    const bpPage=await newEnglishPage(browser)
+   const sessionWatch=new AbortController()
    try{
     await bpPage.context().addCookies([{name:cookie,value:bpMarker,url:new URL(scaffold.baseUrl).origin,httpOnly:true,sameSite:'Strict'}])
     await bpPage.setViewportSize({width:1440,height:900})
@@ -1042,6 +1045,16 @@ it('loads the business work surface through the native Remote, commits a scoped 
     const roster=bpPage.getByRole('region',{name:'项目工作空间'})
     await roster.getByRole('button',{name:'查看需求调查',exact:true}).waitFor({timeout:30_000})
     expect(await roster.getByText('协作答复待 AI 接续',{exact:true}).count()).toBe(0)
+    // Observe the same binding through the actual native Session Remote, not a
+    // second synthetic roster. This subscription stays open across both commits.
+    if(!bpWorkPeer)throw Error('Missing authenticated BP Remote peer')
+    const sessionSignal=AbortSignal.any([sessionWatch.signal,AbortSignal.timeout(75_000)])
+    const sessionStream=await scaffold.ctx.typertGateway.stream({namespace:'dataos',method:'followAssignedWork',args:{request:{scope:'session',sessionId}},peer:bpWorkPeer,signal:sessionSignal})
+    const sessionUpdates=sessionStream[Symbol.asyncIterator]()
+    const initialSessionFrame=(await sessionUpdates.next()).value
+    expect(initialSessionFrame).toMatchObject({status:'available',items:[{demandId:id,projectId:'local-project',sessionId}],hasMore:false})
+    expect(initialSessionFrame).not.toHaveProperty('analysis')
+    expect(initialSessionFrame).not.toHaveProperty('items.0.resumePending')
     const first=inbox.locator('article').filter({hasText:firstQuestion})
     await first.getByRole('button',{name:'回答问题'}).click()
     await first.getByRole('textbox',{name:'你的答复'}).fill('按销售 CRM 客户统计')
@@ -1061,7 +1074,11 @@ it('loads the business work surface through the native Remote, commits a scoped 
     await expect(gateway.listAssignedWork({...bp,projectIds:[]})).rejects.toMatchObject({code:'UNAUTHENTICATED'})
     // Native status remains independent. No click or reload is needed for the durable handoff to appear.
     const handoff=roster.getByRole('region',{name:'待 AI 接续'})
-    await handoff.getByText('协作答复待 AI 接续',{exact:true}).waitFor({timeout:25_000})
+    const [sessionPending]=await Promise.all([
+     sessionUpdates.next(),
+     handoff.getByText('协作答复待 AI 接续',{exact:true}).waitFor({timeout:25_000}),
+    ])
+    expect(sessionPending.value).toMatchObject({status:'available',items:[{demandId:id,sessionId,resumePending:true}]})
     const evidence=process.env.DATAOS_WEB_EVIDENCE_DIR
     if(evidence)await bpPage.screenshot({path:join(evidence,'05ab-bp-handoff-queue-1440.png'),animations:'disabled'})
     await handoff.getByRole('button',{name:'查看需求调查',exact:true}).click({timeout:30_000})
@@ -1074,10 +1091,21 @@ it('loads the business work surface through the native Remote, commits a scoped 
     // Fixture acknowledges receipt on the exact binding; this is NOT evidence of AI completion.
     await gateway.acknowledgeResume(bp,{demandId:id,eventId:events[0]!.eventId,sessionId})
     expect((await gateway.listAssignedWork(bp)).items[0]).not.toHaveProperty('resumePending')
+    const [sessionReceived]=await Promise.all([
+     sessionUpdates.next(),
+     investigation.getByText('无待恢复事件',{exact:true}).waitFor({timeout:25_000}),
+    ])
+    expect(sessionReceived.value).toMatchObject({status:'available',items:[{demandId:id,sessionId,revision:(await gateway.getDemand(bp,{demandId:id})).revision}]})
+    expect(sessionReceived.value).not.toHaveProperty('items.0.resumePending')
+    sessionWatch.abort();await sessionUpdates.return?.()
+    expect(await investigation.getByText('协作答复待 AI 接续',{exact:true}).count()).toBe(0)
+    expect(await investigation.getByText('Agent 状态不可用',{exact:true}).count()).toBe(1)
+    expect(await investigation.getByText(secondQuestion+' · 待答复',{exact:true}).count()).toBe(1)
+    if(evidence)await bpPage.screenshot({path:join(evidence,'05ac-bp-receipt-cleared-in-investigation-1440.png'),animations:'disabled'})
     await investigation.getByRole('button',{name:'返回工作清单',exact:true}).click()
     await roster.getByRole('button',{name:'查看需求调查',exact:true}).waitFor({timeout:25_000})
     await expect.poll(()=>roster.getByText('协作答复待 AI 接续',{exact:true}).count(),{timeout:25_000}).toBe(0)
-   }finally{await bpPage.context().close()}
+   }finally{sessionWatch.abort();await bpPage.context().close()}
    await inbox.getByText(secondQuestion,{exact:true}).waitFor()
    const second=inbox.locator('article').filter({hasText:secondQuestion})
    await second.getByRole('button',{name:'回答问题'}).click()

@@ -18,7 +18,7 @@ import type {SubmitBusinessAnswer} from './BusinessQuestionPanel.tsx'
 import { DecisionWorkContext,WorkHeader,WorkScopeLine,useSessionWork,type FollowSessionWork } from './WorkScope.tsx'
 import {workTarget,exactFocusWork} from './workbench-projection.ts'
 import {createWorkbenchNavigation} from './workbench-navigation.ts'
-import type {AssignedWork} from '../types.ts'
+import type {AssignedWork,DemandScope} from '../types.ts'
 import type {WorkFollower,FollowDemandAnalysis} from './authorized-work-stream.ts'
 import { matchesWorkDemand } from './assigned-work.ts'
 import { createAuthorizedWorkFollower,createBusinessQuestionFollower,createAuthorizedPortFollower,createProfessionalWorkFollower } from './authorized-work-stream.ts'
@@ -128,6 +128,7 @@ function registerWorkspace(ctx: Context): void {
   }
   const followSessionWork:FollowSessionWork=(sessionId,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'session',sessionId},generation))(signal,onCarrierLost)
   const followAnalysis:FollowSessionWork=(sessionId,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'analysis',sessionId},generation))(signal,onCarrierLost)
+  const followDemandWork=(scope:DemandScope,signal:AbortSignal,onCarrierLost:()=>void)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'demand',projectId:scope.projectId,demandId:scope.demandId},generation))(signal,onCarrierLost)
   const followDemandAnalysis:FollowDemandAnalysis=(scope,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'demand-analysis',projectId:scope.projectId,demandId:scope.demandId},generation))(signal,onCarrierLost)
   const validate: Validate = async (request, signal) => {
     const result = await ctx.remote.dataos.validateCandidate(request, signal)
@@ -172,7 +173,7 @@ function registerWorkspace(ctx: Context): void {
       if(leaveGuard&&!leaveGuard())return
       const target=workTarget(work)
       const follow:WorkFollower=async function*(signal,lost){
-        for await(const frame of followDemandAnalysis({projectId:target.projectId,demandId:target.demandId},signal,lost)){
+        for await(const frame of followDemandWork({projectId:target.projectId,demandId:target.demandId},signal,lost)){
           if(!exactFocusWork(frame,target)){yield {status:'unavailable'};return}
           yield frame
         }

@@ -132,10 +132,10 @@ export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(c
         return {...frame,items}
       }catch{return {status:'unavailable'}}
     },
-    listAssignedWork:async(context,signal,sessionId):Promise<WorkListFrame>=>{
+    listAssignedWork:async(context,signal,selector):Promise<WorkListFrame>=>{
       try{
         signal.throwIfAborted()
-        const value=await gateway.listAssignedWork(context,sessionId)
+        const value=await gateway.listAssignedWork(context,selector)
         signal.throwIfAborted()
         return value
       }catch{return {status:'unavailable'}}

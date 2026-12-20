@@ -297,6 +297,11 @@ test('assigned work surfaces only unacknowledged durable resume events for the a
   assert.equal(row.resumePending,true);
   assert.equal(row.sessionId,'session-handoff');
   assert.equal((await g.listAssignedWork(bp,'session-handoff')).items[0].resumePending,true);
+  const exact={projectId:'p1',demandId:id};
+  assert.deepEqual((await g.listAssignedWork(bp,exact)).items,[row]);
+  assert.deepEqual((await g.listAssignedWork(bp,{...exact,projectId:'p2'})).items,[]);
+  assert.deepEqual((await g.listAssignedWork({...bp,actorId:'other'},exact)).items,[]);
+  assert.deepEqual((await g.listAssignedWork({...bp,tenantId:'other'},exact)).items,[]);
   assert.deepEqual((await g.listAssignedWork({...bp,projectIds:['p2']})).items,[]);
   assert.deepEqual((await g.listAssignedWork({...bp,actorId:'other'})).items,[]);
   assert.deepEqual((await g.listAssignedWork({...bp,tenantId:'other'})).items,[]);
@@ -309,5 +314,7 @@ test('assigned work surfaces only unacknowledged durable resume events for the a
   const after=(await g.listAssignedWork(bp)).items[0];
   assert.equal(after.resumePending,undefined);
   assert.equal(after.revision,row.revision,'receipt is not a demand mutation or completion');
+  assert.deepEqual((await g.listAssignedWork(bp,exact)).items,[after]);
+  assert.deepEqual((await g.listAssignedWork(bp,'session-handoff')).items,[after]);
  }finally{g.close()}
 });

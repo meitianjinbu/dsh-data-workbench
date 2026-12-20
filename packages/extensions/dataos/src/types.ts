@@ -43,7 +43,7 @@ export type CandidateListResult =
 export interface AssignedWork {demandId:string;projectId:string;title:string;status:string;revision:number;sessionId:string|null;/** Positive, durable, unacknowledged resume event on this binding; absence is not an Agent state. */resumePending?:true}
 export interface DemandScope {projectId:string;demandId:string}
 export type WorkSelector=string|DemandScope
-export type WorkListRequest = {scope:'assigned'}|{scope:'session'|'analysis';sessionId:string}|({scope:'demand-analysis'}&DemandScope)
+export type WorkListRequest = {scope:'assigned'}|{scope:'session'|'analysis';sessionId:string}|({scope:'demand'|'demand-analysis'}&DemandScope)
 export type WorkListFrame = {status:'available';items:AssignedWork[];hasMore:boolean;analysis?:AnalysisSnapshot}|{status:'unavailable'}
 
 /** Recipient-only question, not an approval or a professional investigation projection. */
@@ -71,7 +71,7 @@ export interface ProfessionalWorkRequest {scope:'professional'}
 export interface DataOSRemoteAuthority {
   lease(peer: PeerScope): { context: object; signal: AbortSignal } | undefined
   listProfessionalWork?(context:object,signal:AbortSignal):Promise<ProfessionalWorkFrame>
-  listAssignedWork?(context:object,signal:AbortSignal,sessionId?:string):Promise<WorkListFrame>
+  listAssignedWork?(context:object,signal:AbortSignal,selector?:WorkSelector):Promise<WorkListFrame>
   listBusinessQuestions?(context:object,signal:AbortSignal):Promise<BusinessQuestionFrame>
   answerBusinessQuestion?(context:object,request:BusinessAnswerRequest,signal:AbortSignal):Promise<BusinessAnswerResult>
   readAnalysis?(context:object,signal:AbortSignal,selector:WorkSelector):Promise<WorkListFrame>

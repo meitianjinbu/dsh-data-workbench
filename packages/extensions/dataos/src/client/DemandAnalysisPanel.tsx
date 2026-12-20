@@ -6,7 +6,7 @@ import {resolveGovernanceReference,type GovernanceTarget} from '../governance-re
 import type {GovernanceFocus} from './GovernanceEvidenceContext.ts'
 import {analysisQuoteReference,governanceQuoteReference} from './work-navigation.ts'
 import type {FollowDemandAnalysis} from './authorized-work-stream.ts'
-import {sameWorkBinding,sameDomainSnapshot,verifyAssignedWork} from './assigned-work.ts'
+import {sameWorkBinding,verifyAssignedWork} from './assigned-work.ts'
 import css from './Workbench.module.css'
 import {DeliveryJourney} from './DeliveryJourney.tsx'
 import {InvestigationIssues} from './InvestigationIssues.tsx'
@@ -18,36 +18,40 @@ const resumeStatus:Readonly<Record<NonNullable<AnalysisSnapshot['execution']>['r
 export function DemandAnalysisPanel({work,follow,followDemand,onClose,onResume,insertQuote,resumeBusy=false,primary=false,renderContracts,closeLabel,contextHeader=false,evidenceFocus}:{work:AssignedWork;follow:FollowSessionWork;followDemand?:FollowDemandAnalysis;onClose:()=>void;onResume?:()=>void;insertQuote?:(text:string,summary:QuoteSummary)=>boolean;resumeBusy?:boolean;primary?:boolean;renderContracts?:RenderProjectContracts;closeLabel?:string;contextHeader?:boolean;evidenceFocus?:GovernanceFocus}){
  const [state,setState]=useState<{binding:string;value:AnalysisSnapshot|null}>()
  const [refresh,setRefresh]=useState(0)
- const [studio,setStudio]=useState(false)
+ const [studio,setStudio]=useState<{resumePending:boolean}>()
  const [quoting,setQuoting]=useState(false)
  const [quoteStatus,setQuoteStatus]=useState('')
  const quoteController=useRef<AbortController|undefined>(undefined)
  const latest=useRef<AnalysisSnapshot|undefined>(undefined)
- const binding=JSON.stringify([work.projectId,work.demandId,work.sessionId,work.revision,refresh,evidenceFocus?.sequence])
+ const {projectId,demandId,sessionId,revision,status,resumePending}=work
+ // A receipt alone does not change the domain/catalog revision. Keep the
+ // authorized editor resident; re-observe execution when returning to investigation.
+ const observedResume=studio?.resumePending??(resumePending===true)
+ const binding=JSON.stringify([projectId,demandId,sessionId,revision,status,observedResume,refresh,evidenceFocus?.sequence])
  useEffect(()=>{
   setState(undefined);latest.current=undefined;setQuoteStatus('')
-  if(!work.sessionId&&!followDemand){setState({binding,value:null});return}
+  if(!sessionId&&!followDemand){setState({binding,value:null});return}
   const controller=new AbortController()
   void(async()=>{
    try{
     const lost=()=>{if(!controller.signal.aborted){latest.current=undefined;quoteController.current?.abort();setState(undefined)}}
-    const stream=followDemand?followDemand({projectId:work.projectId,demandId:work.demandId},controller.signal,lost):follow(work.sessionId!,controller.signal,lost)
+    const stream=followDemand?followDemand({projectId,demandId},controller.signal,lost):follow(sessionId!,controller.signal,lost)
     for await(const value of stream){
      if(controller.signal.aborted)return
      const frame=verifyAssignedWork(value),row=frame?.items[0]
-     if(!frame?.analysis||!row||!sameDomainSnapshot(row,work)||row.revision<work.revision){latest.current=undefined;quoteController.current?.abort();setState({binding,value:null});return}
+     if(!frame?.analysis||!row||row.projectId!==projectId||row.demandId!==demandId||row.sessionId!==sessionId||row.revision<revision){latest.current=undefined;quoteController.current?.abort();setState({binding,value:null});return}
      latest.current=frame.analysis;setState({binding,value:frame.analysis})
     }
    }catch{/* unavailable */}
    if(!controller.signal.aborted){latest.current=undefined;quoteController.current?.abort();setState({binding,value:null})}
   })()
   return()=>{controller.abort();quoteController.current?.abort();latest.current=undefined}
- },[binding,follow,followDemand,work])
+ },[binding,follow,followDemand,projectId,demandId,sessionId,revision])
  const current=state?.binding===binding?state.value:undefined
  const resolvedFocus=current&&evidenceFocus?resolveGovernanceReference(work,current,evidenceFocus.reference):undefined
  const selectedEvidence=resolvedFocus&&evidenceFocus?{kind:resolvedFocus.component?'handoff' as const:'verification' as const,id:resolvedFocus.component?.id??String(resolvedFocus.verification.revision),sequence:evidenceFocus.sequence}:undefined
 
- useEffect(()=>{if(!current)setStudio(false)},[current===undefined||current===null])
+ useEffect(()=>{if(!current)setStudio(undefined)},[current===undefined||current===null])
  const pendingIssues=current?.issues.filter(i=>!i.stale&&!['RESOLVED','DEFERRED','NOT_APPLICABLE'].includes(i.status)).length??0
  const pendingRequests=current?.collaboration.filter(q=>!q.stale&&q.status==='OPEN').length??0
  async function quote(target?:string|GovernanceTarget){
@@ -71,9 +75,9 @@ export function DemandAnalysisPanel({work,follow,followDemand,onClose,onResume,i
   }catch{if(!controller.signal.aborted)setQuoteStatus('调查授权核对失败，未引用。')}
   finally{controller.abort();if(quoteController.current===controller){quoteController.current=undefined;setQuoting(false)}}
  }
- if(primary&&studio&&current?.contractCatalog&&renderContracts)return renderContracts(current.contractCatalog,()=>setStudio(false))
+ if(primary&&studio&&current?.contractCatalog&&renderContracts)return renderContracts(current.contractCatalog,()=>setStudio(undefined))
  return <section aria-label="需求分析工作区" className={primary?css.investigation:undefined} style={{display:'grid',gap:14,border:primary?'1px solid #e1e7ef':'1px solid var(--dsw-alias-border-l2)',padding:primary?24:16,borderRadius:10,overflowWrap:'anywhere'}}>
-  <header style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><div><h2 style={{margin:0,fontSize:18}}>{contextHeader?'需求调查':'需求分析 · '+work.title}</h2>{!contextHeader&&<small>项目 {work.projectId} / {work.demandId}</small>}</div><div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}>{onResume&&work.sessionId&&current&&<Button size="sm" variant="primary" disabled={resumeBusy||quoting} onClick={()=>{if(latest.current===current)onResume()}}>{primary?'进入 AI 协作':'返回原生协作会话'}</Button>}{primary&&renderContracts&&current?.contractCatalog?.status==='available'&&<Button size="sm" variant="outline" onClick={()=>{if(latest.current===current)setStudio(true)}}>查看可复用契约</Button>}<Button size="sm" variant="outline" disabled={quoting||resumeBusy} onClick={()=>{latest.current=undefined;setState(undefined);setRefresh(v=>v+1)}}>刷新调查</Button><Button size="sm" variant="ghost" onClick={onClose}>{closeLabel??(primary?'返回工作清单':'关闭调查')}</Button></div></header>
+  <header style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><div><h2 style={{margin:0,fontSize:18}}>{contextHeader?'需求调查':'需求分析 · '+work.title}</h2>{!contextHeader&&<small>项目 {work.projectId} / {work.demandId}</small>}</div><div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}>{onResume&&work.sessionId&&current&&<Button size="sm" variant="primary" disabled={resumeBusy||quoting} onClick={()=>{if(latest.current===current)onResume()}}>{primary?'进入 AI 协作':'返回原生协作会话'}</Button>}{primary&&renderContracts&&current?.contractCatalog?.status==='available'&&<Button size="sm" variant="outline" onClick={()=>{if(latest.current===current)setStudio({resumePending:resumePending===true})}}>查看可复用契约</Button>}<Button size="sm" variant="outline" disabled={quoting||resumeBusy} onClick={()=>{latest.current=undefined;setState(undefined);setRefresh(v=>v+1)}}>刷新调查</Button><Button size="sm" variant="ghost" onClick={onClose}>{closeLabel??(primary?'返回工作清单':'关闭调查')}</Button></div></header>
   {current===undefined?<p role="status">正在读取授权调查…</p>:current===null?<p role="status">当前需求调查不可用，请重新确认工作授权。</p>:<>
    <div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}><Tag tone={pendingIssues?'warning':'neutral'}>待处理问题 {pendingIssues}{current.hasMore?'（摘要）':''}</Tag><Tag tone={pendingRequests?'warning':'neutral'}>待答复 {pendingRequests}{current.hasMore?'（摘要）':''}</Tag><small>r{current.revision} · 调查快照</small></div>
    {evidenceFocus&&<small role="status">{resolvedFocus?'已定位当前治理证据':'治理证据已变化或不可用，请重新调查。'}</small>}
