@@ -422,11 +422,16 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     expect(await opsDesk.getByRole('button',{name:/执行|恢复确认/u}).count()).toBe(0)
     await opsWork.getByRole('button',{name:'聚焦工作区',exact:true}).click()
     await expect.poll(()=>operatorPage.locator('[data-main-focus="true"]').count()).toBe(1)
+    // Focus owns the full frame immediately, not after an empty-track transition.
+    const initialBox=await opsDesk.boundingBox()
+    expect(!!initialBox&&initialBox.x<24&&initialBox.width>1380).toBe(true)
+    expect(await operatorPage.locator('[data-main-focus="true"][data-animating]').count()).toBe(0)
     const dir=process.env.DATAOS_WEB_EVIDENCE_DIR
     if(dir)await operatorPage.screenshot({path:join(dir,'01zk-ops-readiness-1440.png')})
-    await opsDesk.getByRole('button',{name:'运维输入',exact:true}).click()
+    await readiness.getByRole('button',{name:'定位义务：重复告警通知不产生重复派单',exact:true}).click()
     const opsInput=opsDesk.getByRole('region',{name:'正式运维输入',exact:true})
-    await opsInput.locator('summary').filter({hasText:'重复告警通知不产生重复派单'}).click()
+    const located=opsInput.locator('summary').filter({hasText:'重复告警通知不产生重复派单'})
+    await expect.poll(()=>located.evaluate(el=>el===document.activeElement&&el.parentElement instanceof HTMLDetailsElement&&el.parentElement.open)).toBe(true)
     await opsInput.getByText('fixture:alert-dedup-check',{exact:true}).waitFor()
     if(dir)await operatorPage.screenshot({path:join(dir,'01zl-ops-formal-input-1440.png')})
     await opsDesk.getByRole('tab',{name:/运维输入/u}).locator('[data-dockkit-tab-close]').click()
@@ -441,6 +446,11 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     const flink=opsDesk.getByRole('region',{name:'Flink 运维测试入口',exact:true})
     await flink.frameLocator('iframe[data-sidebar-browser-frame="iframe"]').getByRole('heading',{name:'Flink 运维承载测试夹具'}).waitFor({timeout:20_000})
     expect(await flink.locator('iframe').getAttribute('sandbox')).toBe('allow-scripts allow-forms')
+    // Titles remain readable even when the close control appears on the active chip.
+    for(const name of [/DataWorks · 运维/u,/Flink · 运维/u]){
+      const tab=opsDesk.getByRole('tab',{name})
+      expect(await tab.evaluate(el=>{const title=el.querySelector<HTMLElement>('[data-dockkit-tab-title]'),close=el.querySelector<HTMLElement>('[data-dockkit-tab-close]');return !!title&&!!close&&getComputedStyle(title).maskImage==='none'&&title.scrollWidth<=title.clientWidth+1&&title.getBoundingClientRect().right<=close.getBoundingClientRect().left+1})).toBe(true)
+    }
     if(dir)await operatorPage.screenshot({path:join(dir,'01zn-ops-flink-1440.png')})
     await opsDesk.getByRole('tab',{name:/DataWorks · 运维/u}).click()
     expect(await dwFrame.getByRole('textbox',{name:'调查暂存'}).inputValue()).toBe('ops draft preserved')

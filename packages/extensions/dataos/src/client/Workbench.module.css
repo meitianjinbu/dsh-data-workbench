@@ -198,3 +198,17 @@
 .opsObligation{border:1px solid #e1e7ef;border-radius:8px;padding:12px;min-width:0}
 .opsObligation dd{overflow-wrap:anywhere}
 .opsBoundary{margin:0;color:#526479;font-size:12px}
+
+/* Professional tabs preserve meaningful names and reserve a stable close
+   affordance. Scope to this workspace; the shared DockKit drag, scroll,
+   split, floating and close behavior remains native. The scroll strip handles
+   shortage rather than shrinking labels under a close icon. */
+.professionalDock :global([data-dockkit-tab]){flex:0 0 auto;max-width:240px;gap:6px}
+.professionalDock :global([data-dockkit-tab]) :global([data-dockkit-tab-title]){mask-image:none!important;display:block;text-overflow:ellipsis;white-space:nowrap}
+.professionalDock :global([data-dockkit-tab]) :global([data-dockkit-tab-close]){position:static;flex:0 0 20px;opacity:1;pointer-events:auto}
+.opsObligationActions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.obligationLink{padding:0;border:0;background:none;color:#315cd5;text-align:left;font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.obligationLink:hover{color:#2445a0}
+.obligationLink:focus-visible{outline:2px solid #315cd5;outline-offset:2px}
+.inputCard[data-obligation-focus=true]{border-color:#315cd5;background:#f4f7ff}
+.inputCard[data-obligation-focus=true]>summary{color:#2445a0;font-weight:650}

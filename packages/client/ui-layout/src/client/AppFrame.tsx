@@ -241,12 +241,19 @@ export function AppFrame({
   const trackToggle = `${sidebarCollapsed}:${layoutInfo.rightbarTrack}:${centeredSidebar}:${mainFocused}`
   const previousToggle = useRef(trackToggle)
   const previousViewport = useRef(viewport)
+  const previousFocus = useRef(mainFocused)
+  // Immersion removes the side occupants in the same render. Easing the
+  // tracks would leave vacant columns (and briefly mismeasure DockKit panes).
+  // Enter/exit must be atomic, including during an existing layout transition.
+  const focusChanged = previousFocus.current !== mainFocused
   // Arm the transition before child layout effects measure the new column widths.
-  const animateTracks = previousViewport.current === viewport && (animating > 0 || previousToggle.current !== trackToggle)
+  const animateTracks = !mainFocused && !focusChanged && previousViewport.current === viewport && (animating > 0 || previousToggle.current !== trackToggle)
   useLayoutEffect(() => {
     const viewportChanged = previousViewport.current !== viewport
+    const focusChanged = previousFocus.current !== mainFocused
     previousViewport.current = viewport
-    if (viewportChanged) {
+    previousFocus.current = mainFocused
+    if (viewportChanged || mainFocused || focusChanged) {
       previousToggle.current = trackToggle
       setAnimating(0)
       return
@@ -254,7 +261,7 @@ export function AppFrame({
     if (previousToggle.current === trackToggle) return
     previousToggle.current = trackToggle
     setAnimating(token => token + 1)
-  }, [trackToggle, viewport])
+  }, [trackToggle, viewport, mainFocused])
   useEffect(() => {
     if (animating === 0) return
     const frame = frameRef.current

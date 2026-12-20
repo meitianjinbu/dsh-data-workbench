@@ -90,7 +90,7 @@ it('opens the operations readiness tab for an authorized operator, not a develop
  const ref=(kind:string,id:string)=>({kind,id,revision:2})
  const ops={...item,ownerRole:'DATA_OPS',componentType:'METRIC',workScope:'FULFILLMENT',state:'HANDED_OFF' as const}
  const handoff=JSON.stringify([ops.demandId,ops.agreementHash,ops.componentId])
- const input={id:'development:'+handoff,tenantId:'t',revision:2,demandId:ops.demandId,agreementRef:ref('Agreement','agreement'),handoffId:handoff,intentRef:ref('BusinessIntent','i'),semanticRef:ref('SemanticSpecification','s'),proposalRef:ref('SolutionProposal','p'),bindings:[],obligations:[{id:'operate',subjectRef:ref('DeliveryComponent',ops.componentId),assertion:'告警通知去重核查',methodRef:'fixture:dedup-check',expected:{maxDuplicates:0},requiredBefore:'OPERATE',critical:true,ownerRole:'DATA_OPS'}],deferredIssueIds:[],evidenceRefs:[],decisionRefs:[],componentId:ops.componentId,componentRevision:2,target:'FULFILLMENT',specification:{type:'METRIC'},dependencyIds:[]}
+ const input={id:'development:'+handoff,tenantId:'t',revision:2,demandId:ops.demandId,agreementRef:ref('Agreement','agreement'),handoffId:handoff,intentRef:ref('BusinessIntent','i'),semanticRef:ref('SemanticSpecification','s'),proposalRef:ref('SolutionProposal','p'),bindings:[],obligations:[{id:'operate',subjectRef:ref('DeliveryComponent',ops.componentId),assertion:'告警通知去重核查',methodRef:'fixture:dedup-check',expected:{maxDuplicates:0},requiredBefore:'OPERATE',critical:true,ownerRole:'DATA_OPS'},{id:'accept',subjectRef:ref('DeliveryComponent',ops.componentId),assertion:'通知范围独立验收',methodRef:'fixture:acceptance',expected:true,requiredBefore:'ACCEPTANCE',critical:true,ownerRole:'DATA_BP'}],deferredIssueIds:[],evidenceRefs:[],decisionRefs:[],componentId:ops.componentId,componentRevision:2,target:'FULFILLMENT',specification:{type:'METRIC'},dependencyIds:[]}
  const current={...ops,developmentInputJson:JSON.stringify(input)}
  const ui=render(<ProfessionalWork work={work({status:'available',items:[current],hasMore:false})}/>)
  expect(ui.getByRole('heading',{name:'运维交接'})).toBeTruthy()
@@ -101,8 +101,23 @@ it('opens the operations readiness tab for an authorized operator, not a develop
  expect(region.textContent).toContain('待核验')
  expect(region.textContent).toContain('未接入运行观测')
  expect(ui.queryByRole('button',{name:'研发输入'})).toBeNull()
- fireEvent.click(ui.getByRole('button',{name:'运维输入'}))
- expect(ui.getByRole('region',{name:'正式运维输入'})).toBeTruthy()
+ fireEvent.click(ui.getByRole('button',{name:'定位义务：告警通知去重核查'}))
+ const formal=ui.getByRole('region',{name:'正式运维输入'})
+ const target=formal.querySelector('details[data-obligation-id="operate"]') as HTMLDetailsElement
+ expect(target.open).toBe(true)
+ expect(document.activeElement).toBe(target.querySelector('summary'))
+ expect(formal.querySelectorAll('details[data-obligation-id][open]')).toHaveLength(1)
+ fireEvent.click(ui.getByRole('button',{name:'运行前核查'}))
+ fireEvent.click(ui.getByRole('button',{name:'定位义务：告警通知去重核查'}))
+ expect(ui.getAllByRole('tab',{name:/运维输入/})).toHaveLength(1)
+ expect(document.activeElement).toBe(target.querySelector('summary'))
+ fireEvent.click(ui.getByRole('button',{name:'运行前核查'}))
+ fireEvent.click(ui.getByRole('button',{name:'定位义务：通知范围独立验收'}))
+ const prerequisite=formal.querySelector('details[data-obligation-id="accept"]') as HTMLDetailsElement
+ expect(prerequisite.open).toBe(true)
+ expect(prerequisite.dataset.obligationFocus).toBe('true')
+ expect(target.dataset.obligationFocus).toBeUndefined()
+ expect(document.activeElement).toBe(prerequisite.querySelector('summary'))
  ui.rerender(<ProfessionalWork work={work({status:'available',items:[{...current,state:'INVALIDATED'}],hasMore:false})}/>)
  fireEvent.click(ui.getByRole('button',{name:'运行前核查'}))
  expect(ui.getByRole('region',{name:'运行前核查'}).textContent).toContain('原交接已失效')

@@ -6,7 +6,7 @@ import type {ProfessionalWorkFrame,ProfessionalWorkItem,ProfessionalPlatformTarg
 import type {ProfessionalWorkFollower} from './authorized-work-stream.ts'
 import {PlatformPage,type OpenPlatformPage} from './PlatformPage.tsx'
 import {OperationsReadiness} from './OperationsReadiness.tsx'
-import {DevelopmentInput} from './DevelopmentInput.tsx'
+import {DevelopmentInput,type ObligationFocus} from './DevelopmentInput.tsx'
 import {projectProfessionalRelations,decodeBoundDevelopmentInput} from './professional-context.ts'
 import css from './Workbench.module.css'
 export function useProfessionalWork(follow:ProfessionalWorkFollower,enabled:boolean){
@@ -70,6 +70,7 @@ function ComponentDesk({item,openPlatform,onFocus,focused,onExit,onRefresh}:{ite
  const [{dock,anchor}]=useState(()=>{const dock=new DockController({closeEmptyPanes:true});dock.setExpanded(true);const kind=operations?'operate':'spec';const anchor=dock.openContent({kind,title:titles[kind],contentId:workTabKey(item,kind)});return {dock,anchor}})
  const snapshot=useSyncExternalStore(dock.subscribe,dock.getSnapshot,dock.getSnapshot)
  const [room,setRoom]=useState<ReadonlyMap<PaneId,HalvesFit>>(()=>new Map())
+ const [obligationFocus,setObligationFocus]=useState<ObligationFocus>()
  const graph=useMemo(()=>projectProfessionalRelations(item),[item])
  function open(kind:Kind){
   if(kind==='input'&&item.developmentInputJson===null||kind==='operate'&&!operations)return
@@ -83,6 +84,12 @@ function ComponentDesk({item,openPlatform,onFocus,focused,onExit,onRefresh}:{ite
   if(other)dock.dropTab(id,other,'center')
   else if(room.get(source.id)?.row&&dock.getSnapshot().canSplit)dock.dropTab(id,source.id,'right')
  }
+ function locateObligation(id:string){
+  const input=decodeBoundDevelopmentInput(item)
+  if(!operations||!input||input.obligations.filter(o=>o.id===id).length!==1)return
+  setObligationFocus(previous=>({id,inputId:input.id,inputRevision:input.revision,subjectHash:item.subjectHash,sequence:(previous?.sequence??0)+1}))
+  open('input')
+ }
  function launchPlatform(target:ProfessionalPlatformTarget){
   const source=findTabPane(dock.getSnapshot().state,anchor)
   dock.openContent({kind:'platform',title:platformTabTitle(item,target),contentId:platformKey(item,target),paneId:source.host==='dock'?source.id:dock.activeDockPaneId()})
@@ -92,13 +99,13 @@ function ComponentDesk({item,openPlatform,onFocus,focused,onExit,onRefresh}:{ite
   const target=tab.kind==='platform'?platforms?.find(t=>platformKey(item,t)===tab.contentId):undefined
   if(target)return <PlatformPage target={target} {...(openPlatform?{openPlatform}:{})}/>
   const kind=validKind(item,tab)
-  if(kind==='operate')return <div className={css.professionalPane}><OperationsReadiness item={item}/></div>
+  if(kind==='operate')return <div className={css.professionalPane}><OperationsReadiness item={item} onLocateObligation={locateObligation}/></div>
   if(kind==='spec')return <div className={css.professionalPane}><header><strong>{types[item.componentType]??item.componentType}</strong><Tag tone="neutral">{actions[item.action]??item.action} · {scopes[item.workScope]??item.workScope}</Tag></header>
    <Specification json={item.specificationJson}/>
    <h3>依赖组件</h3>{item.dependencyIds.length?<ul>{item.dependencyIds.map(id=><li key={id}>{id}</li>)}</ul>:<p>交接记录未声明依赖组件。</p>}
    {item.developmentInputJson===null&&<small>当前交接未包含完整标准交付输入包。</small>}
   </div>
-  if(kind==='input'&&item.developmentInputJson!==null)return <div className={css.professionalPane}><DevelopmentInput item={item}/></div>
+  if(kind==='input'&&item.developmentInputJson!==null)return <div className={css.professionalPane}><DevelopmentInput item={item} {...(obligationFocus?{focus:obligationFocus}:{})}/></div>
   if(kind==='relations')return <div className={css.professionalCanvas}><Suspense fallback={<p role="status">正在载入关系画布…</p>}><RelationCanvas graph={graph} workspace professional canLocate={p=>p==='spec'||p==='evidence'||p==='input'&&!!decodeBoundDevelopmentInput(item)} onLocate={p=>{if(p==='spec'||p==='evidence'||p==='input'&&decodeBoundDevelopmentInput(item))open(p)}}/></Suspense></div>
   if(kind==='evidence')return <div className={css.professionalPane}><header><strong>交接依据</strong><Tag tone={item.state==='INVALIDATED'?'warning':'info'}>{statuses[item.state]}</Tag></header><dl className={css.professionalEvidence}>
     <dt>归属项目</dt><dd>{item.projectId}</dd><dt>需求</dt><dd>{item.demandId}</dd><dt>需求当前修订</dt><dd>r{item.aggregateRevision}</dd><dt>交付基线</dt><dd><HashValue value={item.agreementHash}/></dd><dt>交接内容摘要</dt><dd><HashValue value={item.subjectHash}/></dd><dt>责任角色</dt><dd>{professionalRole(item.ownerRole)}</dd></dl>

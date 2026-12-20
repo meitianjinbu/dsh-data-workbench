@@ -845,3 +845,20 @@ describe('sidebar drawer', () => {
     expect(tracks(frame)).toEqual([0, 0])
   })
 })
+
+it('switches an immersive lease without animating empty sidebar or rightbar tracks', () => {
+  const { frame, instance, getByTestId } = mountFrame()
+  const main = getByTestId('main-content')
+  const panel = 'dataos-home' as MainPanelId
+  act(() => { instance.actions.selectPanel(panel); instance.actions.setSidebar(380); instance.actions.setRightbar(500); instance.actions.openRightbar(true, false) })
+  act(() => { instance.actions.focusMainPanel(panel) })
+  expect(frame.hasAttribute('data-main-focus')).toBe(true)
+  expect(frame.hasAttribute('data-animating')).toBe(false)
+  expect(tracks(frame)).toEqual([0, 0])
+  expect(getByTestId('main-content')).toBe(main)
+  act(() => { instance.actions.releaseMainPanelFocus(panel) })
+  expect(frame.hasAttribute('data-main-focus')).toBe(false)
+  expect(frame.hasAttribute('data-animating')).toBe(false)
+  expect(instance.getSnapshot().layoutInfo).toMatchObject({sidebar:380,rightbar:500,rightbarTrack:true})
+  expect(getByTestId('main-content')).toBe(main)
+})
