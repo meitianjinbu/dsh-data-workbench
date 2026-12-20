@@ -1041,18 +1041,24 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         if(scope!==undefined&&(!scope||typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).length!==2||!text(scope.projectId)||scope.projectId.length>512||!text(scope.demandId)||scope.demandId.length>512))fail('INVALID_INPUT')
         if(!p.roles.includes('DATA_BP')||!Array.isArray(p.projectIds)||!p.projectIds.every(text))fail('FORBIDDEN')
         if(!p.projectIds.length)return {status:'available',items:[],hasMore:false}
-        const rows=db.prepare(`SELECT d.demand_id,b.session_id,b.actor_id,b.project_id
+        const rows=db.prepare(`SELECT d.demand_id,b.session_id,b.actor_id,b.project_id,
+          CASE WHEN b.session_id IS NOT NULL AND EXISTS (
+            SELECT 1 FROM outbox_event e LEFT JOIN resume_receipt r ON r.event_id=e.event_id
+            WHERE e.tenant_id=d.tenant_id AND e.demand_id=d.demand_id AND r.event_id IS NULL
+            AND json_extract(e.document,'$.type')='collaboration.responded'
+            AND json_extract(e.document,'$.payload.to')='INVESTIGATING'
+          ) THEN 1 ELSE 0 END AS resume_pending
           FROM demand d LEFT JOIN demand_session b ON b.tenant_id=d.tenant_id AND b.demand_id=d.demand_id
           WHERE d.tenant_id=? AND json_extract(d.document,'$.bpId')=?
           AND json_extract(d.document,'$.projectId') IN (SELECT value FROM json_each(?))
           AND (? IS NULL OR b.session_id=?)
           AND (? IS NULL OR d.demand_id=?) AND (? IS NULL OR json_extract(d.document,'$.projectId')=?)
-          ORDER BY CASE WHEN json_extract(d.document,'$.status')='FULFILLED' THEN 1 ELSE 0 END,d.demand_id LIMIT 51`).all(p.tenantId,p.actorId,JSON.stringify(p.projectIds),sessionId??null,sessionId??null,scope?.demandId??null,scope?.demandId??null,scope?.projectId??null,scope?.projectId??null)
+          ORDER BY resume_pending DESC,CASE WHEN json_extract(d.document,'$.status')='FULFILLED' THEN 1 ELSE 0 END,d.demand_id LIMIT 51`).all(p.tenantId,p.actorId,JSON.stringify(p.projectIds),sessionId??null,sessionId??null,scope?.demandId??null,scope?.demandId??null,scope?.projectId??null,scope?.projectId??null)
         const items=rows.slice(0,50).map(row=>{
           const d=domain.get(p,row.demand_id)
           if(d.bpId!==p.actorId||!text(d.projectId)||!text(d.title))fail('FORBIDDEN')
           if(row.session_id!==null&&(row.actor_id!==p.actorId||row.project_id!==d.projectId))fail('FORBIDDEN')
-          return {demandId:d.demandId,projectId:d.projectId,title:d.title,status:d.status,revision:d.revision,sessionId:row.session_id}
+          return {demandId:d.demandId,projectId:d.projectId,title:d.title,status:d.status,revision:d.revision,sessionId:row.session_id,...(row.resume_pending===1?{resumePending:true}:{})}
         })
         return {status:'available',items,hasMore:rows.length>50}
       })},

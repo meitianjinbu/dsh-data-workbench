@@ -86,7 +86,7 @@ export async function readAnalysisFrame(gateway:Gateway,context:unknown,selector
   signal.throwIfAborted()
   if(after.status!=='available')return unavailable
   const latest=after.items[0]
-  if(after.hasMore||after.items.length!==1||!latest||!matches(latest)||latest.sessionId!==work.sessionId||latest.demandId!==work.demandId||latest.projectId!==work.projectId||latest.revision!==work.revision||latest.status!==work.status)return unavailable
+  if(after.hasMore||after.items.length!==1||!latest||!matches(latest)||latest.sessionId!==work.sessionId||latest.demandId!==work.demandId||latest.projectId!==work.projectId||latest.revision!==work.revision||latest.status!==work.status||latest.resumePending!==work.resumePending)return unavailable
   return {status:'available',items:[work],hasMore:false,analysis}
  }catch{return unavailable}
 }

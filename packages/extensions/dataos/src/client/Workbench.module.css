@@ -282,3 +282,9 @@
 .aiEnvironment summary{cursor:pointer;width:max-content;max-width:100%;padding:2px 0}
 .aiEnvironment summary:focus-visible{outline:2px solid #315cd5;outline-offset:3px}
 .aiEnvironment>div{padding-inline:0}
+
+/* Queue and workspace share the same handoff signal, never a second decision control. */
+.workCard[data-attention-group="handoff"]{border-left:3px solid #3d74c5}
+.handoffNotice{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#eff5ff;border:1px solid #cbdcf4;border-radius:8px;padding:12px;color:#254673}
+.handoffNotice>div{display:grid;gap:4px;min-width:0}
+.handoffNotice small{color:#496583}

@@ -7,8 +7,9 @@ export function verifyAssignedWork(value:unknown):Extract<WorkListFrame,{status:
  const items:AssignedWork[]=[],demands=new Set<string>(),sessions=new Set<string>()
  for(const row of value.items){
   if(!record(row)||!text(row.demandId)||!text(row.projectId)||!text(row.title)||!text(row.status)||typeof row.revision!=='number'||!Number.isSafeInteger(row.revision)||row.revision<1||!(row.sessionId===null||text(row.sessionId))||demands.has(row.demandId)||(row.sessionId!==null&&sessions.has(row.sessionId)))return undefined
+  if(row.resumePending!==undefined&&(row.resumePending!==true||row.sessionId===null))return undefined
   demands.add(row.demandId);if(row.sessionId!==null)sessions.add(row.sessionId)
-  items.push({demandId:row.demandId,projectId:row.projectId,title:row.title,status:row.status,revision:row.revision,sessionId:row.sessionId})
+  items.push({demandId:row.demandId,projectId:row.projectId,title:row.title,status:row.status,revision:row.revision,sessionId:row.sessionId,...(row.resumePending===true?{resumePending:true as const}:{})})
  }
  if(value.analysis!==undefined){
   const work=items[0]

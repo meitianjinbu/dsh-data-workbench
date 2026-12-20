@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest'
 import {workbenchAudience,projectDirectory,workInProject,workTarget,resolveWorkTarget,exactFocusWork} from '../src/client/workbench-projection.ts'
-import {executionAttention,resumableExecutionRows} from '../src/client/execution-attention.ts'
+import {executionAttention,resumableExecutionRows,workAttentionGroup} from '../src/client/execution-attention.ts'
 import type {AssignedWork,WorkListFrame} from '../src/types.ts'
 const row:AssignedWork={projectId:'sales',demandId:'renewal',sessionId:'s1',title:'续约率',revision:2,status:'ANALYZING'}
 const other:AssignedWork={...row,projectId:'logistics',sessionId:'s2',demandId:'orders',title:'订单实时链路'}
@@ -60,4 +60,17 @@ describe('DataOS workbench projection: UX-D03/04 and AUD-A01/02/04',()=>{
   expect(workInProject(frame,'logistics')).toEqual([other])
   expect(workInProject(frame,'other')).toEqual([])
  })
+})
+
+it('separates native human decisions, failures and durable AI handoffs without treating queue presence as execution',()=>{
+ const pending:AssignedWork={...row,resumePending:true}
+ const decision={label:'待操作审批',action:'查看审批',urgent:true}
+ const failure={label:'执行异常未读',action:'查看执行异常',urgent:true}
+ const running={label:'AI 执行中',action:'查看执行进展',urgent:false}
+ expect(workAttentionGroup(pending,decision)).toBe('human')
+ expect(workAttentionGroup(pending,failure)).toBe('human')
+ expect(workAttentionGroup(pending,running)).toBe('handoff')
+ expect(workAttentionGroup(pending,undefined)).toBe('handoff')
+ expect(workAttentionGroup(other,running)).toBe('other')
+ expect(workAttentionGroup(other,undefined)).toBe('other')
 })

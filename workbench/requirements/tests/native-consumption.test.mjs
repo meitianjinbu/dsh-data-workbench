@@ -279,3 +279,35 @@ test('component work is visible only to the exact authorized recipient and curre
   await assert.rejects(()=>g.listComponentHandoffs(recipient,{demandId:'assigned-demand'}),e=>e.code==='FORBIDDEN');
  }finally{g.close()}
 });
+
+test('assigned work surfaces only unacknowledged durable resume events for the authorized binding',async()=>{
+ const g=createSqliteReviewGateway({path:':memory:',authenticate:ctx=>ctx});
+ const business={tenantId:'a',actorId:'requester',roles:['BUSINESS'],projectIds:['p1','p2']},id='handoff';
+ const cmd=(suffix)=>({demandId:id,commandId:suffix,idempotencyKey:suffix});
+ try{
+  await g.submitDemand(business,{...cmd('submit'),projectId:'p1',title:'Renewal follow-up',intake:{message:'Monthly renewal',sourceRefs:[],attachments:[]}});
+  await g.advanceDemand(bp,{...cmd('claim'),expectedRevision:1,next:'ANALYZING'});
+  const intent=await g.saveIntentDraft(bp,{...cmd('intent'),expectedRevision:2,intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Monthly review'}]}});
+  await g.bindDemandSession(bp,{demandId:id,sessionId:'session-handoff'});
+  await g.reportIssueDraft(bp,{...cmd('issue'),expectedRevision:3,issueId:'q',question:'Which grain?',intentRevision:intent.revision,intentHash:intent.contentHash});
+  const question=await g.requestIssueCollaboration(bp,{...cmd('request'),expectedRevision:4,issueId:'q',requestId:'q',targetRole:'BUSINESS',reason:'Scope needed'});
+  assert.equal((await g.listAssignedWork(bp)).items[0].resumePending,undefined);
+  await g.answerBusinessQuestion(business,{requestId:'q',subjectRevision:question.subjectRevision,subjectHash:question.subjectHash,answer:'Account',commandId:'answer',idempotencyKey:'answer'});
+  const row=(await g.listAssignedWork(bp)).items[0];
+  assert.equal(row.resumePending,true);
+  assert.equal(row.sessionId,'session-handoff');
+  assert.equal((await g.listAssignedWork(bp,'session-handoff')).items[0].resumePending,true);
+  assert.deepEqual((await g.listAssignedWork({...bp,projectIds:['p2']})).items,[]);
+  assert.deepEqual((await g.listAssignedWork({...bp,actorId:'other'})).items,[]);
+  assert.deepEqual((await g.listAssignedWork({...bp,tenantId:'other'})).items,[]);
+  await assert.rejects(()=>g.listAssignedWork(business),e=>e.code==='FORBIDDEN');
+  const events=await g.pendingResumeEvents(bp,{demandId:id,limit:1});
+  assert.equal(events.length,1);
+  await assert.rejects(()=>g.acknowledgeResume(bp,{demandId:id,eventId:events[0].eventId,sessionId:'foreign'}));
+  assert.equal((await g.listAssignedWork(bp)).items[0].resumePending,true);
+  await g.acknowledgeResume(bp,{demandId:id,eventId:events[0].eventId,sessionId:'session-handoff'});
+  const after=(await g.listAssignedWork(bp)).items[0];
+  assert.equal(after.resumePending,undefined);
+  assert.equal(after.revision,row.revision,'receipt is not a demand mutation or completion');
+ }finally{g.close()}
+});

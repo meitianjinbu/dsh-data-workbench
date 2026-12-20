@@ -1,4 +1,5 @@
 /** DataOS Host Remote. Explicit deployment authority is required; no local-owner fallback. */
+import {setTimeout as delay} from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService, type TypertResource } from '@deepseek-ai/dsh-typert-protocol'
 import type { PortFrame, PortRequest, DataOSRemoteAuthority, CandidateRequest, CandidateResult, SaveCandidateRequest, SaveCandidateResult, CandidateRevisionResult, CandidateRecoveryRequest, CandidateRecoveryResult, CandidateListRequest, CandidateListResult, WorkListRequest, WorkListFrame, BusinessQuestionListRequest, BusinessQuestionFrame, BusinessAnswerRequest, BusinessAnswerResult, ProfessionalWorkRequest, ProfessionalWorkFrame } from './types.ts'
@@ -141,22 +142,32 @@ export default class DataOSRemote extends TypertRemoteService {
     if(!lease||!authority.listAssignedWork||((request.scope==='analysis'||request.scope==='demand-analysis')&&!authority.readAnalysis)){yield unavailable;return}
     const lifetime=AbortSignal.any([signal,peer.signal,this.lifetime.signal])
     const generation=AbortSignal.any([lifetime,lease.signal])
-    let wake:(()=>void)|undefined
-    const invalidated=new Promise<WorkListFrame>(resolve=>{
-      wake=()=>resolve(unavailable)
-      if(generation.aborted)wake()
-      else generation.addEventListener('abort',wake,{once:true})
-    })
     try{
-      const read=request.scope==='demand-analysis'?authority.readAnalysis!(lease.context,generation,{projectId:request.projectId,demandId:request.demandId}):request.scope==='analysis'?authority.readAnalysis!(lease.context,generation,request.sessionId):authority.listAssignedWork(lease.context,generation,request.scope==='session'?request.sessionId:undefined)
-      const result=await Promise.race([invalidated,read])
-      if(lifetime.aborted)return
-      if(generation.aborted||result.status!=='available'){yield unavailable;return}
-      yield result
-      await invalidated
+      let previous:string|undefined
+      // Roster only: bounded re-observation of the trusted DB projection lets a
+      // committed answer or receipt from another actor/process reach My Work.
+      // Exact-session and evidence snapshots keep their existing semantics.
+      while(!generation.aborted){
+        let wake:(()=>void)|undefined
+        const invalidated=new Promise<WorkListFrame>(resolve=>{
+          wake=()=>resolve(unavailable)
+          if(generation.aborted)wake()
+          else generation.addEventListener('abort',wake,{once:true})
+        })
+        try{
+          const read=request.scope==='demand-analysis'?authority.readAnalysis!(lease.context,generation,{projectId:request.projectId,demandId:request.demandId}):request.scope==='analysis'?authority.readAnalysis!(lease.context,generation,request.sessionId):authority.listAssignedWork(lease.context,generation,request.scope==='session'?request.sessionId:undefined)
+          const result=await Promise.race([invalidated,read])
+          if(lifetime.aborted)return
+          if(generation.aborted||result.status!=='available'){yield unavailable;return}
+          const fingerprint=JSON.stringify(result)
+          if(fingerprint!==previous){previous=fingerprint;yield result}
+          if(request.scope!=='assigned'){await invalidated;break}
+        }finally{if(wake)generation.removeEventListener('abort',wake)}
+        // No overlapping reads and no unchanged payloads; an abort clears the timer.
+        await delay(8_000,undefined,{signal:generation})
+      }
       if(!lifetime.aborted)yield unavailable
     }catch{if(!lifetime.aborted)yield unavailable}
-    finally{if(wake)generation.removeEventListener('abort',wake)}
   }
 
   /** Independent read-only assignment from the deployment-authorized recipient. */

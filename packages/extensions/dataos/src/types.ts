@@ -40,7 +40,7 @@ export type CandidateListResult =
   | { status:'unavailable';authorized:false }
 
 /** Assigned demand is a domain work reference, not a DSH session. */
-export interface AssignedWork {demandId:string;projectId:string;title:string;status:string;revision:number;sessionId:string|null}
+export interface AssignedWork {demandId:string;projectId:string;title:string;status:string;revision:number;sessionId:string|null;/** Positive, durable, unacknowledged resume event on this binding; absence is not an Agent state. */resumePending?:true}
 export interface DemandScope {projectId:string;demandId:string}
 export type WorkSelector=string|DemandScope
 export type WorkListRequest = {scope:'assigned'}|{scope:'session'|'analysis';sessionId:string}|({scope:'demand-analysis'}&DemandScope)

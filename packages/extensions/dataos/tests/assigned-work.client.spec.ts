@@ -60,3 +60,12 @@ it('validates unbound domain snapshots but rejects invented execution state',()=
  expect(verifyAssignedWork({...value,analysis:{...analysis,execution:{agent:'idle',resume:'empty'}}})).toBeUndefined()
  expect(verifyAssignedWork({...value,analysis:{...analysis,projectId:'foreign'}})).toBeUndefined()
 })
+
+it('only accepts a positive durable handoff signal on an exact bound work item',()=>{
+ const pending={...item,resumePending:true}
+ expect(verifyAssignedWork({...frame,items:[pending]})?.items[0]).toEqual(pending)
+ for(const row of [{...pending,resumePending:false},{...pending,resumePending:'true'},{...pending,sessionId:null}]){
+  expect(verifyAssignedWork({...frame,items:[row as never]})).toBeUndefined()
+ }
+ expect(verifyAssignedWork(frame)?.items[0]).not.toHaveProperty('resumePending')
+})

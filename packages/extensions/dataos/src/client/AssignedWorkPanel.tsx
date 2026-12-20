@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react'
 import {Button,Input,Tag} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {AssignedWork,WorkListFrame} from '../types.ts'
 import {orderAssignedWork,sameWorkBinding,sameDomainSnapshot,verifyAssignedWork} from './assigned-work.ts'
-import type {AttentionPresentation} from './execution-attention.ts'
+import {workAttentionGroup,type AttentionPresentation} from './execution-attention.ts'
 import {DemandAnalysisPanel,type RenderProjectContracts} from './DemandAnalysisPanel.tsx'
 import type {FollowSessionWork} from './WorkScope.tsx'
 import type {WorkFollower,FollowDemandAnalysis} from './authorized-work-stream.ts'
@@ -49,7 +49,11 @@ export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention
  const visible=orderAssignedWork(scoped.filter(item=>!query.trim()||[item.title,item.demandId,item.projectId].some(v=>v.toLowerCase().includes(query.trim().toLowerCase()))),attentionOrder)
  const selectedWork=focusTarget?exactFocusWork(frame,focusTarget):selected&&visible.find(row=>sameDomainSnapshot(row,selected))
  const presented=visible.map(item=>({item,presentation:item.sessionId&&sessionAvailable(item.sessionId)?attention(item.sessionId):undefined}))
- const urgent=presented.filter(row=>row.presentation?.urgent===true),other=presented.filter(row=>row.presentation?.urgent!==true)
+ const groups=([
+  {id:'human',name:'需要人工处理',rows:presented.filter(row=>workAttentionGroup(row.item,row.presentation)==='human')},
+  {id:'handoff',name:'待 AI 接续',rows:presented.filter(row=>workAttentionGroup(row.item,row.presentation)==='handoff')},
+  {id:'other',name:'其他项目工作',rows:presented.filter(row=>workAttentionGroup(row.item,row.presentation)==='other')},
+ ] as const)
  async function resume(item:AssignedWork){
   if(openingController.current||!item.sessionId||!sessionAvailable(item.sessionId)||!live.current?.items.some(row=>sameWorkBinding(row,item)))return
   const controller=new AbortController()
@@ -80,9 +84,9 @@ export function AssignedWorkPanel({follow,sessionAvailable,openSession,attention
       {view==='projects'?<><Button variant="ghost" size="sm" onClick={()=>{setProject('');setSelected(undefined);setQuery('')}}>所有项目</Button>{!projectMissing&&<strong>{project}</strong>}</>:<label>项目空间 <select value={project} disabled={!!opening} onChange={e=>{setProject(e.currentTarget.value);setSelected(undefined)}}><option value="">全部已授权项目</option>{projectMissing&&<option value={project} disabled>所选项目不可见</option>}{projects.map(id=><option key={id} value={id}>{id}</option>)}</select></label>}
       <Input aria-label="搜索项目工作" placeholder="搜索需求标题" value={query} onChange={e=>setQuery(e.currentTarget.value)}/>
      </div>
-     {projectMissing?<p role="status">所选项目当前不在授权清单中。请主动选择其他项目。</p>:visible.length===0?<p role="status">当前授权清单无匹配工作。</p>:<div className={css.workList} style={{marginTop:20}}>{([{name:'需要人工处理',rows:urgent},{name:'其他项目工作',rows:other}] as const).map(group=><section key={group.name} aria-label={group.name} className={css.workGroup}><h3 style={{margin:0,fontSize:14}}>{group.name} · {group.rows.length}</h3>{group.rows.length?group.rows.map(({item,presentation})=><article key={item.demandId} className={css.workCard}>
-      <div style={{display:'grid',gap:6,minWidth:0,overflowWrap:'anywhere'}}><strong>{item.title}</strong><small>项目 {item.projectId} · r{item.revision}</small><div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Tag>{statusLabels[item.status]??item.status}</Tag>{presentation&&<Tag tone={presentation.urgent?'warning':'neutral'}>{presentation.label}</Tag>}</div>{presentation?.urgent&&<small>需进入当前协作查看请求和依据。</small>}</div>
-      <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>{followAnalysis&&(item.sessionId||followDemandAnalysis)&&<Button size="sm" variant="primary" disabled={!!opening} onClick={()=>{if(onOpenInvestigation)onOpenInvestigation(item);else setSelected(item)}}>查看需求调查</Button>}{item.sessionId&&sessionAvailable(item.sessionId)?<Button size="sm" variant="outline" disabled={!!opening} onClick={()=>void resume(item)}>{opening===item.demandId?'正在确认授权…':presentation?.action??'继续工作'}</Button>:<small>{item.sessionId?'已绑定会话当前不可用':'尚未绑定执行会话'}</small>}</div>
+     {projectMissing?<p role="status">所选项目当前不在授权清单中。请主动选择其他项目。</p>:visible.length===0?<p role="status">当前授权清单无匹配工作。</p>:<div className={css.workList} style={{marginTop:20}}>{groups.filter(group=>group.rows.length||group.id==='human').map(group=><section key={group.name} aria-label={group.name} className={css.workGroup}><h3 style={{margin:0,fontSize:14}}>{group.name} · {group.rows.length}</h3>{group.rows.length?group.rows.map(({item,presentation})=><article key={item.demandId} className={css.workCard} data-attention-group={group.id}>
+      <div style={{display:'grid',gap:6,minWidth:0,overflowWrap:'anywhere'}}><strong>{item.title}</strong><small>项目 {item.projectId} · r{item.revision}</small><div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Tag>{statusLabels[item.status]??item.status}</Tag>{presentation&&<Tag tone={presentation.urgent?'warning':'neutral'}>{presentation.label}</Tag>}{item.resumePending&&<Tag tone="info">协作答复待 AI 接续</Tag>}</div>{presentation?.urgent?<small>需进入当前协作查看请求和依据。</small>:item.resumePending?<small>答复已记录；接收尚未确认。</small>:null}</div>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>{followAnalysis&&(item.sessionId||followDemandAnalysis)&&<Button size="sm" variant={presentation?.urgent&&item.sessionId&&sessionAvailable(item.sessionId)?'outline':'primary'} disabled={!!opening} onClick={()=>{if(onOpenInvestigation)onOpenInvestigation(item);else setSelected(item)}}>查看需求调查</Button>}{item.sessionId&&sessionAvailable(item.sessionId)?<Button size="sm" variant={presentation?.urgent?'primary':'outline'} disabled={!!opening} onClick={()=>void resume(item)}>{opening===item.demandId?'正在确认授权…':presentation?.action??(item.resumePending?'进入 AI 协作':'继续工作')}</Button>:<small>{item.sessionId?'已绑定会话当前不可用':'尚未绑定执行会话'}</small>}</div>
      </article>):<small>当前筛选范围无此类已知事项。</small>}</section>)}</div>}
     </>}
     {frame.hasMore&&<small>当前展示前 50 项已分配需求，项目筛选仅作用于此清单。</small>}

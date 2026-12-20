@@ -48,3 +48,9 @@ export function attentionPresentation(sessionId:string,attention:Attention,statu
   default:return generic.decision
  }
 }
+
+/** Human attention outranks a simultaneous durable handoff. An unacknowledged
+ * event means work can be picked up, not that an Agent is running or has completed it. */
+export function workAttentionGroup(work:{resumePending?:true},native:AttentionPresentation|undefined):'human'|'handoff'|'other'{
+ return native?.urgent?'human':work.resumePending===true?'handoff':'other'
+}
