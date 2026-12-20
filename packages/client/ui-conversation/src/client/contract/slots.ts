@@ -294,6 +294,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      * portal to the document body because the docked composer contains them.
      */
     'conversation.composer': { kind: 'chain'; scope: 'session'; owner: ComposerChainProps }
+    /** Session-aware visible blank-state chrome, independent of resident composer. */
+    'conversation.hero.presentation': { kind: 'hoc'; scope: 'session-maybe'; owner: HeroPresentationOwnerProps }
     /** Workspace picker shown by the blank-session Hero. */
     'conversation.hero.workspace': { kind: 'single'; scope: 'root'; owner: EmptyWorkspaceOwnerProps }
     /** Layers wrapping the Conversation scroll body; `hero` reports a blank, standalone home. */
@@ -397,6 +399,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
         'conversation.decision.context': { kind: 'list'; scope: 'session' }
         'conversation.composer.bar': { kind: 'single'; scope: 'session-maybe' }
         'conversation.input.dock': { kind: 'list'; scope: 'session' }
+        'conversation.hero.presentation': { kind: 'hoc'; scope: 'session-maybe' }
         'conversation.hero.frame': { kind: 'hoc'; scope: 'root' }
         'conversation.hero.brand.mark': { kind: 'single'; scope: 'root' }
         'conversation.hero.headline': { kind: 'hoc'; scope: 'root'; inline: true }
@@ -732,6 +735,15 @@ export interface ComposerChainProps {
 export interface HeroFrameOwnerProps {
   /** Whether the body shows the blank home of a standalone, non-embedded Conversation. */
   hero: boolean
+}
+
+/** Optional replacement of hero chrome; input, submission and approval remain native.
+ * The original execution environment controls may be relocated, but must remain
+ * accessible when their selection is required to use the composer. */
+export interface HeroPresentationOwnerProps {
+  occurrence: 'main' | 'embedded'
+  workspaceReady: boolean
+  controls: ReactNode
 }
 
 /** Brand-mark presentation selected by the blank home. */

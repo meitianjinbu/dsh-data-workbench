@@ -189,8 +189,12 @@ export function ConversationContent(props: ConversationContentProps) {
 
   const composerBar = (
     <div className={clsx(css.composerStack, hero && css.composerHero)}>
-      {hero && <HeroShell t={t} renderSlot={renderSlot} headline={props.headline} standalone={props.variant !== 'embedded'} />}
-      {hero && heroWorkspaceRow}
+      {hero && renderSlot('conversation.hero.presentation', {
+        occurrence: props.variant, workspaceReady: chipTitle !== undefined, controls: heroWorkspaceRow,
+      }, { children: <>
+        <HeroShell t={t} renderSlot={renderSlot} headline={props.headline} standalone={props.variant !== 'embedded'} />
+        {heroWorkspaceRow}
+      </> })}
       {zone !== undefined && renderSlot('conversation.input.dock', zone)}
       {inputBar}
     </div>

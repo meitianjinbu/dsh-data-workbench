@@ -88,5 +88,5 @@ export function governanceQuoteReference(work:import('../types.ts').AssignedWork
  const reference=governanceReference(work,snapshot,sessionId,target)
  if(!reference)return undefined
  const repair=target.kind==='repair'
- return {text:JSON.stringify(reference),summary:{label:(repair?'修复对象':'验收反例')+' · r'+reference.verificationRevision,title:repair?target.componentId:work.title,detail:'项目 '+reference.projectId+' · 基线 r'+reference.agreementRevision,body:repair?'当前待修复组件 · 验收 r'+reference.verificationRevision:'历史消费验收 · r'+reference.verificationRevision}}
+ return {text:JSON.stringify(reference),summary:{label:(repair?'修复对象':'验收反例')+' · r'+reference.verificationRevision,title:repair?target.componentId:work.title,detail:'项目 '+reference.projectId+' · 基线 r'+reference.agreementRevision,body:repair?target.componentId+' · 待修复':'基线 r'+reference.agreementRevision+' · 验收反例'}}
 }

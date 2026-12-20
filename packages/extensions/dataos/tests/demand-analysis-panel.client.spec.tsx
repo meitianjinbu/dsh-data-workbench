@@ -139,7 +139,7 @@ it('revalidates a governance repair target and passes only versioned identifiers
  await ui.findByText('已将治理证据加入当前 AI 会话草稿；尚未发送。')
  expect(JSON.parse(insert.mock.calls[0]![0])).toEqual({kind:'DataOSGovernanceReference',demandId:'d',projectId:'p',sessionId:'s',aggregateRevision:9,agreementRevision:2,agreementHash:hash,verificationRevision:1,componentId:'dashboard',authorized:false})
  expect(insert.mock.calls[0]![0]).not.toContain('Private repair detail')
- expect(insert.mock.calls[0]![1]).toMatchObject({label:'修复对象 · r1',title:'dashboard'})
+ expect(insert.mock.calls[0]![1]).toMatchObject({label:'修复对象 · r1',title:'dashboard',body:'dashboard · 待修复'})
  fireEvent.click(ui.getByRole('button',{name:'引用验收反例 r1 到 AI'}))
  await ui.findByText('调查已变化或授权不可用，未引用。请刷新后重试。')
  expect(insert).toHaveBeenCalledTimes(1)

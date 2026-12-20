@@ -156,6 +156,8 @@ function mount(
     headerOnly?: boolean
     /** Render the content as an embedded occurrence instead of the main one. */
     embedded?: boolean
+    /** Presentation-only hero override; native composer is not a child of it. */
+    heroPresentation?: boolean
   } = {},
 ) {
   const sessionId = 'sessionId' in options ? options.sessionId : SID
@@ -225,6 +227,7 @@ function mount(
       frameOwners.push(owner as HeroFrameOwnerProps)
       return <div data-testid="hero-frame">{opts?.children}</div>
     }
+    if (key === 'conversation.hero.presentation') return options.heroPresentation ? <div data-testid="custom-hero">Task presentation</div> : opts?.children
     if (key === 'conversation.hero.headline') return <span data-testid="hero-headline">{opts?.children}</span>
     if (key === 'conversation.session.header.views.actions') {
       actionsOwner = owner as ConversationViewActionsOwnerProps
@@ -733,6 +736,19 @@ describe('ConversationRoot resident composer', () => {
     expect(frame.contains(after)).toBe(true)
     expect(b.frameOwner()).toEqual({ hero: false })
     expect(b.view.getByTestId('view-chat')).toBeTruthy()
+  })
+
+  it('allows hero presentation to be replaced without replacing the native editor or its draft', () => {
+    const b = mount(sessionSnapshotOf({ blank: true }), undefined, undefined, { heroPresentation: true })
+    expect(b.view.getByTestId('custom-hero')).toBeTruthy()
+    expect(b.view.queryByText('探索未至之境')).toBeNull()
+    const before = b.view.getByRole('textbox')
+    act(() => { b.wiring.setDraft('keep task draft') })
+    b.session.set(sessionSnapshotOf({ blank: false }))
+    b.rerender()
+    expect(b.view.queryByTestId('custom-hero')).toBeNull()
+    expect(b.view.getByRole('textbox')).toBe(before)
+    expect(b.wiring.snapshot.draft).toBe('keep task draft')
   })
 
   it('wraps the scroll body in the hero frame', () => {

@@ -272,3 +272,13 @@
 
 .governanceQuote{border:1px solid #b9cbee;border-radius:6px;background:#fff;color:#2455a4;padding:6px 8px;text-align:start;font:inherit;font-size:12px;cursor:pointer;overflow-wrap:anywhere;width:fit-content;max-width:100%}
 .governanceQuote:disabled{opacity:.55;cursor:default}.governanceQuote:focus-visible{outline:2px solid #315cd5;outline-offset:2px}
+
+/* Task-owned blank Session chrome; the native composer is the next resident sibling. */
+.aiStart{display:grid;gap:10px;min-width:0;width:100%;padding:16px 18px;border:1px solid #e1e7ef;border-radius:10px;background:#f8fafc;box-sizing:border-box;color:#182337}
+.aiStart strong{font-size:19px;line-height:1.35;font-weight:660}
+.aiStart p{font-size:13px;line-height:1.6;color:#52647e;margin:5px 0 0}
+.aiStart small{font-size:12px;color:#9a4b0d}
+.aiEnvironment{border-top:1px solid #e1e7ef;padding-top:8px;color:#52647e;font-size:12px}
+.aiEnvironment summary{cursor:pointer;width:max-content;max-width:100%;padding:2px 0}
+.aiEnvironment summary:focus-visible{outline:2px solid #315cd5;outline-offset:3px}
+.aiEnvironment>div{padding-inline:0}
