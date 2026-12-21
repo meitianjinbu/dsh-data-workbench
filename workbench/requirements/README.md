@@ -6,6 +6,10 @@ Current code contains partial diagnostic, SQLite demand/intake transaction, PG c
 
 Controls: node workbench/requirements/governance/check.mjs; node --test workbench/requirements/governance/check.test.mjs. Structural gate is not product acceptance or branch protection. Do not resume feature development before R0 release.
 
+## DataOS G2: domain-owned metadata capability
+
+The trusted SQLite Host gateway exposes `listOwnedNativeRevisions(context,{domainId,limit?})` and `readOwnedNativeRevision(context,reference)` for an authenticated DATA_OWNER with an explicit domain grant. The native Host authority preserves validated immutable domain grants in the same opaque peer lease that enforces expiry, rebind, invalidation and disconnect. Inventory is bounded (default 50, maximum 100, explicit overflow), tenant/domain-scoped and independent of project membership; the detail resolves only an exact kind/domain/id/version/content hash. Registered product and contract documents remain candidates. Product publication is a separate verified receipt hash, not a status inferred from the document; contracts do not have an independent product-release status. Both responses grant neither a data-plane permission nor a new publication or mutation capability. This is an in-process Host seam, not a model tool, Remote domain catalog or production enterprise identity integration. See the G2 trace and delivery-state inventory for current qualification.
+
 ## Historical README (preserved for provenance, not current instructions)
 
 # Data Workbench Requirement Engineering — DSH P0

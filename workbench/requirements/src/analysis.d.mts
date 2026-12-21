@@ -1,4 +1,4 @@
-export interface AnalysisPrincipal {readonly tenantId:string;readonly actorId:string;readonly roles:readonly string[];readonly projectIds?:readonly string[]}
+export interface AnalysisPrincipal {readonly tenantId:string;readonly actorId:string;readonly roles:readonly string[];readonly projectIds?:readonly string[];readonly domainIds?:readonly string[]}
 export declare function authenticatedPrincipal(principal:unknown,tenantId?:string):AnalysisPrincipal
 export interface SourceHit {
  id:string

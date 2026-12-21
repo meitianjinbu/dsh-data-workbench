@@ -25,10 +25,11 @@ const sessionSeed=fileURLToPath(new URL('../../../snapshots/web/seeded-history/s
 const demandId='v5-browser-demand'
 const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project','second-project']}
 const business={tenantId:'local-fixture',actorId:'local-business',roles:['BUSINESS'],projectIds:['local-project','second-project']}
-const orderFormal=orderFormalFixture(bp.tenantId,'v5-order-freshness',true)
+const orderFormal=orderFormalFixture(bp.tenantId,'v5-order-freshness',true,true)
 const professional={tenantId:'local-fixture',actorId:'local-bi-owner',roles:['BI_OWNER'],projectIds:['second-project']}
 const developer={tenantId:'local-fixture',actorId:'local-developer',roles:['DATA_DEVELOPER'],projectIds:['second-project']}
 const operator={tenantId:'local-fixture',actorId:'local-operator',roles:['DATA_OPS'],projectIds:['second-project']}
+const dataOwner={tenantId:'local-fixture',actorId:'local-data-owner',roles:['DATA_OWNER'],projectIds:['second-project'],domainIds:['sales']}
 const isRecord=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 
 /** Adapt one recorded closed turn, not a fabricated browser data provider. The exact tool
@@ -90,11 +91,11 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
   authorizeBaseline:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,referencesResolved:true,authorizationId:'web-baseline-fixture'}),
   authorizeHandoff:({principal,subjectHash,subject})=>{
    const componentId=isRecord(subject)&&isRecord(subject.component)&&typeof subject.component.id==='string'?subject.component.id:''
-   const recipient=componentId==='order_metric'||componentId==='order_event_completeness'?developer:componentId==='order_dashboard'?professional:componentId==='order_lag_alert'?operator:undefined
+   const recipient=componentId==='order_metric'||componentId==='order_event_completeness'?developer:componentId==='order_dashboard'?professional:componentId==='order_lag_alert'?operator:componentId==='order_access_dataset'?dataOwner:undefined
    if(!recipient)throw Error('Fixture handoff not recognized')
    return {actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'web-handoff-fixture',developmentContext:orderFormal.developmentContext(componentId),ownerRole:recipient.roles[0]!,recipient:{tenantId:recipient.tenantId,projectId:'second-project',actorId:recipient.actorId,role:recipient.roles[0]!}}
   },
-  verifyConsumption:({subjectHash,subject})=>({subjectHash,independent:true,sourcesCurrent:true,evidenceRef:'web-independent-check',keys:['date'],expected:[{date:'2026-12-01',lag:5}],actual:[{date:'2026-12-02',lag:5}],componentResults:[{componentId:'order_metric',status:'PASS'},{componentId:'order_dashboard',status:'PASS'},{componentId:'order_lag_alert',status:'PASS'},...(isRecord(subject)&&subject.demandId==='v5-order-freshness'?[{componentId:'order_event_completeness',status:'PASS'}]:[])]}),
+  verifyConsumption:({subjectHash,subject})=>({subjectHash,independent:true,sourcesCurrent:true,evidenceRef:'web-independent-check',keys:['date'],expected:[{date:'2026-12-01',lag:5}],actual:[{date:'2026-12-02',lag:5}],componentResults:[{componentId:'order_metric',status:'PASS'},{componentId:'order_dashboard',status:'PASS'},{componentId:'order_lag_alert',status:'PASS'},...(isRecord(subject)&&subject.demandId==='v5-order-freshness'?[{componentId:'order_event_completeness',status:'PASS'},{componentId:'order_access_dataset',status:'PASS'}]:[])]}),
   assessImpact:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,evidenceRef:'web-order-impact',impacts:[{componentId:'order_dashboard',reason:'时效统计窗口不一致'}]})
  })
  onTestFinished(()=>gateway.close())
@@ -136,6 +137,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  expect(bothProjects).toMatchObject({status:'available',items:expect.arrayContaining([expect.objectContaining(expectedWork),expect.objectContaining({demandId:'v5-order-freshness',projectId:'second-project'})]),hasMore:false})
  expect(bothProjects.items).toHaveLength(2)
  let misconfiguredBiPolicyCalls=0
+ let misconfiguredOwnerPolicyCalls=0
  let focusReader:ProfessionalFocusReader|undefined
  let reviewBridge:ProfessionalReviewBridge|undefined
  // Browser transport fixture: run the actual scoped native executor, but let
@@ -150,8 +152,9 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    principal.actorId===operator.actorId&&principal.tenantId===operator.tenantId&&component.projectId==='second-project'&&component.componentId==='order_lag_alert'&&component.ownerRole==='DATA_OPS'?
     [{id:'dw-ops-fixture',platform:'DATAWORKS',label:'DataWorks 运维测试入口',url:'https://workspace.test/operations/dataworks'},
      {id:'flink-ops-fixture',platform:'FLINK',label:'Flink 运维测试入口',url:'https://workspace.test/operations/flink'}]:
-   // Intentionally misconfigured policy: the Host must never forward a BI recipient's platform entry.
-   component.ownerRole==='BI_OWNER'?(misconfiguredBiPolicyCalls++,[{id:'blocked-bi',platform:'DATAWORKS',label:'错误授权测试入口',url:'https://workspace.test/blocked-bi'}]):[]
+   // Intentionally misconfigured policy: the Host must never forward either responsibility role's platform entry.
+   component.ownerRole==='BI_OWNER'?(misconfiguredBiPolicyCalls++,[{id:'blocked-bi',platform:'DATAWORKS',label:'错误授权测试入口',url:'https://workspace.test/blocked-bi'}]):
+   component.ownerRole==='DATA_OWNER'?(misconfiguredOwnerPolicyCalls++,[{id:'blocked-owner',platform:'DATAWORKS',label:'错误授权测试入口',url:'https://workspace.test/blocked-owner'}]):[]
  },undefined,(principal,item)=>focusReader?.(principal,item),{
   read:(principal,item)=>reviewBridge?.read(principal,item),
   observe:async(context,principal,item,signal)=>reviewBridge?.observe?reviewBridge.observe(context,principal,item,signal):{},
@@ -195,6 +198,9 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  const professionalMarker=randomUUID()
  const developerMarker=randomUUID()
  const operatorMarker=randomUUID()
+ const ownerMarker=randomUUID()
+ const ownerBindings=new Map<GatewayPeer,()=>void>()
+ let ownerRevoked=false
  const operatorBindings=new Map<GatewayPeer,()=>void>()
  let operatorRevoked=false
  const developerBindings=new Map<GatewayPeer,()=>void>()
@@ -215,6 +221,8 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
   developerBindings.clear()
   for(const dispose of operatorBindings.values())dispose()
   operatorBindings.clear()
+  for(const dispose of ownerBindings.values())dispose()
+  ownerBindings.clear()
  }
  const off=scaffold.ctx.on('webserver/index-inject',(_table,peer)=>{
   pagePeer=peer
@@ -234,6 +242,9 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    }
    if(!operatorRevoked&&!peer.signal.aborted&&Date.now()<expiresAt&&matches.length===1&&matches[0]===fixtureCookie+'='+operatorMarker){
     if(!operatorBindings.has(peer)){operatorBindings.set(peer,authority.bind(peer,operator,expiresAt));peer.signal.addEventListener('abort',()=>operatorBindings.delete(peer),{once:true})}
+   }
+   if(!ownerRevoked&&!peer.signal.aborted&&Date.now()<expiresAt&&matches.length===1&&matches[0]===fixtureCookie+'='+ownerMarker){
+    if(!ownerBindings.has(peer)){ownerBindings.set(peer,authority.bind(peer,dataOwner,expiresAt));peer.signal.addEventListener('abort',()=>ownerBindings.delete(peer),{once:true})}
    }
    if(!fixtureRevoked&&!peer.signal.aborted&&Date.now()<expiresAt&&
       matches.length===1&&matches[0]===fixtureCookie+'='+fixtureMarker){
@@ -351,8 +362,75 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     await gateway.handoffComponent(bp,{...orderCommand('handoff-dashboard'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_dashboard'})
     await gateway.handoffComponent(bp,{...orderCommand('handoff-ops'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_lag_alert'})
     await gateway.handoffComponent(bp,{...orderCommand('handoff-completeness'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_event_completeness'})
-    verification=await gateway.recordConsumptionVerification(bp,{...orderCommand('verify'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash})
-    expect(verification.consumptionStatus).toBe('FAIL')
+    // Data owner receives an independent domain-responsibility component,
+    // through its own authorized browser context and recipient assignment.
+    const ownerPage=await newEnglishPage(browser)
+    try{
+     await ownerPage.context().addCookies([{name:fixtureCookie,value:ownerMarker,url:new URL(scaffold.baseUrl).origin,httpOnly:true,sameSite:'Strict'}])
+     await ownerPage.setViewportSize({width:1440,height:900})
+     await ownerPage.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
+     const ownerWork=ownerPage.getByRole('region',{name:'专业交付工作'})
+     await ownerWork.getByRole('heading',{name:'数据责任工作',exact:true}).waitFor({timeout:30_000})
+     await ownerWork.getByText('当前没有已分配的交付组件',{exact:true}).waitFor()
+     await ownerPage.locator('[data-dataos-shell="navigation"]').getByText('数据负责人',{exact:true}).waitFor()
+     expect(await ownerPage.getByRole('button',{name:'项目交付',exact:true}).count()).toBe(0)
+     expect(await ownerWork.getByRole('region',{name:'组件交付工作区'}).count()).toBe(0)
+     // The same native peer proves separate domain-owned metadata access
+     // through the Host gateway; these results are not a Client asset UI.
+     const ownerPeer=ownerBindings.keys().next().value
+     const ownerLease=ownerPeer&&authority.lease(ownerPeer)
+     if(!ownerLease)throw Error('Missing authenticated Data Owner peer lease')
+     const inventory=await authority.gateway.listOwnedNativeRevisions(ownerLease.context,{domainId:'sales'})
+     expect(inventory).toMatchObject({status:'available',domainId:'sales',hasMore:false,authorized:false,dataAccessGranted:false})
+     expect(inventory.items).toHaveLength(2)
+     const productItem=inventory.items.find(row=>row.ref.kind==='DataProduct')
+     const contractItem=inventory.items.find(row=>row.ref.kind==='DataContract')
+     if(!productItem||!contractItem)throw Error('Missing domain-owned native revisions')
+     expect(productItem).toMatchObject({ref:{id:'fixture-renewal-product'},publication:{status:'PUBLISHED'}})
+     expect(contractItem).toMatchObject({ref:{id:'fixture-renewal-contract'},publication:{status:'NOT_APPLICABLE'}})
+     expect(await authority.gateway.readOwnedNativeRevision(ownerLease.context,productItem.ref)).toMatchObject({revision:{ref:productItem.ref},publication:productItem.publication,authorized:false,dataAccessGranted:false})
+     expect(await authority.gateway.readOwnedNativeRevision(ownerLease.context,contractItem.ref)).toMatchObject({revision:{ref:contractItem.ref},publication:contractItem.publication,authorized:false,dataAccessGranted:false})
+     await expect(authority.gateway.listOwnedNativeRevisions(ownerLease.context,{domainId:'foreign-domain'})).rejects.toMatchObject({code:'FORBIDDEN'})
+     if(beforeAssignment)await ownerPage.screenshot({path:join(beforeAssignment,'01zq-owner-empty-1440.png')})
+     await gateway.handoffComponent(bp,{...orderCommand('handoff-owner'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_access_dataset'})
+     verification=await gateway.recordConsumptionVerification(bp,{...orderCommand('verify'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash})
+     expect(verification.consumptionStatus).toBe('FAIL')
+     const ownerList=ownerWork.getByRole('complementary',{name:'组件工作清单'})
+     await ownerList.getByRole('button',{name:/order_access_dataset/u}).waitFor({timeout:30_000})
+     expect(await ownerList.locator('button[data-work-item]').count()).toBe(1)
+     expect(await ownerList.getByRole('button',{name:/order_metric|order_dashboard|order_lag_alert|order_event_completeness/u}).count()).toBe(0)
+     expect(await ownerPage.getByText('V5 月度续约率需求',{exact:true}).count()).toBe(0)
+     await ownerList.getByRole('button',{name:/order_access_dataset/u}).click()
+     const ownerDesk=ownerWork.getByRole('region',{name:'组件交付工作区'})
+     await ownerDesk.getByRole('tab',{name:'责任核查',exact:true}).waitFor()
+     const ownerReview=ownerDesk.getByRole('region',{name:'数据责任核查',exact:true})
+     await ownerReview.getByText('契约义务 · 未核验',{exact:true}).waitFor()
+     await ownerReview.getByText('其他角色义务 · 1',{exact:true}).waitFor()
+     expect(await ownerReview.locator('details').evaluate(el=>el instanceof HTMLDetailsElement&&!el.open)).toBe(true)
+     expect(await ownerDesk.getByRole('button',{name:/研发输入|运维输入|运行前核查|打开 DataWorks|打开 Flink|错误授权测试入口|确认通过|发布/u}).count()).toBe(0)
+     expect(await ownerPage.locator('[data-conversation-scroll]:visible').count()).toBe(0)
+     expect(misconfiguredOwnerPolicyCalls).toBe(0)
+     if(beforeAssignment)await ownerPage.screenshot({path:join(beforeAssignment,'01zr-owner-responsibility-review-1440.png')})
+     await ownerReview.getByRole('button',{name:'定位义务：订单访问范围符合经营域授权',exact:true}).click()
+     const ownerInput=ownerDesk.getByRole('region',{name:'正式责任核查输入',exact:true})
+     const ownerObligation=ownerInput.locator('details[data-obligation-id="order-access-obligation"]')
+     await expect.poll(()=>ownerObligation.evaluate(el=>el instanceof HTMLDetailsElement&&el.open&&el.ownerDocument.activeElement===el.querySelector('summary'))).toBe(true)
+     await ownerObligation.getByText('fixture:order-access-scope',{exact:true}).waitFor()
+     await ownerObligation.getByText('契约要求，不代表已经验证或通过。',{exact:true}).waitFor()
+     if(beforeAssignment)await ownerPage.screenshot({path:join(beforeAssignment,'01zs-owner-formal-input-1440.png')})
+     await ownerDesk.getByRole('tab',{name:/责任核查输入/u}).locator('[data-dockkit-tab-close]').click()
+     await ownerDesk.getByRole('button',{name:'查看交接证据',exact:true}).click()
+     await ownerDesk.getByText('交接依据',{exact:true}).waitFor()
+     await ownerDesk.getByText('已核对接收人、当前项目成员资格与角色。本记录是交接依据，不是独立验收结论或执行授权。',{exact:true}).waitFor()
+     ownerRevoked=true
+     for(const dispose of ownerBindings.values())dispose()
+     ownerBindings.clear()
+     await expect(authority.gateway.readOwnedNativeRevision(ownerLease.context,productItem.ref)).rejects.toMatchObject({code:'UNAUTHENTICATED'})
+     await ownerWork.getByText('专业交付权限不可用。',{exact:true}).waitFor({timeout:20_000})
+     expect(await ownerDesk.count()).toBe(0)
+     expect(await ownerWork.getByText('order_access_dataset',{exact:true}).count()).toBe(0)
+     if(beforeAssignment)await ownerPage.screenshot({path:join(beforeAssignment,'01zt-owner-withdrawn-1440.png')})
+    }finally{await ownerPage.close()}
     await recipientWork.getByRole('button',{name:/order_dashboard/u}).waitFor({timeout:30_000})
     expect(recipientLeases().size).toBe(1)
     expect(await recipientWork.getByText('order_metric',{exact:true}).count()).toBe(0)
@@ -408,6 +486,8 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     await capture('01t2-unbound-order-component-check-1440')
     await metricCheck.getByRole('button',{name:'定位组件 order_metric 的交接记录',exact:true}).click()
     await expect.poll(()=>journey.getByRole('article',{name:'组件 order_metric',exact:true}).evaluate(el=>el.ownerDocument.activeElement===el)).toBe(true)
+    await journey.getByRole('button',{name:/消费验收：.*查看证据/u}).click()
+    await expect.poll(()=>journey.getByRole('region',{name:'消费验收记录',exact:true}).evaluate(el=>el.ownerDocument.activeElement===el)).toBe(true)
     await journey.getByText('未交付',{exact:true}).waitFor()
     expect(await recipientPage.locator('[data-conversation-scroll]:visible').count()).toBe(0)
     const dir=process.env.DATAOS_WEB_EVIDENCE_DIR
@@ -716,6 +796,8 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await capture('01v3-domain-governance-component-check-focus-1440')
    await dockMetricCheck.getByRole('button',{name:'定位组件 order_metric 的交接记录',exact:true}).click()
    await expect.poll(()=>desk.getByRole('article',{name:'组件 order_metric',exact:true}).evaluate(el=>el.ownerDocument.activeElement===el)).toBe(true)
+   await journey.getByRole('button',{name:/消费验收：.*查看证据/u}).click()
+   await expect.poll(()=>desk.getByRole('region',{name:'消费验收记录',exact:true}).evaluate(el=>el.ownerDocument.activeElement===el)).toBe(true)
    expect(await desk.locator('[data-dockkit-pane]:visible').count()).toBe(2)
    const checkTab=desk.getByRole('tab',{name:/消费验收/u})
    await checkTab.click({button:'right'})

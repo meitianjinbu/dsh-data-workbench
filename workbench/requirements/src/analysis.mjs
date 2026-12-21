@@ -18,7 +18,8 @@ export function authenticatedPrincipal(principal,tenantId) {
  if(!obj(principal)||!text(principal.tenantId)||!text(principal.actorId)||!Array.isArray(principal.roles)||!principal.roles.length||!principal.roles.every(text))fail('UNAUTHENTICATED')
  if(tenantId!==undefined&&principal.tenantId!==tenantId)fail('TENANT_MISMATCH')
  if (principal.projectIds !== undefined && (!Array.isArray(principal.projectIds) || !principal.projectIds.every(id=>typeof id==='string'&&id.trim().length>0))) throw new AnalysisError('FORBIDDEN')
- return Object.freeze({tenantId:principal.tenantId,actorId:principal.actorId,roles:Object.freeze([...principal.roles]),...(principal.projectIds===undefined?{}:{projectIds:Object.freeze([...principal.projectIds])})})
+ if(principal.domainIds!==undefined&&(!Array.isArray(principal.domainIds)||!principal.domainIds.every(text)))fail('FORBIDDEN')
+ return Object.freeze({tenantId:principal.tenantId,actorId:principal.actorId,roles:Object.freeze([...principal.roles]),...(principal.projectIds===undefined?{}:{projectIds:Object.freeze([...principal.projectIds])}),...(principal.domainIds===undefined?{}:{domainIds:Object.freeze([...principal.domainIds])})})
 }
 const auth=authenticatedPrincipal
 function validatedIntake(intake) {

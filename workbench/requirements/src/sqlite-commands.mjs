@@ -603,7 +603,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         return {subject,subjectHash:hash(subject),blockers,authorized:false}
     }
     const nativeOwner=(p,domainId)=>{
-      if(!text(p?.tenantId)||!text(p?.actorId)||!text(domainId)||!Array.isArray(p.roles)||!p.roles.includes('DATA_OWNER')||!Array.isArray(p.domainIds)||!p.domainIds.includes(domainId))fail('FORBIDDEN')
+      if(!text(p?.tenantId)||!text(p?.actorId)||!text(domainId)||!Array.isArray(p.roles)||!p.roles.includes('DATA_OWNER')||!Array.isArray(p.domainIds)||!p.domainIds.every(text)||!p.domainIds.includes(domainId))fail('FORBIDDEN')
     }
     const readNative=(p,ref)=>{
       nativeOwner(p,ref?.domainId)
@@ -612,14 +612,27 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if(!row||row.domain_id!==ref.domainId)fail('NOT_FOUND')
       let result
       try{result=prepareNativeRevision(JSON.parse(row.document),p.tenantId,row.domain_id)}catch{fail('INVALID_NATIVE_DOCUMENT')}
-      if(result.ref.contentHash!==row.content_hash||ref.contentHash!==row.content_hash)fail('NATIVE_HASH_MISMATCH')
+      if(result.ref.contentHash!==row.content_hash||ref.contentHash!==row.content_hash||result.ref.kind!==ref.kind||result.ref.id!==ref.id||result.ref.version!==ref.version)fail('NATIVE_HASH_MISMATCH')
       return result
+    }
+    // Only called with an exact product reference returned by readNative.
+    const checkedReleaseForProduct=(tenantId,ref)=>{
+      const row=db.prepare('SELECT document FROM native_release WHERE tenant_id=? AND native_id=? AND version=?').get(tenantId,ref.id,ref.version)
+      if(!row)return null
+      const release=checkedRelease(tenantId,JSON.parse(row.document))
+      if(nativeDocumentHash(release.productRef)!==nativeDocumentHash(ref))fail('NATIVE_HASH_MISMATCH')
+      return release
     }
     const releaseRecord=(p,ref)=>{
       const product=readNative(p,ref)
       if(product.ref.kind!=='DataProduct')fail('INVALID_INPUT')
-      const row=db.prepare('SELECT document FROM native_release WHERE tenant_id=? AND native_id=? AND version=?').get(p.tenantId,ref.id,ref.version)
-      return row?JSON.parse(row.document):null
+      return checkedReleaseForProduct(p.tenantId,product.ref)
+    }
+    // A registered document and its publication receipt are distinct facts.
+    const ownedPublication=(tenantId,ref)=>{
+      if(ref.kind==='DataContract')return {status:'NOT_APPLICABLE'}
+      const release=checkedReleaseForProduct(tenantId,ref)
+      return release?{status:'PUBLISHED',releaseHash:release.subjectHash}:{status:'NOT_PUBLISHED'}
     }
     const releaseSubject=(p,r)=>{
       const product=readNative(p,r?.productRef)
@@ -1094,6 +1107,24 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         return result
       })},
       getNativeRevision(p,ref){return transaction(()=>readNative(p,ref))},
+      // Domain-owned versions are independent of projects. This metadata view
+      // neither resolves referenced foreign assets nor grants consumption.
+      listOwnedNativeRevisions(p,r){return transaction(()=>{
+        nativeOwner(p,r?.domainId)
+        const limit=r.limit??50
+        if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('INVALID_INPUT')
+        const rows=db.prepare(`SELECT kind,native_id,version,content_hash FROM native_revision
+          WHERE tenant_id=? AND domain_id=? ORDER BY kind,native_id,version LIMIT ?`).all(p.tenantId,r.domainId,limit+1)
+        const items=rows.slice(0,limit).map(row=>{
+          const {ref,document}=readNative(p,{kind:row.kind,domainId:r.domainId,id:row.native_id,version:row.version,contentHash:row.content_hash})
+          return {ref,name:text(document.name)?document.name:ref.id,publication:ownedPublication(p.tenantId,ref)}
+        })
+        return {status:'available',domainId:r.domainId,items,hasMore:rows.length>limit,authorized:false,dataAccessGranted:false}
+      })},
+      readOwnedNativeRevision(p,ref){return transaction(()=>{
+        const revision=readNative(p,ref)
+        return {revision,publication:ownedPublication(p.tenantId,revision.ref),authorized:false,dataAccessGranted:false}
+      })},
       saveDomainArtifact(p,r){return transaction(()=>{
         const d=domain.get(p,r.demandId)
         if(!p.roles.includes('DATA_BP')||d.bpId!==p.actorId)fail('FORBIDDEN')

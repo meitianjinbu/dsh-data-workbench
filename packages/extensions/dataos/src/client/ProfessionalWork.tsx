@@ -50,6 +50,16 @@ const statuses={HANDED_OFF:'已交接',INVALIDATED:'待修复',REHANDED_OFF:'已
 const types:Record<string,string>={DATASET:'数据集',METRIC:'指标',API:'数据 API',PUSH_SERVICE:'推送服务',BI_DASHBOARD:'BI 看板',APPLICATION_FEATURE:'应用功能',DATA_EXPORT:'数据导出',AGENT_CAPABILITY:'Agent 能力'}
 const titles={spec:'交付规格',evidence:'交接证据',input:'交付输入',relations:'交付关系',operate:'运行前核查'} as const
 type Kind=keyof typeof titles
+function toolTitle(item:ProfessionalWorkItem,kind:Kind):string{
+ if(kind==='input')return professionalInputTitle(item.ownerRole)
+ if(kind==='spec'&&item.ownerRole==='DATA_OWNER')return '责任核查'
+ return titles[kind]
+}
+function workspaceTitle(roles:readonly string[]):string{
+ if(roles.every(role=>role==='DATA_OPS'))return '运维交接'
+ if(roles.every(role=>role==='DATA_OWNER'))return '数据责任工作'
+ return '接收交付'
+}
 function workTabKey(item:ProfessionalWorkItem,kind:Kind){return JSON.stringify([professionalWorkKey(item),kind])}
 function validKind(item:ProfessionalWorkItem,tab:TabRecord):Kind|undefined{
  const k=tab.kind
@@ -76,10 +86,11 @@ function ComponentDesk({item,openPlatform,submitReview,stopReview,onFocus,focuse
  const operations=item.ownerRole==='DATA_OPS'
  const platforms=canUseProfessionalPlatformRole(item.ownerRole)?item.platformTargets:undefined
  const inputTitle=professionalInputTitle(item.ownerRole)
+ const specAction=item.ownerRole==='DATA_OWNER'?'责任核查':'查看规格'
  const focus=decodeProfessionalFocus(item.focusSuggestion,item)
  const review=decodeProfessionalReviewState(item.review,item)
  const boundInput=useMemo(()=>decodeBoundDevelopmentInput(item),[item])
- const [{dock,anchor}]=useState(()=>{const dock=new DockController({closeEmptyPanes:true});dock.setExpanded(true);const kind=operations?'operate':'spec';const anchor=dock.openContent({kind,title:titles[kind],contentId:workTabKey(item,kind)});return {dock,anchor}})
+ const [{dock,anchor}]=useState(()=>{const dock=new DockController({closeEmptyPanes:true});dock.setExpanded(true);const kind=operations?'operate':'spec';const anchor=dock.openContent({kind,title:toolTitle(item,kind),contentId:workTabKey(item,kind)});return {dock,anchor}})
  const snapshot=useSyncExternalStore(dock.subscribe,dock.getSnapshot,dock.getSnapshot)
  const [room,setRoom]=useState<ReadonlyMap<PaneId,HalvesFit>>(()=>new Map())
  const [obligationFocus,setObligationFocus]=useState<ObligationFocus>()
@@ -89,7 +100,7 @@ function ComponentDesk({item,openPlatform,submitReview,stopReview,onFocus,focuse
   const state=dock.getSnapshot().state
   const existing=Object.values(state.tabs).some(tab=>tab.kind===kind&&tab.contentId===workTabKey(item,kind))
   const source=findTabPane(state,anchor)
-  const id=dock.openContent({kind,title:kind==='input'?inputTitle:titles[kind],contentId:workTabKey(item,kind),paneId:source.host==='dock'?source.id:dock.activeDockPaneId()})
+  const id=dock.openContent({kind,title:toolTitle(item,kind),contentId:workTabKey(item,kind),paneId:source.host==='dock'?source.id:dock.activeDockPaneId()})
   if(kind==='spec'||kind==='operate')return
   if(kind==='relations'){onFocus();return}
   if(existing)return // focusing an existing tool must respect the user's pane/float placement
@@ -133,8 +144,8 @@ function ComponentDesk({item,openPlatform,submitReview,stopReview,onFocus,focuse
   {item.state==='INVALIDATED'&&<div className={css.professionalAlert} role="status">交接已失效 · 需修复并重新验收。以下保留原交接规格供核查。</div>}
   {item.state==='REHANDED_OFF'&&<div className={css.professionalAlert}>已有重新交接记录。以下仅展示原始交接，不推断新执行授权。</div>}
   <div className={css.professionalToolbar}>
-   <div role="group" aria-label="交付核查工具">{operations&&<Button size="sm" variant="primary" onClick={()=>open('operate')}>运行前核查</Button>}<Button size="sm" variant={!operations?'primary':'outline'} onClick={()=>open('spec')}>查看规格</Button><Button size="sm" variant="outline" disabled={!boundInput} onClick={()=>open('input')}>{inputTitle}</Button><Button size="sm" variant="outline" onClick={()=>open('evidence')}>查看交接证据</Button><Button size="sm" variant="outline" onClick={()=>open('relations')}>交付关系</Button></div>
-   {active&&focus&&(!review||review.status==='READY'||review.status==='ADVISED')&&<div role="group" aria-label="AI 核查建议"><Button size="sm" variant="outline" onClick={()=>{if(focus.obligationId)locateObligation(focus.obligationId);else open(focus.target)}}>AI 建议：{focus.obligationId?'定位契约义务':focus.target==='input'?inputTitle:focus.target==='spec'?'查看规格':focus.target==='evidence'?'查看交接证据':focus.target==='relations'?'查看交付关系':'运行前核查'}</Button></div>}
+   <div role="group" aria-label="交付核查工具">{operations&&<Button size="sm" variant="primary" onClick={()=>open('operate')}>运行前核查</Button>}<Button size="sm" variant={!operations?'primary':'outline'} onClick={()=>open('spec')}>{specAction}</Button><Button size="sm" variant="outline" disabled={!boundInput} onClick={()=>open('input')}>{inputTitle}</Button><Button size="sm" variant="outline" onClick={()=>open('evidence')}>查看交接证据</Button><Button size="sm" variant="outline" onClick={()=>open('relations')}>交付关系</Button></div>
+   {active&&focus&&(!review||review.status==='READY'||review.status==='ADVISED')&&<div role="group" aria-label="AI 核查建议"><Button size="sm" variant="outline" onClick={()=>{if(focus.obligationId)locateObligation(focus.obligationId);else open(focus.target)}}>AI 建议：{focus.obligationId?'定位契约义务':focus.target==='input'?inputTitle:focus.target==='spec'?specAction:focus.target==='evidence'?'查看交接证据':focus.target==='relations'?'查看交付关系':'运行前核查'}</Button></div>}
    {platforms&&platforms.length>0&&<div role="group" aria-label="专业平台工具">{platforms.map(target=><Button key={target.id} size="sm" variant="outline" onClick={()=>launchPlatform(target)}>打开 {target.label}</Button>)}</div>}
   </div>
   {review&&submitReview&&<ProfessionalDelegation key={JSON.stringify(review.reference)} review={review} submit={submitReview} {...(stopReview?{stop:stopReview}:{})}/>}
@@ -200,7 +211,7 @@ export function ProfessionalWork({work,openPlatform,submitReview,stopReview,onIm
  },[activeFocus,focused,onImmersiveChange])
  if(frame?.status!=='available')return <section className={css.panel} aria-label="专业交付工作"><p role="status">{frame?'专业交付权限不可用。':'正在读取授权组件…'}</p><Button variant="outline" onClick={work.refresh}>刷新交付</Button></section>
  if(frame.eligibleRoles)return <section className={css.professionalWorkspace} aria-label="专业交付工作">
-  <header className={css.professionalHead}><div><h2>{frame.eligibleRoles.every(role=>role==='DATA_OPS')?'运维交接':'接收交付'}</h2><small>{frame.eligibleRoles.map(professionalRole).join(' · ')}</small></div><Button variant="outline" size="sm" onClick={work.refresh}>刷新交付</Button></header>
+  <header className={css.professionalHead}><div><h2>{workspaceTitle(frame.eligibleRoles)}</h2><small>{frame.eligibleRoles.map(professionalRole).join(' · ')}</small></div><Button variant="outline" size="sm" onClick={work.refresh}>刷新交付</Button></header>
   <div className={css.professionalBlank}><strong role="status">当前没有已分配的交付组件</strong><p>收到交接后会自动显示在此处。</p></div>
  </section>
  const repairs=frame.items.filter(item=>item.state==='INVALIDATED').length
@@ -213,7 +224,7 @@ export function ProfessionalWork({work,openPlatform,submitReview,stopReview,onIm
   return peers.filter(row=>row.projectId===item.projectId&&row.demandId===item.demandId).length===1?scope:scope+' · '+item.subjectHash.slice(0,12)
  }
  return <section className={css.professionalWorkspace} data-immersive={activeFocus||undefined} aria-label="专业交付工作">
-  {!activeFocus&&<header className={css.professionalHead}><div><h2>{frame.items.every(item=>item.ownerRole==='DATA_OPS')?'运维交接':'接收交付'}</h2><small>{frame.items.length} 个已授权组件 · {repairs} 个待修复{frame.hasMore?' · 仅显示前 50 项':''}</small></div><div className={css.professionalActions}>{current&&<Button variant="outline" size="sm" onClick={()=>setFocused(true)}>聚焦工作区</Button>}<Button variant="outline" size="sm" onClick={work.refresh}>刷新交付</Button></div></header>}
+  {!activeFocus&&<header className={css.professionalHead}><div><h2>{workspaceTitle(frame.items.map(item=>item.ownerRole))}</h2><small>{frame.items.length} 个已授权组件 · {repairs} 个待修复{frame.hasMore?' · 仅显示前 50 项':''}</small></div><div className={css.professionalActions}>{current&&<Button variant="outline" size="sm" onClick={()=>setFocused(true)}>聚焦工作区</Button>}<Button variant="outline" size="sm" onClick={work.refresh}>刷新交付</Button></div></header>}
   <div className={css.professionalGrid} data-focus={activeFocus}>
    {!activeFocus&&<aside className={css.professionalList} aria-label="组件工作清单">
     {resident.opened.length>0&&<section className={css.residentDesks} aria-label="已打开工作区"><header>已打开 <span>{resident.opened.length}/{residentLimit}</span></header>{resident.opened.map(d=>{

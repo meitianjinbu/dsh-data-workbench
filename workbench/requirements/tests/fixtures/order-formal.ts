@@ -1,7 +1,7 @@
 /** Schema-valid synthetic domain fixture. The native gateway, not this helper,
  * persists the artifacts, confirms the baseline, binds the recipient and
  * derives the actual DevelopmentInputPackage. No real platform access claim. */
-export function orderFormalFixture(tenantId:string,demandId:string,includeCompleteness=false){
+export function orderFormalFixture(tenantId:string,demandId:string,includeCompleteness=false,includeOwnership=false){
  const ref=(kind:string,id:string)=>({kind,id,revision:1})
  const common={tenantId,demandId,revision:1}
  const attributed=(value:string)=>({value,origin:'USER_STATED',sourceRefs:[]})
@@ -12,10 +12,13 @@ export function orderFormalFixture(tenantId:string,demandId:string,includeComple
  const dashboardObligation={id:'dashboard-obligation',subjectRef:ref('DeliveryComponent','order_dashboard'),assertion:'看板异常时显式展示不可用状态',methodRef:'fixture:dashboard-check',expected:true,requiredBefore:'ACCEPTANCE',critical:true,ownerRole:'BI_OWNER'}
  const notificationPrerequisite={id:'alert-routing-obligation',subjectRef:ref('DeliveryComponent','order_lag_alert'),assertion:'通知内容和接收范围完成独立验收',methodRef:'fixture:alert-routing-check',expected:true,requiredBefore:'ACCEPTANCE',critical:true,ownerRole:'DATA_BP'}
  const operationObligation={id:'alert-operate-obligation',subjectRef:ref('DeliveryComponent','order_lag_alert'),assertion:'重复告警通知不产生重复派单',methodRef:'fixture:alert-dedup-check',expected:{maxDuplicateTickets:0},requiredBefore:'OPERATE',critical:true,ownerRole:'DATA_OPS'}
+ const ownerObligation={id:'order-access-obligation',subjectRef:ref('DeliveryComponent','order_access_dataset'),assertion:'订单访问范围符合经营域授权',methodRef:'fixture:order-access-scope',expected:true,requiredBefore:'ACCEPTANCE',critical:true,ownerRole:'DATA_OWNER'}
+ const sharedSemantics={id:'order-scope-review',subjectRef:ref('DeliveryComponent','order_access_dataset'),assertion:'数据共享口径完成独立验收',methodRef:'fixture:order-scope-review',expected:true,requiredBefore:'ACCEPTANCE',critical:true,ownerRole:'DATA_BP'}
  const components=[
   {id:'order_metric',revision:1,type:'METRIC',action:'CREATE',workScope:'DATA',consumptionRefs:[consumption.id],gapRefs:['order-lag-gap'],specification:{type:'METRIC',semanticRef:'order-semantic / order-lag',grain:'订单 / 分钟',calculation:'消费到达时间减去订单事件时间',exceptions:'缺少事件时间记录为不可计算'},dependsOn:[],ownerRef:'DATA_DEVELOPER',obligationIds:[obligation.id],lifecycle:'CONTINUOUS',exitCondition:'独立验收通过'},
   {id:'order_dashboard',revision:1,type:'BI_DASHBOARD',action:'CREATE',workScope:'CONFIGURATION',consumptionRefs:[consumption.id],gapRefs:['dashboard-gap'],specification:{type:'BI_DASHBOARD',semanticRefs:'order_metric',layout:'实时订单看板',filters:'统计时间和业务域',drilldown:'订单号',refresh:'分钟级',access:'按经营域授权',failureDisplay:'异常时显示不可用'},dependsOn:['order_metric'],ownerRef:'BI_OWNER',obligationIds:[dashboardObligation.id],lifecycle:'CONTINUOUS',exitCondition:'独立验收通过'},
-  {id:'order_lag_alert',revision:1,type:'PUSH_SERVICE',action:'CONFIGURE',workScope:'FULFILLMENT',consumptionRefs:[consumption.id],gapRefs:['alert-gap'],specification:{type:'PUSH_SERVICE',trigger:'订单到达延迟超出契约阈值',recipient:'订单链路值班组',message:'业务影响、订单链路及告警来源',deduplication:'同一告警关联键仅一次派单',retry:'通知失败进入重试队列',compensation:'通知失败须保留证据并升级人工处理'},dependsOn:['order_metric'],ownerRef:'DATA_OPS',obligationIds:[notificationPrerequisite.id,operationObligation.id],lifecycle:'CONTINUOUS',exitCondition:'运行前义务完成独立核验'}
+  {id:'order_lag_alert',revision:1,type:'PUSH_SERVICE',action:'CONFIGURE',workScope:'FULFILLMENT',consumptionRefs:[consumption.id],gapRefs:['alert-gap'],specification:{type:'PUSH_SERVICE',trigger:'订单到达延迟超出契约阈值',recipient:'订单链路值班组',message:'业务影响、订单链路及告警来源',deduplication:'同一告警关联键仅一次派单',retry:'通知失败进入重试队列',compensation:'通知失败须保留证据并升级人工处理'},dependsOn:['order_metric'],ownerRef:'DATA_OPS',obligationIds:[notificationPrerequisite.id,operationObligation.id],lifecycle:'CONTINUOUS',exitCondition:'运行前义务完成独立核验'},
+  ...(includeOwnership?[{id:'order_access_dataset',revision:1,type:'DATASET',action:'CREATE',workScope:'DATA',consumptionRefs:[consumption.id],gapRefs:['order-access-gap'],specification:{type:'DATASET',grain:'订单',schemaRef:'fixture-order-arrivals',sourceBindings:'fixture-order-arrivals',calculation:'按订单事件时间保留源数据',quality:'缺失事件时间不参与时效计算',access:'按经营域授权',freshness:'分钟级'},dependsOn:['order_metric'],ownerRef:'DATA_OWNER',obligationIds:[ownerObligation.id,sharedSemantics.id],lifecycle:'CONTINUOUS',exitCondition:'访问范围完成独立核验'}]:[])
  ]
  if(includeCompleteness)components.push({id:'order_event_completeness',revision:1,type:'METRIC',action:'CREATE',workScope:'DATA',consumptionRefs:[consumption.id],gapRefs:['order-completeness-gap'],specification:{type:'METRIC',semanticRef:'order-semantic / event-time-missing',grain:'订单 / 分钟',calculation:'事件时间为空的订单数',exceptions:'不以到达时间替代缺失的事件时间'},dependsOn:[],ownerRef:'DATA_DEVELOPER',obligationIds:[completenessObligation.id],lifecycle:'CONTINUOUS',exitCondition:'独立验收通过'})
  // Explicitly synthetic source binding consumed by the fixture's trusted
@@ -27,8 +30,8 @@ export function orderFormalFixture(tenantId:string,demandId:string,includeComple
   {kind:'CapabilityAssessment',document:{...common,id:assessmentRef.id,required:[],candidates:[],bindings:[sourceBinding],gaps:[],claimRefs:[],evidenceRefs:[],route:'R0',capabilityGaps:[]}},
   {kind:'SolutionProposal',document:{...common,id:proposalRef.id,route:'R0',intentRef,semanticRef,assessmentRef,scope:['订单到达时效'],exclusions:[],dependencies:[],risks:[],issueIds:[],evidenceRefs:[],status:'CANDIDATE',components}}
  ]
- const obligations=[obligation,dashboardObligation,notificationPrerequisite,operationObligation,...(includeCompleteness?[completenessObligation]:[])]
+ const obligations=[obligation,dashboardObligation,notificationPrerequisite,operationObligation,...(includeCompleteness?[completenessObligation]:[]),...(includeOwnership?[ownerObligation,sharedSemantics]:[])]
  const agreement={...common,id:'order-agreement',intentRef,semanticRef,assessmentRef,proposalRef,obligations,decisionRefs:[],status:'CANDIDATE',components,consumptionRequirements:[consumption],endToEndObligationIds:obligations.map(o=>o.id)}
- const developmentContext=(componentId:string)=>({bindings:componentId==='order_metric'?[sourceBinding]:componentId==='order_event_completeness'&&includeCompleteness?[{...sourceBinding,temporalRule:'按到达分钟统计全部订单，保留事件时间缺失记录'}]:[],deferredIssueIds:[],evidenceRefs:[]})
+ const developmentContext=(componentId:string)=>({bindings:componentId==='order_metric'||componentId==='order_access_dataset'&&includeOwnership?[sourceBinding]:componentId==='order_event_completeness'&&includeCompleteness?[{...sourceBinding,temporalRule:'按到达分钟统计全部订单，保留事件时间缺失记录'}]:[],deferredIssueIds:[],evidenceRefs:[]})
  return {components,documents,agreement,developmentContext}
 }

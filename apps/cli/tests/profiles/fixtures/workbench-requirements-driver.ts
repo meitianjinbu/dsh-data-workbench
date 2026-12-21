@@ -7,6 +7,7 @@ import {createSqliteReviewGateway} from '../../../../../workbench/requirements/s
 import {installDataOSAuthority} from '../../../../../workbench/requirements/src/dataos-host-plugin.ts'
 import type {Agent} from '@deepseek-ai/dsh-agent'
 import {createDataOSRuntimePlugin} from '../../../../../workbench/requirements/src/dataos-runtime-plugin.ts'
+import {createProfessionalPlatformPolicy,type ProfessionalPlatformGrant} from '../../../../../workbench/requirements/src/dataos-platform-policy.ts'
 import {installDataOSScopedExecution} from '../../../../../workbench/requirements/src/dataos-scoped-execution.ts'
 import {createDataOSAuthority} from '../../../../../workbench/requirements/src/dataos-authority.ts'
 import {createScopedAgentAnalysis} from '../../../../../workbench/requirements/src/dataos-scoped-agent-analysis.ts'
@@ -102,9 +103,10 @@ try {
     const business={tenantId,actorId:'business',roles:['BUSINESS'],projectIds:[projectId]}
     const developer={tenantId,actorId:'developer',roles:['DATA_DEVELOPER'],projectIds:[projectId]}
     const order=orderFormalFixture(tenantId,demandId,true)
-    let bpPolicyCalls=0
+    let bpPolicyCalls=0,platformGrant:ProfessionalPlatformGrant|undefined
     await ctx.plugin(createDataOSRuntimePlugin({
       host:{path,authorizeProductMetadata:authorizeFixtureProductMetadata,
+       resolveProfessionalPlatforms:createProfessionalPlatformPolicy({origins:{DATAWORKS:['https://dataworks.workspace.test'],FLINK:['https://flink.workspace.test']},source:{read:()=>platformGrant}}),
        authorizeBaseline:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,referencesResolved:true,authorizationId:'professional-fixture-baseline'}),
        authorizeHandoff:({principal,subjectHash,subject})=>{
         const componentId=record(subject)&&record(subject.component)?subject.component.id:undefined
@@ -136,6 +138,13 @@ try {
     const other=before.items.find(item=>item.componentId==='order_event_completeness')
     const scope=metric&&professionalScope(metric),otherScope=other&&professionalScope(other)
     if(!scope||!otherScope)throw Error('Missing exact scope')
+    // Resolve a current deployment grant from the actual SQLite recipient scope.
+    // The fixture URLs demonstrate the Host boundary, not enterprise login.
+    const targets:ProfessionalPlatformGrant['targets']=[{id:'fixture-dw',platform:'DATAWORKS',label:'DataWorks 研发',url:'https://dataworks.workspace.test/orders'}, {id:'fixture-flink',platform:'FLINK',label:'Flink 研发',url:'https://flink.workspace.test/orders'}]
+    platformGrant={tenantId,actorId:developer.actorId,scope,expiresAt:Date.now()+120000,targets}
+    const platformFrame=await ctx.dataosAuthority.listProfessionalWork!(u.context,u.signal)
+    if(platformFrame.status!=='available'||nativeDocumentHash(platformFrame.items.find(item=>item.componentId==='order_metric')?.platformTargets)!==nativeDocumentHash(targets)||
+       platformFrame.items.find(item=>item.componentId==='order_event_completeness')?.platformTargets)throw Error('Platform binding did not preserve exact handoff isolation')
     const deadline=Date.now()+15000
     let agent=ctx.agents.list().find(a=>a.session.header.origin!=='subagent')
     while(!agent&&Date.now()<deadline){await new Promise(r=>setTimeout(r,50));agent=ctx.agents.list().find(a=>a.session.header.origin!=='subagent')}
@@ -203,13 +212,18 @@ try {
     const replay=(await ctx.tools.execute({agent,signal:new AbortController().signal,calls:[{type:'tool-call',id:brandString<ToolCallId>('professional-fixture-withdraw'),name:focusName,arguments:JSON.stringify({referenceJson:JSON.stringify(focus.reference),target:'input',obligationId:'order-lag-obligation'})}]})).results[0]?.result
     if(replay?.isError!==false)throw Error('Same-scope advisory did not recover')
     const reattached=await readHost()
-    if(reattached.status!=='available'||!reattached.items.find(item=>item.componentId==='order_metric')?.focusSuggestion)throw Error('Missing advisory before grant withdrawal')
+    if(reattached.status!=='available'||!reattached.items.find(item=>item.componentId==='order_metric')?.focusSuggestion||
+       !reattached.items.find(item=>item.componentId==='order_metric')?.platformTargets)throw Error('Missing advisory or platform before grant withdrawal')
+    platformGrant=undefined
+    const platformWithdrawal=await readHost()
+    if(platformWithdrawal.status!=='available'||platformWithdrawal.items.some(item=>item.platformTargets)||
+       !platformWithdrawal.items.find(item=>item.componentId==='order_metric')?.focusSuggestion)throw Error('Independent platform withdrawal did not preserve advisory')
     revokeAgent()
     const after=await readHost()
     const withdrawn=!names().includes(readName)&&!names().includes(focusName)&&after.status==='available'&&after.items.every(item=>!item.focusSuggestion)
     if(!withdrawn||nativeDocumentHash(after)!==nativeDocumentHash(before))throw Error('Revocation changed durable handoff')
     await runtime.releaseAgent(agent)
-    process.stdout.write('WORKBENCH_PROFESSIONAL_AGENT '+JSON.stringify({calls,focus,sessionId:agent.id,usage:{inputTokens},delegated:true,auditLinked,persistedReview,absentBefore,scopedCatalog,bpDenied,reassignmentDenied,withdrawn,unchanged:true})+'\n')
+    process.stdout.write('WORKBENCH_PROFESSIONAL_AGENT '+JSON.stringify({calls,focus,sessionId:agent.id,usage:{inputTokens},delegated:true,auditLinked,persistedReview,platformBindingChecked:true,absentBefore,scopedCatalog,bpDenied,reassignmentDenied,withdrawn,unchanged:true})+'\n')
   }else if(phase==='scoped-cold-prepare'||phase==='scoped-cold-answer'||phase==='scoped-cold-restore'||phase==='scoped-cold-replay'){
     const path=process.env.WORKBENCH_SCOPED_DB,readyPath=process.env.WORKBENCH_COLLAB_READY
     if(!path||!readyPath)throw Error('Missing cold restore fixture paths')

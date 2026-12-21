@@ -146,6 +146,41 @@ it('shows an authorized empty professional inbox and receives the first assignme
  expect(ui.getByRole('region',{name:'组件交付工作区'})).toBeTruthy()
 })
 
+it('keeps an independent responsibility-first workspace for the data owner from an empty roster to assigned work',()=>{
+ const owner={...item,ownerRole:'DATA_OWNER',componentType:'METRIC',workScope:'DATA',state:'HANDED_OFF' as const}
+ const ref=(kind:string,id:string)=>({kind,id,revision:1})
+ const handoff=JSON.stringify([owner.demandId,owner.agreementHash,owner.componentId])
+ const obligation={id:'owner',subjectRef:ref('DeliveryComponent',owner.componentId),assertion:'数据访问范围核查',methodRef:'fixture:scope',expected:true,requiredBefore:'ACCEPTANCE',critical:true,ownerRole:'DATA_OWNER'}
+ const prerequisite={...obligation,id:'bp',assertion:'业务口径独立验收',ownerRole:'DATA_BP'}
+ const input={id:'development:'+handoff,tenantId:'t',revision:1,demandId:owner.demandId,agreementRef:ref('Agreement','a'),handoffId:handoff,intentRef:ref('BusinessIntent','i'),semanticRef:ref('SemanticSpecification','s'),proposalRef:ref('SolutionProposal','p'),bindings:[],obligations:[obligation,prerequisite],deferredIssueIds:[],evidenceRefs:[],decisionRefs:[],componentId:owner.componentId,componentRevision:1,target:'DATA',specification:{type:'METRIC'},dependencyIds:[]}
+ const assigned={...owner,developmentInputJson:JSON.stringify(input)}
+ const ui=render(<ProfessionalWork work={work({status:'available',items:[],hasMore:false,eligibleRoles:['DATA_OWNER']})}/>)
+ expect(ui.getByRole('heading',{name:'数据责任工作'})).toBeTruthy()
+ expect(ui.getByText('数据负责人')).toBeTruthy()
+ expect(ui.queryByRole('region',{name:'组件交付工作区'})).toBeNull()
+ ui.rerender(<ProfessionalWork work={work({status:'available',items:[assigned],hasMore:false})}/>)
+ expect(ui.getByRole('heading',{name:'数据责任工作'})).toBeTruthy()
+ fireEvent.click(ui.getByRole('button',{name:/orders/}))
+ expect(ui.getByRole('tab',{name:'责任核查'})).toBeTruthy()
+ const review=ui.getByRole('region',{name:'数据责任核查'})
+ expect(review.textContent).toContain('契约义务 · 未核验')
+ expect(review.querySelector('details')?.open).toBe(false)
+ expect(ui.queryByRole('button',{name:/研发输入|运维输入|运行前核查|打开 DataWorks|打开 Flink/})).toBeNull()
+ fireEvent.click(ui.getByRole('button',{name:'定位义务：数据访问范围核查'}))
+ const formal=ui.getByRole('region',{name:'正式责任核查输入'})
+ const located=formal.querySelector('details[data-obligation-id="owner"]') as HTMLDetailsElement
+ expect(located.open).toBe(true)
+ expect(document.activeElement).toBe(located.querySelector('summary'))
+ expect(formal.textContent).toContain('契约要求，不代表已经验证或通过。')
+ expect(ui.queryByRole('button',{name:/确认通过|执行核查|发布/})).toBeNull()
+ ui.rerender(<ProfessionalWork work={work({status:'available',items:[{...assigned,state:'INVALIDATED',aggregateRevision:9}],hasMore:false})}/>)
+ expect(ui.getByText(/交接已失效/)).toBeTruthy()
+ expect(ui.getByRole('region',{name:'正式责任核查输入'})).toBe(formal)
+ ui.rerender(<ProfessionalWork work={work({status:'unavailable'})}/>)
+ expect(ui.queryByRole('region',{name:'组件交付工作区'})).toBeNull()
+ expect(ui.queryByText('orders')).toBeNull()
+})
+
 it('releases old DockKit occurrences even when the same component is reassigned before React renders the intermediate empty roster',async()=>{
  const frame:ProfessionalWorkFrame={status:'available',items:[item],hasMore:false}
  let restore=()=>{}

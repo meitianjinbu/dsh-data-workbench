@@ -3,6 +3,8 @@ import type {Context} from '@deepseek-ai/cordis'
 import type {DataOSRemoteAuthority,ProfessionalWorkItem} from '../../../packages/extensions/dataos/src/types.ts'
 import {professionalReference,professionalFocus} from '../../../packages/extensions/dataos/src/professional-work.ts'
 import {installDataOSAuthorityWithGateway} from './dataos-host-plugin.ts'
+import {createProfessionalPlatformPolicy} from './dataos-platform-policy.ts'
+import type {ProfessionalPlatformGrant} from './dataos-platform-policy.ts'
 import type {HostReviewGateway} from './domain-gateway.ts'
 import type {AnalysisPrincipal} from './analysis.mjs'
 
@@ -140,5 +142,90 @@ describe('trusted native Host gateway composition',()=>{
   expect(create).not.toHaveBeenCalled()
   expect(()=>installDataOSAuthorityWithGateway(ctx,{createGateway:create})).toThrow('STORE_UNAVAILABLE')
   expect(create).toHaveBeenCalledTimes(1)
+ })
+})
+
+
+describe('checked enterprise platform launch policy',()=>{
+ const principal={tenantId:'tenant',actorId:'dev',roles:['DATA_DEVELOPER'],projectIds:['project']}
+ const scope={projectId:'project',demandId:'demand',componentId:'orders',agreementHash:'a'.repeat(64),subjectHash:'b'.repeat(64),ownerRole:'DATA_DEVELOPER' as const}
+ const hostInput={principal,component:{...scope,state:'HANDED_OFF' as const}}
+ const grants=():ProfessionalPlatformGrant=>({
+  tenantId:principal.tenantId,actorId:principal.actorId,scope,expiresAt:Date.now()+60000,
+  targets:[{id:'dw',platform:'DATAWORKS',label:'研发工作台',url:'https://dw.test/projects/orders'}, {id:'flink',platform:'FLINK',label:'实时计算',url:'https://flink.test/jobs/orders'}]
+ })
+ const origins={DATAWORKS:['https://dw.test'],FLINK:['https://flink.test']}
+
+ it('exposes only live, exact tenant/recipient/component bindings and re-reads the deployment grant for every observation',()=>{
+  const grant=grants()
+  const read=vi.fn(()=>grant as ProfessionalPlatformGrant|undefined)
+  const policy=createProfessionalPlatformPolicy({origins,source:{read}})
+  expect(policy(hostInput)).toEqual(grant.targets)
+  expect(read).toHaveBeenCalledWith(hostInput)
+  // Repair may keep the same immutable subject and independently granted platform.
+  expect(policy({...hostInput,component:{...scope,state:'INVALIDATED'}})).toEqual(grant.targets)
+  for(const input of [
+   {...hostInput,principal:{...principal,tenantId:'foreign'}},
+   {...hostInput,principal:{...principal,actorId:'other'}},
+   {...hostInput,principal:{...principal,projectIds:[]}},
+   {...hostInput,principal:{...principal,roles:['BI_OWNER']}},
+   {...hostInput,principal:{...principal,roles:['DATA_OPS']},component:{...hostInput.component,ownerRole:'DATA_OPS'}},
+   {...hostInput,principal:{...principal,projectIds:['other']},component:{...hostInput.component,projectId:'other'}},
+   {...hostInput,component:{...hostInput.component,demandId:'other'}},
+   {...hostInput,component:{...hostInput.component,componentId:'other'}},
+   {...hostInput,component:{...hostInput.component,subjectHash:'c'.repeat(64)}},
+   {...hostInput,component:{...hostInput.component,agreementHash:'c'.repeat(64)}},
+  ])expect(policy(input)).toBeUndefined()
+  read.mockReturnValueOnce({...grant,expiresAt:Date.now()-1})
+  expect(policy(hostInput)).toBeUndefined()
+  read.mockReturnValueOnce(undefined)
+  expect(policy(hostInput)).toBeUndefined()
+  expect(policy(hostInput)).toEqual(grant.targets)
+ })
+ it('rejects malformed grants, wrong platform origins, suffix lookalikes and URL credentials rather than returning a partial grant',()=>{
+  const grant=grants()
+  const read=vi.fn<()=>unknown>(()=>grant)
+  const policy=createProfessionalPlatformPolicy({origins,source:{read}})
+  for(const malformed of [
+   {...grant,tenantId:'other'},
+   {...grant,actorId:'other'},
+   {...grant,secret:'unexpected'},
+   {...grant,scope:{...scope,subjectHash:'invalid'}},
+   {...grant,expiresAt:Number.POSITIVE_INFINITY},
+   {...grant,targets:[grant.targets[0],{...grant.targets[1],url:'https://dw.test/not-flink'}]},
+   {...grant,targets:[{...grant.targets[0],url:'https://dw.test.evil.test/orders'}]},
+   {...grant,targets:[{...grant.targets[0],url:'https://user:pass@dw.test/orders'}]},
+   {...grant,targets:[{...grant.targets[0],url:'https://dw.test/orders?token=secret'}]},
+   {...grant,targets:[{...grant.targets[0],url:'https://dw.test/orders#token'}]},
+   {...grant,targets:[grant.targets[0],grant.targets[0]]},
+   {...grant,targets:[]},
+  ]){
+   read.mockReturnValueOnce(malformed)
+   expect(policy(hostInput)).toBeUndefined()
+  }
+  expect(policy(hostInput)).toEqual(grant.targets)
+ })
+ it('does not let the grant source accidentally rewrite the authorized component before matching it',()=>{
+  const actual={principal,component:{...hostInput.component}}
+  const policy=createProfessionalPlatformPolicy({origins,source:{read(input){
+   input.component.componentId='other'
+   return {...grants(),scope:{...scope,componentId:'other'}}
+  }}})
+  expect(policy(actual)).toBeUndefined()
+  const opsScope={...scope,ownerRole:'DATA_OPS' as const}
+  const opsGrant={...grants(),scope:opsScope}
+  const ops=createProfessionalPlatformPolicy({origins,source:{read:()=>opsGrant}})
+  expect(ops({principal:{...principal,roles:['DATA_OPS']},component:{...opsScope,state:'REHANDED_OFF'}})).toEqual(opsGrant.targets)
+ })
+ it('validates startup origin configuration and does not use a subsequently edited origin list',()=>{
+  const read=()=>grants()
+  for(const bad of ['http://dw.test','https://dw.test/path','https://dw.test/?secret','https://user@dw.test','not a URL']){
+   expect(()=>createProfessionalPlatformPolicy({origins:{...origins,DATAWORKS:[bad]},source:{read}})).toThrow('DATAOS_PLATFORM_ORIGIN_INVALID')
+  }
+  const mutable={DATAWORKS:['https://dw.test'],FLINK:['https://flink.test']}
+  const evil={...grants(),targets:[{...grants().targets[0]!,url:'https://evil.test/orders'}]}
+  const policy=createProfessionalPlatformPolicy({origins:mutable,source:{read:()=>evil}})
+  mutable.DATAWORKS.push('https://evil.test')
+  expect(policy(hostInput)).toBeUndefined()
  })
 })

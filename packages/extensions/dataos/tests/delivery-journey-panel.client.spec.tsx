@@ -147,3 +147,27 @@ it('does not re-target a check after a version change or when either record no l
  expect(ui.queryByRole('button',{name:/定位组件 dashboard 最近可见验收检查/})).toBeNull()
  expect(ui.queryByRole('button',{name:'定位组件 dashboard 的交接记录'})).toBeNull()
 })
+
+it('opens the exact evidence group from the journey stage and switches existing DockKit tabs without inventing results',()=>{
+ const complete:AnalysisSnapshot={...data,deliverySnapshot:{...data.deliverySnapshot!,components:[{id:'dashboard',state:'HANDED_OFF'}]},verificationHistory:{...data.verificationHistory!,records:[{...data.verificationHistory!.records[0]!,consumptionStatus:'PASS'}]}}
+ const ui=render(<DeliveryJourney analysis={complete}/>)
+ expect(ui.queryByRole('region',{name:'组件交接状态'})).toBeNull()
+ expect(ui.queryByRole('button',{name:/需求分析：/})).toBeNull()
+ expect(ui.queryByRole('button',{name:/交付结果：/})).toBeNull()
+ fireEvent.click(ui.getByRole('button',{name:'消费验收：本基线历史通过，查看证据'}))
+ expect(document.activeElement).toBe(ui.getByRole('region',{name:'消费验收记录'}))
+ expect(ui.getByText('未交付')).toBeTruthy()
+ fireEvent.click(ui.getByRole('button',{name:'打开证据对照工作区'}))
+ fireEvent.click(ui.getByRole('button',{name:'消费验收：本基线历史通过，查看证据'}))
+ const desk=ui.getByRole('region',{name:'交付证据对照工作区'})
+ expect(desk.querySelectorAll('[data-dockkit-tab]')).toHaveLength(2)
+ expect(document.activeElement).toBe(ui.getByRole('region',{name:'消费验收记录'}))
+ fireEvent.click(ui.getByRole('button',{name:'组件交接：1/1 已交接，查看证据'}))
+ expect(desk.querySelectorAll('[data-dockkit-tab]')).toHaveLength(2)
+ expect(document.activeElement).toBe(ui.getByRole('region',{name:'组件交接状态'}))
+ expect(ui.getByText('未交付')).toBeTruthy()
+ const {deliverySnapshot,verificationHistory,...early}=complete
+ ui.rerender(<DeliveryJourney analysis={{...early,revision:10,demandStatus:'ANALYZING'}}/>)
+ expect(ui.queryByRole('button',{name:/组件交接：|消费验收：/})).toBeNull()
+ expect(ui.queryByRole('region',{name:'交付证据对照工作区'})).toBeNull()
+})

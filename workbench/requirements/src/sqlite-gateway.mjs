@@ -14,7 +14,12 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
     if (!object(p) || !text(p.tenantId) || !text(p.actorId) ||
         !Array.isArray(p.roles) || !p.roles.length || !p.roles.every(text)) fail('UNAUTHENTICATED')
     if (role && !p.roles.includes(role)) fail('FORBIDDEN')
-    return { tenantId: p.tenantId, actorId: p.actorId, roles: [...p.roles], ...(p.projectIds === undefined ? {} : {projectIds: structuredClone(p.projectIds)}) }
+    const principal={ tenantId: p.tenantId, actorId: p.actorId, roles: [...p.roles], ...(p.projectIds === undefined ? {} : {projectIds: structuredClone(p.projectIds)}) }
+    if(role==='DATA_OWNER'){
+      if(!Array.isArray(p.domainIds)||!p.domainIds.length||!p.domainIds.every(text))fail('FORBIDDEN')
+      return {...principal,domainIds:[...p.domainIds]}
+    }
+    return principal
   }
   function requestFields(request, fields) {
     if (!object(request) || !fields.every(field => text(request[field]))) fail('INVALID_INPUT')
@@ -35,6 +40,21 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       return {answer:{requestId:committed.id,status:'ANSWERED',authorized:false},scope:{tenantId:committed.tenantId,projectId:committed.projectId,demandId:committed.demandId}}
   }
   return {
+    // Separate domain-owner metadata capability. The authenticated domain
+    // grant is not inferred from project membership, a model or a request.
+    async listOwnedNativeRevisions(context,request){
+      requestFields(request,['domainId'])
+      if(Object.keys(request).some(key=>key!=='domainId'&&key!=='limit')||request.domainId.length>512||request.limit!==undefined&&(!Number.isSafeInteger(request.limit)||request.limit<1||request.limit>100))fail('INVALID_INPUT')
+      const r=structuredClone(request)
+      return store.listOwnedNativeRevisions(await identity(context,'DATA_OWNER'),r)
+    },
+    async readOwnedNativeRevision(context,request){
+      const fields=['kind','domainId','id','version','contentHash']
+      requestFields(request,fields)
+      if(Object.keys(request).length!==fields.length||fields.some(field=>request[field].length>512)||!['DataProduct','DataContract'].includes(request.kind)||!/^[a-f0-9]{64}$/.test(request.contentHash))fail('INVALID_INPUT')
+      const r=structuredClone(request)
+      return store.readOwnedNativeRevision(await identity(context,'DATA_OWNER'),r)
+    },
     // Project-scoped metadata only. Host policy is injected, never supplied by AI.
     async discoverDemandProducts(context,request){
       requestFields(request,['demandId'])

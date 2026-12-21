@@ -9,7 +9,8 @@ import type {EvidenceKind} from './delivery-dock.ts'
 const handoffLabels:Record<DeliveryComponentSummary['state'],string>={NOT_HANDED_OFF:'待交接',HANDED_OFF:'已交接',INVALIDATED:'待修复',REHANDED_OFF:'已重新交接'}
 const componentLabels:Record<string,string>={DATASET:'数据集',METRIC:'指标',API:'API',PUSH_SERVICE:'推送服务',BI_DASHBOARD:'BI 看板',APPLICATION_FEATURE:'应用功能',DATA_EXPORT:'数据导出',AGENT_CAPABILITY:'Agent 能力'}
 const ownerLabels:Record<string,string>={BI_OWNER:'BI 责任角色',DATA_OWNER:'数据责任角色',DATA_BP:'数据 BP',DATA_DEVELOPER:'数据开发',DATA_OPS:'数据运维'}
-type Target={kind:EvidenceKind;id:string;scope:string;sequence:number;componentId?:string}
+type RecordTarget={kind:EvidenceKind;id:string;sequence:number;componentId?:string}
+type Target=(RecordTarget|{kind:EvidenceKind;id?:never;sequence:number;componentId?:never})&{scope:string}
 const unique=<T,>(values:readonly T[],predicate:(value:T)=>boolean):T|undefined=>{
  const matches=values.filter(predicate)
  return matches.length===1?matches[0]:undefined
@@ -23,6 +24,16 @@ function EvidenceRecord({name,selected,children}:{name:string;selected:number|un
   element.current?.scrollIntoView?.({block:'nearest',inline:'nearest'})
  },[selected])
  return <article aria-label={name} ref={element} tabIndex={-1} data-selected={selected!==undefined||undefined} className={css.governanceRecord}>{children}</article>
+}
+/** Stage navigation focuses the evidence group rather than implying a selected record. */
+function EvidenceSection({name,selected,children}:{name:string;selected:number|undefined;children:ReactNode}){
+ const element=useRef<HTMLElement>(null)
+ useLayoutEffect(()=>{
+  if(selected===undefined)return
+  element.current?.focus({preventScroll:true})
+  element.current?.scrollIntoView?.({block:'nearest',inline:'nearest'})
+ },[selected])
+ return <section aria-label={name} ref={element} tabIndex={-1} className={css.evidenceGroup}>{children}</section>
 }
 /** A focused check opens its own collapsed group, including after a DockKit
  * tab is opened. A check remains a recorded observation, never a handoff grant. */
@@ -48,7 +59,7 @@ function ComponentChecks({revision,details,focus,canLocate,onLocate}:{revision:n
  </details>
 }
 /** Primary-workspace carrier: an evidence-led view, never an approval/command surface. */
-export function DeliveryJourney({analysis,onQuote,quoting=false,initialFocus}:{analysis:AnalysisSnapshot;onQuote?:(target:GovernanceTarget)=>void;quoting?:boolean;initialFocus?:Omit<Target,'scope'>}){
+export function DeliveryJourney({analysis,onQuote,quoting=false,initialFocus}:{analysis:AnalysisSnapshot;onQuote?:(target:GovernanceTarget)=>void;quoting?:boolean;initialFocus?:RecordTarget}){
  const journey=deliveryJourney(analysis)
  const d=analysis.deliverySnapshot,h=analysis.verificationHistory
  const unavailable=['BASELINED','HANDED_OFF','FULFILLED','CLOSED'].includes(analysis.demandStatus??'')&&!d
@@ -59,7 +70,14 @@ export function DeliveryJourney({analysis,onQuote,quoting=false,initialFocus}:{a
  const scopeKey=JSON.stringify(scope)
  const [target,setTarget]=useState<Target|undefined>(()=>initialFocus?{...initialFocus,scope:scopeKey}:undefined)
  const selected=target?.scope===scopeKey?target:undefined
- const locate=(kind:EvidenceKind,id:string,componentId?:string)=>setTarget(previous=>({kind,id,scope:scopeKey,sequence:(previous?.sequence??0)+1,...(componentId?{componentId}:{})}))
+ const locate=(kind:EvidenceKind,id?:string,componentId?:string)=>{
+  setExpanded(true)
+  setTarget(previous=>{
+   const base={kind,scope:scopeKey,sequence:(previous?.sequence??0)+1}
+   return id===undefined?base:{...base,id,...(componentId?{componentId}:{})}
+  })
+ }
+ const groupFocus=(kind:EvidenceKind)=>selected?.kind===kind&&selected.id===undefined?selected.sequence:undefined
  const highlight=(kind:EvidenceKind,id:string)=>selected?.kind===kind&&selected.id===id&&!selected.componentId?selected.sequence:undefined
  // Cross-record navigation requires the exact current demand and baseline.
  // Missing rows in either bounded summary are not evidence of a check.
@@ -84,7 +102,7 @@ export function DeliveryJourney({analysis,onQuote,quoting=false,initialFocus}:{a
  }
 
  const quoteAction=(target:GovernanceTarget,label:string)=>analysis.sessionId&&onQuote&&governanceEvidence(analysis,target)?<button type="button" className={css.governanceQuote} aria-label={label} disabled={quoting} onClick={()=>onQuote(target)}>引用到 AI</button>:null
- const handoffEvidence=<section aria-label="组件交接状态"><header><strong>组件交接</strong>{d&&<small>基线 r{d.agreementRevision} · {d.agreementHash.slice(0,10)}…</small>}</header>
+ const handoffEvidence=<EvidenceSection name="组件交接状态" selected={groupFocus('handoff')}><header><strong>组件交接</strong>{d&&<small>基线 r{d.agreementRevision} · {d.agreementHash.slice(0,10)}…</small>}</header>
      {!d?<p role="status">基线与组件状态当前不可用。</p>:<>
       {d.components.length?<ul className={css.governanceRecords}>{d.components.map(c=>{
        const repair=c.repairContext,check=latestCheck(c.id)
@@ -98,8 +116,8 @@ export function DeliveryJourney({analysis,onQuote,quoting=false,initialFocus}:{a
       })}</ul>:<p>当前基线无可显示组件。</p>}
       {d.hasMore&&<small>仅显示部分组件，无法推断完整交接结果。</small>}
      </>}
-    </section>
- const verificationEvidence=<section aria-label="消费验收记录"><header><strong>消费验收记录</strong><small>历史证据，不等于当前发布许可</small></header>
+    </EvidenceSection>
+ const verificationEvidence=<EvidenceSection name="消费验收记录" selected={groupFocus('verification')}><header><strong>消费验收记录</strong><small>历史证据，不等于当前发布许可</small></header>
      {!h?<p role="status">消费验收证据当前不可用。</p>:h.records.length?<ul className={css.governanceRecords}>{h.records.map(row=>{
       const sameBaseline=d?.agreementHash===row.agreementHash
       const affected=currentRecord(row.revision)===row?d?.components.filter(c=>c.repairContext?.verificationRevision===row.revision)??[]:[]
@@ -115,14 +133,20 @@ export function DeliveryJourney({analysis,onQuote,quoting=false,initialFocus}:{a
       </EvidenceRecord></li>
      })}</ul>:<p>暂无消费验收记录。</p>}
      {h?.hasMore&&<small>仅显示最近 20 次记录。</small>}
-    </section>
+    </EvidenceSection>
  const renderEvidence=(kind:EvidenceKind)=>kind==='handoff'?handoffEvidence:verificationEvidence
  return <section aria-label="需求交付链路" className={css.deliveryJourney}>
   <ol className={css.deliveryStages}>
-   {journey.stages.map(stage=><li key={stage.id} data-tone={stage.tone} className={css.deliveryStage}>
-    <span className={css.stageLabel}><span className={css.stageDot} aria-hidden="true"/>{stage.label}</span>
-    <strong>{stage.value}</strong>
-   </li>)}
+   {journey.stages.map(stage=>{
+    let evidence:EvidenceKind|undefined
+    if(stage.id==='handoff'&&analysis.authorized===false&&d?.authorized===false&&d.demandId===analysis.demandId&&d.aggregateRevision===analysis.revision)evidence='handoff'
+    if(stage.id==='verification'&&analysis.authorized===false&&h?.authorized===false&&h.demandId===analysis.demandId)evidence='verification'
+    const evidenceKind=evidence
+    const contents=<><span className={css.stageLabel}><span className={css.stageDot} aria-hidden="true"/>{stage.label}{evidence&&<span className={css.stageArrow} aria-hidden="true">↗</span>}</span><strong>{stage.value}</strong></>
+    return <li key={stage.id} data-tone={stage.tone} data-actionable={!!evidence||undefined} className={css.deliveryStage}>
+     {evidenceKind?<button type="button" className={css.stageButton} aria-label={stage.label+'：'+stage.value+'，查看证据'} onClick={()=>locate(evidenceKind)}>{contents}</button>:contents}
+    </li>
+   })}
   </ol>
   {(d||h||unavailable)&&<>
    <div className={css.deliveryControls}><button type="button" className={css.deliveryToggle} aria-expanded={expanded} onClick={()=>{setTarget(undefined);setExpanded(x=>!x)}}>查看交付证据 <span aria-hidden="true">{expanded?'−':'+'}</span></button>

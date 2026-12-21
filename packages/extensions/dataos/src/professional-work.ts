@@ -19,7 +19,10 @@ export function isProfessionalInboxRole(role:unknown):role is ProfessionalInboxR
  return role==='BI_OWNER'||role==='DATA_DEVELOPER'||role==='DATA_OPS'||role==='DATA_OWNER'
 }
 export function professionalInputTitle(role:string):string{
- return role==='DATA_OPS'?'运维输入':role==='DATA_DEVELOPER'?'研发输入':'交付输入'
+ if(role==='DATA_OPS')return '运维输入'
+ if(role==='DATA_DEVELOPER')return '研发输入'
+ if(role==='DATA_OWNER')return '责任核查输入'
+ return '交付输入'
 }
 export function decodeProfessionalScope(value:unknown):ProfessionalHandoffScope|undefined{
  if(!object(value)||Object.keys(value).length!==6||!text(value.projectId)||!text(value.demandId)||!text(value.componentId)||!hash(value.agreementHash)||!hash(value.subjectHash)||!isProfessionalInboxRole(value.ownerRole))return

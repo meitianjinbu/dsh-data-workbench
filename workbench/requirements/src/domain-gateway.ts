@@ -2,6 +2,7 @@
  * Implementations must enforce identity, transaction, revision and idempotency
  * semantics; the interface is not itself an authorization or conformance proof. */
 import type {ResumeEvent} from './resume-dispatch.mjs'
+import type {NativeRevisionRef,prepareNativeRevision} from './native-contracts.mjs'
 import type {CandidateListResult,ProfessionalHandoffScope,ProfessionalContextReference,ProfessionalFocusSuggestion,ProfessionalWorkFrame,WorkListFrame,WorkSelector,BusinessQuestion,BusinessQuestionFrame,BusinessAnswerResult} from '../../../packages/extensions/dataos/src/types.ts'
 
 /** Untrusted request payloads are validated by the gateway and domain store.
@@ -30,8 +31,15 @@ export interface ProfessionalReviewReservation {reference:ProfessionalContextRef
 export type ProfessionalReviewOutcome='ADVISED'|'NO_ADVICE'|'STOPPED'|'UNKNOWN'
 export type ProfessionalReviewSettlement=Omit<ProfessionalReviewReservation,'questionHash'>&({outcome:'ADVISED';focus:ProfessionalFocusSuggestion}|{outcome:Exclude<ProfessionalReviewOutcome,'ADVISED'>;focus?:never})
 export type ProfessionalReviewJournalEntry={requestId:string;status:'ADVISED';focus:ProfessionalFocusSuggestion}|{requestId:string;status:Exclude<ProfessionalReviewOutcome,'ADVISED'>;focus?:never}
+/** Domain-owned metadata; publication evidence is separate from document registration and grants no data-plane access. */
+export type OwnedNativePublication={status:'NOT_APPLICABLE'|'NOT_PUBLISHED'}|{status:'PUBLISHED';releaseHash:string}
+export interface OwnedNativeInventory {status:'available';domainId:string;items:Array<{ref:NativeRevisionRef;name:string;publication:OwnedNativePublication}>;hasMore:boolean;authorized:false;dataAccessGranted:false}
+export interface OwnedNativeRevision {revision:ReturnType<typeof prepareNativeRevision>;publication:OwnedNativePublication;authorized:false;dataAccessGranted:false}
 type Read<T=unknown>=(context:unknown,request:unknown)=>Promise<T>
 export interface DomainReviewGateway {
+ /** Domain grant only; no project filter or consumption permission. */
+ listOwnedNativeRevisions?:(context:unknown,request:{domainId:string;limit?:number})=>Promise<OwnedNativeInventory>
+ readOwnedNativeRevision?:(context:unknown,reference:NativeRevisionRef)=>Promise<OwnedNativeRevision>
  discoverDemandProducts:Read
  resolveDemandProductPort:Read
  saveContractChangeCandidate:Read

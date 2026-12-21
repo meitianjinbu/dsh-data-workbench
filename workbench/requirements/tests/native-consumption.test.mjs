@@ -391,3 +391,56 @@ test('assigned work surfaces only unacknowledged durable resume events for the a
   assert.deepEqual((await g.listAssignedWork(bp,'session-handoff')).items,[after]);
  }finally{g.close()}
 });
+
+test('domain owner lists immutable product/contract revisions independently of project, with exact publication evidence',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'native-owner-inventory-')),path=join(dir,'db.sqlite');
+ let gateway,current=owner;
+ try{
+  const store=createSqliteDemandStore(path);
+  let release,contractRef,candidate,foreignRef;
+  try{
+   release=setup(store);
+   contractRef=store.registerNativeRevision(owner,{domainId:'sales',document:contract}).ref;
+   candidate=store.registerNativeRevision(owner,{domainId:'sales',document:{...product,version:'2.0.0'}}).ref;
+   store.registerNativeRevision({...owner,domainIds:['finance']},{domainId:'finance',document:{...contract,domain:'finance',id:'finance-contract'}});
+   foreignRef=store.registerNativeRevision({...owner,tenantId:'b'},{domainId:'sales',document:{...contract,id:'foreign-contract'}}).ref;
+  }finally{store.close()}
+  const open=()=>createSqliteReviewGateway({path,authenticate:()=>current});
+  gateway=open();
+  const expected=[
+   {ref:contractRef,name:'renewal',publication:{status:'NOT_APPLICABLE'}},
+   {ref:release.productRef,name:'sales-renewal',publication:{status:'PUBLISHED',releaseHash:release.subjectHash}},
+   {ref:candidate,name:'sales-renewal',publication:{status:'NOT_PUBLISHED'}}
+  ];
+  const inventory=await gateway.listOwnedNativeRevisions({}, {domainId:'sales'});
+  assert.deepEqual(inventory,{status:'available',domainId:'sales',items:expected,hasMore:false,authorized:false,dataAccessGranted:false});
+  assert.deepEqual(await gateway.listOwnedNativeRevisions({}, {domainId:'sales',limit:2}),{...inventory,items:expected.slice(0,2),hasMore:true});
+  const detail=await gateway.readOwnedNativeRevision({},release.productRef);
+  assert.deepEqual(detail,{revision:{ref:release.productRef,document:product,status:'CANDIDATE',authorized:false},publication:expected[1].publication,authorized:false,dataAccessGranted:false});
+  // Publication never changes the registered document or authorizes a data-plane read.
+  assert.deepEqual((await gateway.readOwnedNativeRevision({},candidate)).publication,{status:'NOT_PUBLISHED'});
+  assert.deepEqual((await gateway.readOwnedNativeRevision({},contractRef)).publication,{status:'NOT_APPLICABLE'});
+  gateway.close();gateway=open();
+  current={...owner,projectIds:['elsewhere']};
+  assert.deepEqual(await gateway.listOwnedNativeRevisions({}, {domainId:'sales'}),inventory);
+  assert.deepEqual(await gateway.readOwnedNativeRevision({},release.productRef),detail);
+  const denied=error=>error.code==='FORBIDDEN';
+  current={...owner,domainIds:['finance']};
+  await assert.rejects(()=>gateway.listOwnedNativeRevisions({domainIds:['sales']},{domainId:'sales'}),denied);
+  await assert.rejects(()=>gateway.readOwnedNativeRevision({},release.productRef),denied);
+  current={...owner,roles:['DATA_BP'],projectIds:['p1']};
+  await assert.rejects(()=>gateway.listOwnedNativeRevisions({}, {domainId:'sales'}),denied);
+  current={...owner,domainIds:['sales',null]};
+  await assert.rejects(()=>gateway.readOwnedNativeRevision({},release.productRef),denied);
+  current={...owner,domainIds:undefined};
+  await assert.rejects(()=>gateway.listOwnedNativeRevisions({}, {domainId:'sales'}),denied);
+  current=owner;
+  await assert.rejects(()=>gateway.readOwnedNativeRevision({},foreignRef),e=>e.code==='NOT_FOUND');
+  await assert.rejects(()=>gateway.readOwnedNativeRevision({},{...release.productRef,contentHash:'0'.repeat(64)}),e=>e.code==='NATIVE_HASH_MISMATCH');
+  await assert.rejects(()=>gateway.listOwnedNativeRevisions({},{domainId:'sales',tenantId:'b'}),e=>e.code==='INVALID_INPUT');
+  await assert.rejects(()=>gateway.listOwnedNativeRevisions({},{domainId:'sales',limit:101}),e=>e.code==='INVALID_INPUT');
+  current={...owner,tenantId:'b'};
+  assert.deepEqual((await gateway.listOwnedNativeRevisions({}, {domainId:'sales'})).items,[{ref:foreignRef,name:'foreign-contract',publication:{status:'NOT_APPLICABLE'}}]);
+  await assert.rejects(()=>gateway.readOwnedNativeRevision({},release.productRef),e=>e.code==='NOT_FOUND');
+ }finally{gateway?.close();rmSync(dir,{recursive:true,force:true});}
+});
