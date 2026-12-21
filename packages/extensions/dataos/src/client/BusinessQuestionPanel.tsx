@@ -1,22 +1,24 @@
 import {useEffect,useRef,useState,useCallback} from 'react'
 import {Button,Tag} from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type {BusinessQuestion,BusinessQuestionFrame,BusinessAnswerRequest,BusinessAnswerResult} from '../types.ts'
+import type {BusinessQuestion,BusinessAnswerRequest,BusinessAnswerResult} from '../types.ts'
 import {BUSINESS_ANSWER_LIMIT,decodeBusinessQuestions,decodeBusinessAnswer,sameBusinessQuestion} from '../business-questions.ts'
 import type {BusinessQuestionFollower} from './authorized-work-stream.ts'
 
-type Available=Extract<BusinessQuestionFrame,{status:'available'}>
-interface Generation {frame:Available;sequence:number;controller:AbortController}
-type InboxState={status:'loading'}|{status:'unavailable'}|{status:'available';generation:Generation}
+interface QuestionLease {question:BusinessQuestion;sequence:number;controller:AbortController}
+interface InboxSnapshot {rows:ReadonlyMap<string,QuestionLease>;hasMore:boolean}
+type InboxState={status:'loading'}|{status:'unavailable'}|{status:'available';snapshot:InboxSnapshot}
 export type SubmitBusinessAnswer=(request:BusinessAnswerRequest,signal:AbortSignal)=>Promise<BusinessAnswerResult>
 
-/** Own the single currently authorized question snapshot. Carrier loss clears drafts and actions. */
+/** Retain only exact unchanged question leases within the authorized carrier.
+ * A removed or revised question, or carrier loss, cancels its draft and actions. */
 export function useBusinessQuestions(follow:BusinessQuestionFollower){
  const [state,setState]=useState<InboxState>({status:'loading'})
  const [seen,setSeen]=useState(false)
  const [revision,setRevision]=useState(0)
- const sequence=useRef(0),live=useRef<Generation|undefined>(undefined),stream=useRef<AbortController|undefined>(undefined)
+ const sequence=useRef(0),live=useRef<InboxSnapshot|undefined>(undefined),stream=useRef<AbortController|undefined>(undefined)
  const clear=useCallback(()=>{
-  live.current?.controller.abort();live.current=undefined
+  const previous=live.current;live.current=undefined
+  for(const lease of previous?.rows.values()??[])lease.controller.abort()
  },[])
  const refresh=useCallback(()=>{
   stream.current?.abort();clear();setState({status:'loading'});setRevision(value=>value+1)
@@ -30,38 +32,47 @@ export function useBusinessQuestions(follow:BusinessQuestionFollower){
     for await(const frame of follow(controller.signal,withdraw)){
      if(controller.signal.aborted)return
      const value=decodeBusinessQuestions(frame)
-     clear()
-     if(!value){setState({status:'unavailable'});return}
-     const generation={frame:value,sequence:++sequence.current,controller:new AbortController()}
-     live.current=generation;setSeen(true);setState({status:'available',generation})
+     if(!value){clear();setState({status:'unavailable'});return}
+     const previous=live.current
+     const rows=new Map<string,QuestionLease>()
+     for(const question of value.items){
+      const old=previous?.rows.get(question.requestId)
+      rows.set(question.requestId,old&&!old.controller.signal.aborted&&sameBusinessQuestion(old.question,question)
+       ?old:{question,sequence:++sequence.current,controller:new AbortController()})
+     }
+     const snapshot={rows,hasMore:value.hasMore}
+     live.current=snapshot
+     for(const old of previous?.rows.values()??[])if(rows.get(old.question.requestId)!==old)old.controller.abort()
+     setSeen(true);setState({status:'available',snapshot})
     }
    }catch(_error){/* unavailable below */}
    if(!controller.signal.aborted){clear();setState({status:'unavailable'})}
   })()
   return()=>{controller.abort();if(stream.current===controller){stream.current=undefined;clear()}}
  },[follow,revision,clear])
- const current=useCallback((generation:Generation,question:BusinessQuestion)=>live.current===generation&&!generation.controller.signal.aborted&&generation.frame.items.some(item=>sameBusinessQuestion(item,question)),[])
+ const current=useCallback((lease:QuestionLease)=>!lease.controller.signal.aborted&&live.current?.rows.get(lease.question.requestId)===lease,[])
  return {state,seen,refresh,current}
 }
 type Inbox=ReturnType<typeof useBusinessQuestions>
 
-function AnswerComposer({question,generation,current,submit,onConfirmed,onClose}:{question:BusinessQuestion;generation:Generation;current:Inbox['current'];submit:SubmitBusinessAnswer;onConfirmed:()=>void;onClose:()=>void}){
+function AnswerComposer({lease,current,submit,onAttempt,onConfirmed,onClose}:{lease:QuestionLease;current:Inbox['current'];submit:SubmitBusinessAnswer;onAttempt:()=>void;onConfirmed:()=>void;onClose:()=>void}){
+ const {question}=lease
  const [draft,setDraft]=useState(''),[attempt,setAttempt]=useState<BusinessAnswerRequest>(),[busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(false)
  const active=useRef<AbortController|undefined>(undefined)
  useEffect(()=>()=>active.current?.abort(),[])
  async function send(){
-  if(active.current||!current(generation,question)||!draft.trim())return
+  if(active.current||!current(lease)||!draft.trim())return
   const controller=new AbortController();active.current=controller
-  const signal=AbortSignal.any([controller.signal,generation.controller.signal])
+  const signal=AbortSignal.any([controller.signal,lease.controller.signal])
   const id=attempt?.commandId??crypto.randomUUID()
   const command=attempt??{requestId:question.requestId,subjectRevision:question.subjectRevision,subjectHash:question.subjectHash,answer:draft.trim(),commandId:id,idempotencyKey:id}
-  setAttempt(command);setUncertain(false);setBusy(true)
+  setAttempt(command);setUncertain(false);setBusy(true);onAttempt()
   try{
    const result=await submit(command,signal)
-   if(signal.aborted||!current(generation,question))return
+   if(signal.aborted||!current(lease))return
    if(decodeBusinessAnswer(result,command)){onConfirmed();return}
    setUncertain(true)
-  }catch(_error){if(!signal.aborted&&current(generation,question))setUncertain(true)}
+  }catch(_error){if(!signal.aborted&&current(lease))setUncertain(true)}
   finally{if(active.current===controller){active.current=undefined;if(!signal.aborted)setBusy(false)}}
  }
  return <form aria-label="业务答复" onSubmit={event=>{event.preventDefault();void send()}} style={{display:'grid',gap:8,padding:'12px 0 0'}}>
@@ -76,25 +87,30 @@ function AnswerComposer({question,generation,current,submit,onConfirmed,onClose}
 
 /** Business users see only indispensable questions and the answer action. */
 export function BusinessQuestionPanel({inbox,submit}:{inbox:Inbox;submit:SubmitBusinessAnswer}){
- const [selected,setSelected]=useState<{requestId:string;sequence:number}>()
+ const [selected,setSelected]=useState<{requestId:string;sequence:number;attempted:boolean}>()
  const [notice,setNotice]=useState(false)
  const {state}=inbox
- const generation=state.status==='available'?state.generation:undefined
- const items=generation?.frame.items??[]
+ const snapshot=state.status==='available'?state.snapshot:undefined
+ const items=snapshot?[...snapshot.rows.values()]:[]
+ const active=selected&&snapshot?.rows.get(selected.requestId)
+ const selectedLease=active?.sequence===selected?.sequence?active:undefined
+ const selectionLost=!!snapshot&&!!selected&&!selectedLease
  return <section aria-label="业务待确认工作" style={{display:'grid',gap:12}}>
   <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}>
-   <div style={{display:'flex',alignItems:'center',gap:8}}><h2 style={{margin:0,fontSize:18}}>待我确认</h2>{generation&&<Tag tone={items.length?'warning':'neutral'}>{items.length}{generation.frame.hasMore?'+':''}</Tag>}</div>
+   <div style={{display:'flex',alignItems:'center',gap:8}}><h2 style={{margin:0,fontSize:18}}>待我确认</h2>{snapshot&&<Tag tone={items.length?'warning':'neutral'}>{items.length}{snapshot.hasMore?'+':''}</Tag>}</div>
    <Button size="sm" variant="outline" onClick={()=>{setSelected(undefined);setNotice(false);inbox.refresh()}}>刷新问题</Button>
   </header>
-  {notice&&<p role="status" style={{margin:0}}>答复已提交，等待 AI 继续处理</p>}
-  {state.status==='loading'?<p role="status">正在读取你的待确认问题…</p>:state.status==='unavailable'?<p role="status">业务待确认清单不可用，请刷新或检查项目权限</p>:!items.length?<p role="status">当前没有需要你确认的问题</p>:items.map(item=>{
-   const expanded=selected?.sequence===state.generation.sequence&&selected.requestId===item.requestId
+  {notice&&state.status!=='unavailable'&&<p role="status" style={{margin:0}}>答复已提交，等待 AI 继续处理</p>}
+  {selectionLost&&<p role="status" style={{margin:0}}>{selected?.attempted?'问题已变化或移出清单，本次提交结果未确认。':'问题已变化或移出清单，原草稿已撤回。'}</p>}
+  {state.status==='loading'?<p role="status">正在读取你的待确认问题…</p>:state.status==='unavailable'?<p role="status">业务待确认清单不可用，请刷新或检查项目权限</p>:!items.length?<p role="status">当前没有需要你确认的问题</p>:items.map(lease=>{
+   const item=lease.question
+   const expanded=selectedLease===lease
    return <article key={item.requestId} style={{display:'grid',gap:8,padding:'14px 0',borderBottom:'1px solid var(--dsw-alias-border-l2,currentColor)',minWidth:0,overflowWrap:'anywhere'}}>
     <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><span>{item.title} <small>· 项目 {item.projectId}</small></span><Tag tone="warning">待确认</Tag></div>
     <p style={{fontSize:16,margin:0}}>{item.question}</p>
-    {expanded?<AnswerComposer key={state.generation.sequence+':'+item.requestId} question={item} generation={state.generation} current={inbox.current} submit={submit} onClose={()=>setSelected(undefined)} onConfirmed={()=>{setSelected(undefined);setNotice(true);inbox.refresh()}}/>:<div><Button size="sm" variant="primary" onClick={()=>{setNotice(false);setSelected({requestId:item.requestId,sequence:state.generation.sequence})}}>回答问题</Button></div>}
+    {expanded?<AnswerComposer key={lease.sequence} lease={lease} current={inbox.current} submit={submit} onAttempt={()=>setSelected(previous=>previous?.sequence===lease.sequence?{...previous,attempted:true}:previous)} onClose={()=>setSelected(undefined)} onConfirmed={()=>{setSelected(undefined);setNotice(true);inbox.refresh()}}/>:<div><Button size="sm" variant="primary" disabled={!!selectedLease&&selected?.attempted===true} onClick={()=>{if(!inbox.current(lease))return;setNotice(false);setSelected({requestId:item.requestId,sequence:lease.sequence,attempted:false})}}>回答问题</Button></div>}
    </article>
   })}
-  {generation?.frame.hasMore&&<small>当前展示前 50 个待确认问题，答复后刷新可继续处理</small>}
+  {snapshot?.hasMore&&<small>当前展示前 50 个待确认问题，答复后可继续处理</small>}
  </section>
 }

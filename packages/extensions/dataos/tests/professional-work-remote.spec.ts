@@ -1,6 +1,6 @@
 import {describe,expect,it,vi} from 'vitest'
 import DataOSRemote from '../src/index.ts'
-import type {ProfessionalWorkFrame,ProfessionalWorkItem,WorkListFrame,WorkListRequest,WorkSelector} from '../src/types.ts'
+import type {BusinessQuestionFrame,ProfessionalWorkFrame,ProfessionalWorkItem,WorkListFrame,WorkListRequest,WorkSelector} from '../src/types.ts'
 
 // Exercise the Remote method with a test-owned invocation and trusted lease.
 // The browser journey separately exercises the real Cordis and Typert transport.
@@ -73,4 +73,26 @@ it.each([
   expect((await iterator.next()).done).toBe(true)
   expect(list).toHaveBeenCalledTimes(2)
  }finally{caller.abort();await iterator.return?.()}
+})
+
+it('observes the first business question from an authorized empty inbox and stops on withdrawal',async()=>{
+ clock.wait.mockReset().mockResolvedValue(undefined)
+ const caller=new AbortController(),lease=new AbortController(),lifetime=new AbortController(),context={}
+ const empty:BusinessQuestionFrame={status:'available',items:[],hasMore:false}
+ const open:BusinessQuestionFrame={status:'available',items:[{requestId:'q',projectId:'p',demandId:'d',title:'Delivery',question:'Which scope?',subjectRevision:1,subjectHash:'h'}],hasMore:false}
+ const read=vi.fn(async():Promise<BusinessQuestionFrame>=>open).mockResolvedValueOnce(empty).mockResolvedValueOnce({...empty})
+ const receiver={lifetime,ctx:{invocation:{peer:{signal:caller.signal}},dataosAuthority:{lease:()=>({context,signal:lease.signal}),listBusinessQuestions:read,answerBusinessQuestion:vi.fn()}}}
+ const stream:AsyncIterable<BusinessQuestionFrame>=Reflect.apply(DataOSRemote.prototype.followBusinessQuestions,receiver,[{scope:'business'},caller.signal])
+ const iterator=stream[Symbol.asyncIterator]()
+ let next:Promise<IteratorResult<BusinessQuestionFrame>>|undefined
+ try{
+  expect((await iterator.next()).value).toEqual(empty)
+  next=iterator.next()
+  await vi.waitFor(()=>expect(read).toHaveBeenCalledTimes(3),{timeout:500})
+  expect((await next).value).toEqual(open)
+  lease.abort()
+  expect((await iterator.next()).value).toEqual({status:'unavailable'})
+  expect((await iterator.next()).done).toBe(true)
+  expect(read).toHaveBeenCalledTimes(3)
+ }finally{caller.abort();await next;await iterator.return?.()}
 })

@@ -196,7 +196,7 @@ export default class DataOSRemote extends TypertRemoteService {
     yield* observeWorkFrames<ProfessionalWorkFrame>(lifetime,generation,unavailable,true,()=>authority.listProfessionalWork!(lease.context,generation))
   }
 
-  /** Current business recipient snapshot; clear on authorization invalidation. */
+  /** Re-observe only current authorized business question cards; clear on lease loss. */
   @Remote({mode:'stream'})
   async *followBusinessQuestions(request:BusinessQuestionListRequest,signal:AbortSignal):AsyncIterable<BusinessQuestionFrame>{
     const unavailable:BusinessQuestionFrame={status:'unavailable'}
@@ -207,21 +207,7 @@ export default class DataOSRemote extends TypertRemoteService {
     if(!lease||!authority.listBusinessQuestions||!authority.answerBusinessQuestion){yield unavailable;return}
     const lifetime=AbortSignal.any([signal,peer.signal,this.lifetime.signal])
     const generation=AbortSignal.any([lifetime,lease.signal])
-    let wake:(()=>void)|undefined
-    const invalidated=new Promise<BusinessQuestionFrame>(resolve=>{
-      wake=()=>resolve(unavailable)
-      if(generation.aborted)wake()
-      else generation.addEventListener('abort',wake,{once:true})
-    })
-    try{
-      const frame=await Promise.race([invalidated,authority.listBusinessQuestions(lease.context,generation)])
-      if(lifetime.aborted)return
-      if(generation.aborted||frame.status!=='available'){yield unavailable;return}
-      yield frame
-      await invalidated
-      if(!lifetime.aborted)yield unavailable
-    }catch{if(!lifetime.aborted)yield unavailable}
-    finally{if(wake)generation.removeEventListener('abort',wake)}
+    yield* observeWorkFrames<BusinessQuestionFrame>(lifetime,generation,unavailable,true,()=>authority.listBusinessQuestions!(lease.context,generation))
   }
 
   /** Confirm a business answer, not an Agreement approval or completed Agent turn. */

@@ -284,3 +284,39 @@ test('business answer receipt cannot be used to answer professional or legacy re
   await rejects('FORBIDDEN',()=>gateway.answerBusinessQuestion({},input({id:'legacy-question',subjectRevision:8,subjectHash:legacy.subjectHash})))
  }finally{gateway.close()}
 })
+
+test('business live inbox preserves an unchanged subject across a new question and withdraws stale drafts after intent change',async()=>{
+ const gateway=createSqliteReviewGateway({path:':memory:',authenticate:identity=>identity})
+ try{
+  const empty={status:'available',items:[],hasMore:false}
+  await gateway.submitDemand(business,request)
+  assert.deepEqual(await gateway.listBusinessQuestions(business),empty)
+  await gateway.advanceDemand(bp,{demandId:'d1',next:'ANALYZING',expectedRevision:1,commandId:'live-claim',idempotencyKey:'live-claim'})
+  let intent=await gateway.saveIntentDraft(bp,{demandId:'d1',expectedRevision:2,commandId:'live-intent',idempotencyKey:'live-intent',intent:{goal:'Renewal',consumptionRequirements:[{scenario:'Monthly dashboard'}]}})
+  async function ask(id,question){
+   const {revision}=await gateway.getDemand(bp,{demandId:'d1'})
+   await gateway.reportIssueDraft(bp,{demandId:'d1',expectedRevision:revision,commandId:'live-issue-'+id,idempotencyKey:'live-issue-'+id,issueId:id,question,intentRevision:intent.revision,intentHash:intent.contentHash})
+   return gateway.requestIssueCollaboration(bp,{demandId:'d1',expectedRevision:revision+1,commandId:'live-ask-'+id,idempotencyKey:'live-ask-'+id,issueId:id,requestId:id,targetRole:'BUSINESS',reason:'Business decision needed'})
+  }
+  await gateway.bindDemandSession(bp,{demandId:'d1',sessionId:'live-session'})
+  const first=await ask('first','Which scope?')
+  const row={requestId:'first',demandId:'d1',projectId:'p-1',title:request.title,question:'Which scope?',subjectRevision:first.subjectRevision,subjectHash:first.subjectHash}
+  assert.deepEqual(await gateway.listBusinessQuestions(business),{status:'available',items:[row],hasMore:false})
+  await ask('second','Which month?')
+  const updated=await gateway.listBusinessQuestions(business)
+  assert.equal(updated.items.length,2)
+  assert.deepEqual(updated.items.find(item=>item.requestId==='first'),row)
+  assert.equal(updated.items.find(item=>item.requestId==='second').question,'Which month?')
+  for(const foreign of [{...business,actorId:'other'},{...business,tenantId:'other'},{...business,projectIds:['other']}])assert.deepEqual(await gateway.listBusinessQuestions(foreign),empty)
+  const prior=await gateway.getDemand(bp,{demandId:'d1'})
+  intent=await gateway.saveIntentDraft(bp,{demandId:'d1',expectedRevision:prior.revision,commandId:'live-intent-new',idempotencyKey:'live-intent-new',intent:{goal:'Updated scope',consumptionRequirements:[{scenario:'Monthly dashboard'}]}})
+  assert.deepEqual(await gateway.listBusinessQuestions(business),empty)
+  await rejects('STALE_CONFIRMATION',()=>gateway.answerBusinessQuestion(business,{requestId:'first',subjectRevision:first.subjectRevision,subjectHash:first.subjectHash,answer:'Sales',commandId:'live-stale-answer',idempotencyKey:'live-stale-answer'}))
+  assert.equal((await gateway.getCollaboration(business,{requestId:'first'})).status,'OPEN')
+  assert.equal((await gateway.pendingResumeEvents(bp,{demandId:'d1'})).length,0)
+  const replacement=await ask('replacement','Which new scope?')
+  const next=await gateway.listBusinessQuestions(business)
+  assert.equal(next.items.length,1)
+  assert.deepEqual([next.items[0].requestId,next.items[0].subjectRevision,next.items[0].subjectHash],['replacement',replacement.subjectRevision,replacement.subjectHash])
+ }finally{gateway.close()}
+})
