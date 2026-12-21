@@ -358,6 +358,25 @@ CREATE TRIGGER contract_candidate_no_delete BEFORE DELETE ON contract_change_can
 CREATE TRIGGER contract_candidate_no_replace BEFORE INSERT ON contract_change_candidate WHEN EXISTS(SELECT 1 FROM contract_change_candidate WHERE tenant_id=NEW.tenant_id AND demand_id=NEW.demand_id AND candidate_id=NEW.candidate_id) BEGIN SELECT RAISE(ABORT,'immutable candidate'); END;
 PRAGMA user_version=24;
 `;
+const migration25 = `
+CREATE TABLE professional_review_journal (
+ seq INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL, request_id TEXT NOT NULL,
+ project_id TEXT NOT NULL,demand_id TEXT NOT NULL,component_id TEXT NOT NULL,actor_id TEXT NOT NULL,
+ reference TEXT NOT NULL CHECK(json_valid(reference)),question_hash TEXT NOT NULL CHECK(length(question_hash)=64),
+ session_id TEXT NOT NULL,execution_id TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('RESERVED','ADVISED','NO_ADVICE','STOPPED','UNKNOWN')),
+ focus TEXT CHECK(focus IS NULL OR json_valid(focus)),
+ UNIQUE(tenant_id,request_id),
+ FOREIGN KEY(tenant_id,demand_id,component_id) REFERENCES component_handoff(tenant_id,demand_id,component_id),
+ CHECK((status='ADVISED')=(focus IS NOT NULL))
+) STRICT;
+CREATE INDEX professional_review_recipient ON professional_review_journal(tenant_id,actor_id,project_id,demand_id,component_id,seq);
+CREATE TRIGGER professional_review_no_delete BEFORE DELETE ON professional_review_journal BEGIN SELECT RAISE(ABORT,'immutable review reservation'); END;
+CREATE TRIGGER professional_review_no_replace BEFORE INSERT ON professional_review_journal WHEN EXISTS(SELECT 1 FROM professional_review_journal WHERE (tenant_id=NEW.tenant_id AND request_id=NEW.request_id) OR seq=NEW.seq) BEGIN SELECT RAISE(ABORT,'immutable review reservation'); END;
+CREATE TRIGGER professional_review_terminal_only BEFORE UPDATE ON professional_review_journal
+WHEN OLD.status<>'RESERVED' OR NEW.status='RESERVED' OR OLD.seq<>NEW.seq OR OLD.tenant_id<>NEW.tenant_id OR OLD.request_id<>NEW.request_id OR OLD.project_id<>NEW.project_id OR OLD.demand_id<>NEW.demand_id OR OLD.component_id<>NEW.component_id OR OLD.actor_id<>NEW.actor_id OR OLD.reference<>NEW.reference OR OLD.question_hash<>NEW.question_hash OR OLD.session_id<>NEW.session_id OR OLD.execution_id<>NEW.execution_id BEGIN SELECT RAISE(ABORT,'immutable review reservation or outcome'); END;
+PRAGMA user_version=25;
+`;
 /** File path supplied by trusted host configuration, never by a model. */
 export function createSqliteDemandStore(path = './data/requirements.db') {
   if (typeof path !== 'string' || !path.trim()) throw new TypeError('database path required')
@@ -395,8 +414,14 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
     db.exec('PRAGMA journal_mode = WAL;')
     transaction(() => {
       const version = db.prepare('PRAGMA user_version').get().user_version
+      // This branch and the separate backend branch assigned different
+      // schemas to the same version numbers. Never open one as the other.
+      const hasTable = name => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name)
+      if ((version === 24 || version === 25) && (!hasTable('contract_change_candidate') || version === 25 && !hasTable('professional_review_journal'))) {
+        throw new Error('Incompatible requirement database schema: ' + version)
+      }
       if (version === 0) db.exec(schema)
-      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18 && version !== 19 && version !== 20 && version !== 21 && version !== 22 && version !== 23 && version !== 24) throw new Error('Unsupported requirement database schema: ' + version)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13 && version !== 14 && version !== 15 && version !== 16 && version !== 17 && version !== 18 && version !== 19 && version !== 20 && version !== 21 && version !== 22 && version !== 23 && version !== 24 && version !== 25) throw new Error('Unsupported requirement database schema: ' + version)
       if (version < 2) db.exec(migration2)
       if (version < 3) db.exec(migration3)
       if (version < 4) db.exec(migration4)
@@ -420,6 +445,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       if (version < 22) db.exec(migration22)
       if (version < 23) db.exec(migration23)
       if (version < 24) db.exec(migration24)
+      if (version < 25) db.exec(migration25)
     })
     const getDemand = db.prepare('SELECT document FROM demand WHERE tenant_id = ? AND demand_id = ?')
     const insertDemand = db.prepare('INSERT INTO demand(tenant_id,demand_id,revision,document) VALUES(?,?,?,?)')
@@ -841,6 +867,79 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
         return {action:change.action,productRef:ref,releaseHash:release.subjectHash,bindings}
       })
     }
+    function professionalWorkProjection(p,observeEmpty=false,selector){
+      if(!Array.isArray(p.projectIds)||!p.projectIds.every(text)||!p.projectIds.length)return {status:'unavailable'}
+      const rows=db.prepare(`SELECT h.document AS handoff,d.document AS demand,b.content_hash,
+        (SELECT max(i.verification_revision) FROM component_invalidation i
+         WHERE i.tenant_id=h.tenant_id AND i.demand_id=h.demand_id AND i.component_id=h.component_id) AS invalidation_revision
+        FROM component_handoff h JOIN demand d USING(tenant_id,demand_id)
+        JOIN agreement_baseline b USING(tenant_id,demand_id)
+        WHERE h.tenant_id=? AND json_extract(h.document,'$.recipient.tenantId')=h.tenant_id
+        AND json_extract(h.document,'$.recipient.actorId')=?
+        AND json_extract(h.document,'$.recipient.role') IN (SELECT value FROM json_each(?))
+        AND json_extract(h.document,'$.recipient.role')=json_extract(h.document,'$.ownerRole')
+        AND json_extract(d.document,'$.projectId') IN (SELECT value FROM json_each(?))
+        AND json_extract(h.document,'$.recipient.projectId')=json_extract(d.document,'$.projectId')
+        ${selector?`AND json_extract(d.document,'$.projectId')=?
+        AND h.demand_id=? AND h.component_id=?
+        AND b.content_hash=? AND json_extract(h.document,'$.subjectHash')=?
+        AND json_extract(h.document,'$.ownerRole')=?`:''}
+        ORDER BY h.demand_id,h.component_id LIMIT 51`).all(p.tenantId,p.actorId,JSON.stringify(p.roles),JSON.stringify(p.projectIds),...(selector?[selector.projectId,selector.demandId,selector.componentId,selector.agreementHash,selector.subjectHash,selector.ownerRole]:[]))
+      if(!rows.length){
+        // A trusted caller may observe its own empty inbox, without discovering
+        // assignments, recipient identities or projects outside its current scope.
+        const eligibleRoles=['BI_OWNER','DATA_DEVELOPER','DATA_OPS','DATA_OWNER'].filter(role=>p.roles.includes(role))
+        if(!selector&&observeEmpty===true&&eligibleRoles.length&&!p.roles.includes('BUSINESS')&&!p.roles.includes('DATA_BP'))return {status:'available',items:[],hasMore:false,eligibleRoles}
+        return {status:'unavailable'}
+      }
+      const items=rows.slice(0,50).map(row=>{
+        const h=JSON.parse(row.handoff),d=JSON.parse(row.demand)
+        if(h.agreementHash!==row.content_hash||h.projectId!==d.projectId||h.demandId!==d.demandId||h.authorized!==true)fail('FORBIDDEN')
+        const repair=row.invalidation_revision!==null&&db.prepare('SELECT 1 FROM component_rehandoff WHERE tenant_id=? AND demand_id=? AND component_id=? AND verification_revision=?').get(p.tenantId,d.demandId,h.component.id,row.invalidation_revision)
+        const state=row.invalidation_revision===null?'HANDED_OFF':repair?'REHANDED_OFF':'INVALIDATED'
+        const specificationJson=JSON.stringify(h.component.specification)
+        const developmentInputJson=h.developmentInput===undefined?null:JSON.stringify(h.developmentInput)
+        if(specificationJson.length>32_768||(developmentInputJson?.length??0)>65_536)fail('CAPABILITY_UNAVAILABLE')
+        return {projectId:d.projectId,demandId:d.demandId,title:d.title,aggregateRevision:d.revision,
+          agreementHash:h.agreementHash,subjectHash:h.subjectHash,componentId:h.component.id,componentType:h.component.type,
+          workScope:h.component.workScope,action:h.component.action,ownerRole:h.ownerRole,state,
+          specificationJson,developmentInputJson,dependencyIds:h.component.dependsOn??[],authorized:false}
+      })
+      return {status:'available',items,hasMore:rows.length>50}
+    }
+
+    const journalObject=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)
+    const journalId=v=>text(v)&&v.length<=512
+    const journalReviewId=v=>journalId(v)&&v.length<=128&&/^[a-zA-Z0-9_-]+$/.test(v)
+    const journalHash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)
+    function reviewReference(v){
+      if(!journalObject(v)||Object.keys(v).length!==10||v.kind!=='DataOSProfessionalReference'||v.authorized!==false||
+        !['projectId','demandId','componentId'].every(k=>journalId(v[k]))||!journalHash(v.agreementHash)||!journalHash(v.subjectHash)||
+        !['BI_OWNER','DATA_DEVELOPER','DATA_OPS','DATA_OWNER'].includes(v.ownerRole)||!Number.isSafeInteger(v.aggregateRevision)||v.aggregateRevision<1||!['HANDED_OFF','INVALIDATED','REHANDED_OFF'].includes(v.state))fail('INVALID_INPUT')
+      const {projectId,demandId,componentId,agreementHash,subjectHash,ownerRole,aggregateRevision,state}=v
+      return {projectId,demandId,componentId,agreementHash,subjectHash,ownerRole,kind:'DataOSProfessionalReference',aggregateRevision,state,authorized:false}
+    }
+    function exactProfessionalReview(p,v,requireCurrent=true){
+      const reference=reviewReference(v),{projectId,demandId,componentId,agreementHash,subjectHash,ownerRole}=reference
+      const frame=professionalWorkProjection(p,false,{projectId,demandId,componentId,agreementHash,subjectHash,ownerRole})
+      const item=frame.status==='available'&&!frame.hasMore&&frame.items.length===1?frame.items[0]:undefined
+      if(!item||requireCurrent&&(item.aggregateRevision!==reference.aggregateRevision||item.state!==reference.state))fail('FORBIDDEN')
+      return {referenceJson:JSON.stringify(reference),item}
+    }
+    function validateReviewFocus(v,item,referenceJson){
+      if(!journalObject(v)||v.kind!=='DataOSProfessionalFocus'||v.authorized!==false||
+        Object.keys(v).length!==(Object.hasOwn(v,'obligationId')?5:4)||JSON.stringify(reviewReference(v.reference))!==referenceJson||
+        !['spec','input','evidence','relations','operate'].includes(v.target)||v.target==='operate'&&item.ownerRole!=='DATA_OPS'||
+        Object.hasOwn(v,'obligationId')&&(v.target!=='input'||!journalId(v.obligationId)))fail('INVALID_INPUT')
+      if(v.target==='input'){
+        const input=item.developmentInputJson===null?null:JSON.parse(item.developmentInputJson)
+        const handoffId=JSON.stringify([item.demandId,item.agreementHash,item.componentId])
+        if(!journalObject(input)||input.handoffId!==handoffId||input.componentId!==item.componentId||!Array.isArray(input.obligations)||
+          Object.hasOwn(v,'obligationId')&&input.obligations.filter(o=>o.id===v.obligationId).length!==1)fail('INVALID_INPUT')
+      }
+      return {kind:'DataOSProfessionalFocus',reference:reviewReference(v.reference),target:v.target,...(Object.hasOwn(v,'obligationId')?{obligationId:v.obligationId}:{}),authorized:false}
+    }
+
     return {
       ...domain,
       discoverNativeProducts(p,r,authorize){return transaction(()=>{
@@ -1339,45 +1438,36 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       },
       // Do not widen the assigned-BP demand reader. This projection is
       // independently scoped to one immutable component handoff and recipient.
-      listProfessionalWork(p,observeEmpty=false,selector){return transaction(()=>{
-        if(!Array.isArray(p.projectIds)||!p.projectIds.every(text)||!p.projectIds.length)return {status:'unavailable'}
-        const rows=db.prepare(`SELECT h.document AS handoff,d.document AS demand,b.content_hash,
-          (SELECT max(i.verification_revision) FROM component_invalidation i
-           WHERE i.tenant_id=h.tenant_id AND i.demand_id=h.demand_id AND i.component_id=h.component_id) AS invalidation_revision
-          FROM component_handoff h JOIN demand d USING(tenant_id,demand_id)
-          JOIN agreement_baseline b USING(tenant_id,demand_id)
-          WHERE h.tenant_id=? AND json_extract(h.document,'$.recipient.tenantId')=h.tenant_id
-          AND json_extract(h.document,'$.recipient.actorId')=?
-          AND json_extract(h.document,'$.recipient.role') IN (SELECT value FROM json_each(?))
-          AND json_extract(h.document,'$.recipient.role')=json_extract(h.document,'$.ownerRole')
-          AND json_extract(d.document,'$.projectId') IN (SELECT value FROM json_each(?))
-          AND json_extract(h.document,'$.recipient.projectId')=json_extract(d.document,'$.projectId')
-          ${selector?`AND json_extract(d.document,'$.projectId')=?
-          AND h.demand_id=? AND h.component_id=?
-          AND b.content_hash=? AND json_extract(h.document,'$.subjectHash')=?
-          AND json_extract(h.document,'$.ownerRole')=?`:''}
-          ORDER BY h.demand_id,h.component_id LIMIT 51`).all(p.tenantId,p.actorId,JSON.stringify(p.roles),JSON.stringify(p.projectIds),...(selector?[selector.projectId,selector.demandId,selector.componentId,selector.agreementHash,selector.subjectHash,selector.ownerRole]:[]))
-        if(!rows.length){
-          // A trusted caller may observe its own empty inbox, without discovering
-          // assignments, recipient identities or projects outside its current scope.
-          const eligibleRoles=['BI_OWNER','DATA_DEVELOPER','DATA_OPS','DATA_OWNER'].filter(role=>p.roles.includes(role))
-          if(!selector&&observeEmpty===true&&eligibleRoles.length&&!p.roles.includes('BUSINESS')&&!p.roles.includes('DATA_BP'))return {status:'available',items:[],hasMore:false,eligibleRoles}
-          return {status:'unavailable'}
+      listProfessionalWork(p,observeEmpty=false,selector){return transaction(()=>professionalWorkProjection(p,observeEmpty,selector))},
+      reserveProfessionalReview(p,request){return transaction(()=>{
+        const {reference,requestId,questionHash,sessionId,executionId}=request
+        const {referenceJson}=exactProfessionalReview(p,reference)
+        if(Object.keys(request).length!==5||!journalReviewId(requestId)||!journalId(sessionId)||!journalId(executionId)||!journalHash(questionHash))fail('INVALID_INPUT')
+        const old=db.prepare('SELECT * FROM professional_review_journal WHERE tenant_id=? AND request_id=?').get(p.tenantId,requestId)
+        if(old){
+          if(old.actor_id!==p.actorId)fail('FORBIDDEN')
+          if(old.reference!==referenceJson||old.question_hash!==questionHash)fail('IDEMPOTENCY_CONFLICT')
+          return 'duplicate'
         }
-        const items=rows.slice(0,50).map(row=>{
-          const h=JSON.parse(row.handoff),d=JSON.parse(row.demand)
-          if(h.agreementHash!==row.content_hash||h.projectId!==d.projectId||h.demandId!==d.demandId||h.authorized!==true)fail('FORBIDDEN')
-          const repair=row.invalidation_revision!==null&&db.prepare('SELECT 1 FROM component_rehandoff WHERE tenant_id=? AND demand_id=? AND component_id=? AND verification_revision=?').get(p.tenantId,d.demandId,h.component.id,row.invalidation_revision)
-          const state=row.invalidation_revision===null?'HANDED_OFF':repair?'REHANDED_OFF':'INVALIDATED'
-          const specificationJson=JSON.stringify(h.component.specification)
-          const developmentInputJson=h.developmentInput===undefined?null:JSON.stringify(h.developmentInput)
-          if(specificationJson.length>32_768||(developmentInputJson?.length??0)>65_536)fail('CAPABILITY_UNAVAILABLE')
-          return {projectId:d.projectId,demandId:d.demandId,title:d.title,aggregateRevision:d.revision,
-            agreementHash:h.agreementHash,subjectHash:h.subjectHash,componentId:h.component.id,componentType:h.component.type,
-            workScope:h.component.workScope,action:h.component.action,ownerRole:h.ownerRole,state,
-            specificationJson,developmentInputJson,dependencyIds:h.component.dependsOn??[],authorized:false}
-        })
-        return {status:'available',items,hasMore:rows.length>50}
+        // A new explicit reservation supersedes earlier unresolved attempts. Their
+        // old execution tokens cannot settle or publish after this transaction.
+        db.prepare("UPDATE professional_review_journal SET status='UNKNOWN' WHERE tenant_id=? AND actor_id=? AND project_id=? AND demand_id=? AND component_id=? AND status='RESERVED'").run(p.tenantId,p.actorId,reference.projectId,reference.demandId,reference.componentId)
+        db.prepare("INSERT INTO professional_review_journal(tenant_id,request_id,project_id,demand_id,component_id,actor_id,reference,question_hash,session_id,execution_id,status) VALUES(?,?,?,?,?,?,?,?,?,?,'RESERVED')").run(p.tenantId,requestId,reference.projectId,reference.demandId,reference.componentId,p.actorId,referenceJson,questionHash,sessionId,executionId)
+        return 'reserved'
+      })},
+      settleProfessionalReview(p,request){return transaction(()=>{
+        const {reference,requestId,sessionId,executionId,outcome,focus}=request
+        const {referenceJson,item}=exactProfessionalReview(p,reference,outcome==='ADVISED')
+        if(Object.keys(request).length!==(outcome==='ADVISED'?6:5)||!journalReviewId(requestId)||!journalId(sessionId)||!journalId(executionId)||!['ADVISED','NO_ADVICE','STOPPED','UNKNOWN'].includes(outcome)||outcome!=='ADVISED'&&focus!==undefined)fail('INVALID_INPUT')
+        const focusJson=outcome==='ADVISED'?JSON.stringify(validateReviewFocus(focus,item,referenceJson)):null
+        return db.prepare("UPDATE professional_review_journal SET status=?,focus=? WHERE tenant_id=? AND actor_id=? AND request_id=? AND reference=? AND session_id=? AND execution_id=? AND status='RESERVED'").run(outcome,focusJson,p.tenantId,p.actorId,requestId,referenceJson,sessionId,executionId).changes===1
+      })},
+      readProfessionalReview(p,reference){return transaction(()=>{
+        const {referenceJson,item}=exactProfessionalReview(p,reference)
+        const row=db.prepare('SELECT request_id,status,focus FROM professional_review_journal WHERE tenant_id=? AND actor_id=? AND project_id=? AND demand_id=? AND component_id=? AND reference=? ORDER BY seq DESC LIMIT 1').get(p.tenantId,p.actorId,reference.projectId,reference.demandId,reference.componentId,referenceJson)
+        if(!row)return null
+        const status=row.status==='RESERVED'?'UNKNOWN':row.status
+        return {requestId:row.request_id,status,...(status==='ADVISED'?{focus:validateReviewFocus(JSON.parse(row.focus),item,referenceJson)}:{})}
       })},
       listComponentHandoffs(p,id){
         const d=domain.get(p,id)

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {afterEach,describe,it,expect,vi} from 'vitest'
-import {cleanup,fireEvent,render} from '@testing-library/react'
+import {cleanup,fireEvent,render,within} from '@testing-library/react'
 import {DeliveryJourney} from '../src/client/DeliveryJourney.tsx'
 import type {AnalysisSnapshot} from '../src/types.ts'
 afterEach(()=>{cleanup();vi.restoreAllMocks()})
@@ -98,4 +98,52 @@ it('only offers AI references to observed current-baseline failures and their st
  expect(ui.queryByRole('button',{name:'引用修复对象 other 到 AI'})).toBeNull()
  ui.rerender(<DeliveryJourney analysis={{...detailed,sessionId:null}} onQuote={onQuote}/>)
  expect(ui.queryByRole('button',{name:'引用修复对象 dashboard 到 AI'})).toBeNull()
+})
+
+it('locates the most recent visible same-baseline component check and returns to the exact handoff in both evidence surfaces',()=>{
+ const detailed:AnalysisSnapshot={...data,deliverySnapshot:{...data.deliverySnapshot!,components:[{id:'dashboard',state:'HANDED_OFF'},{id:'other',state:'HANDED_OFF'}]},verificationHistory:{...data.verificationHistory!,hasMore:true,records:[
+  {revision:3,agreementHash:'b'.repeat(64),componentStatus:'PASS',consumptionStatus:'PASS',diagnostics:{missingRows:0,unexpectedRows:0,valueMismatches:0,componentResults:[{componentId:'dashboard',status:'PASS'}],hasMoreComponents:false}},
+  {revision:2,agreementHash:'a'.repeat(64),componentStatus:'NOT_PASSED',consumptionStatus:'FAIL',diagnostics:{missingRows:1,unexpectedRows:0,valueMismatches:0,componentResults:[{componentId:'dashboard',status:'FAIL'}],hasMoreComponents:false}},
+  {revision:1,agreementHash:'a'.repeat(64),componentStatus:'PASS',consumptionStatus:'PASS',diagnostics:{missingRows:0,unexpectedRows:0,valueMismatches:0,componentResults:[{componentId:'dashboard',status:'PASS'},{componentId:'missing',status:'PASS'}],hasMoreComponents:false}},
+ ]}}
+ const ui=render(<DeliveryJourney analysis={detailed}/>)
+ const navigate=()=>ui.getByRole('button',{name:'定位组件 dashboard 最近可见验收检查 r2 · 未通过'})
+ const expectedCheck=()=>ui.getByRole('listitem',{name:'验收轮次 r2 · 组件 dashboard'})
+ const back=()=>within(expectedCheck()).getByRole('button',{name:'定位组件 dashboard 的交接记录'})
+ expect(ui.queryByRole('button',{name:/定位组件 other 最近可见验收检查/})).toBeNull()
+ expect(ui.queryByRole('button',{name:/定位组件 dashboard 最近可见验收检查 r3/})).toBeNull()
+ const otherBaseline=ui.getByRole('article',{name:'验收轮次 r3'})
+ otherBaseline.querySelector('details')!.open=true
+ expect(within(otherBaseline).getByRole('listitem',{name:'验收轮次 r3 · 组件 dashboard'})).toBeTruthy()
+ expect(within(otherBaseline).queryByRole('button',{name:'定位组件 dashboard 的交接记录'})).toBeNull()
+ const older=ui.getByRole('article',{name:'验收轮次 r1'})
+ older.querySelector('details')!.open=true
+ expect(within(older).getByRole('listitem',{name:'验收轮次 r1 · 组件 missing'})).toBeTruthy()
+ expect(within(older).queryByRole('button',{name:'定位组件 missing 的交接记录'})).toBeNull()
+ fireEvent.click(navigate())
+ expect(expectedCheck().closest('details')?.open).toBe(true)
+ expect(document.activeElement).toBe(expectedCheck())
+ expect(expectedCheck().textContent).toContain('未通过')
+ fireEvent.click(back())
+ expect(document.activeElement).toBe(ui.getByRole('article',{name:'组件 dashboard'}))
+ expect(ui.getByRole('article',{name:'组件 dashboard'}).textContent).toContain('已交接')
+ fireEvent.click(ui.getByRole('button',{name:'打开证据对照工作区'}))
+ fireEvent.click(navigate())
+ expect(ui.getByRole('region',{name:'交付证据对照工作区'}).querySelectorAll('[data-dockkit-tab]')).toHaveLength(2)
+ expect(expectedCheck().closest('details')?.open).toBe(true)
+ expect(document.activeElement).toBe(expectedCheck())
+ fireEvent.click(back())
+ expect(document.activeElement).toBe(ui.getByRole('article',{name:'组件 dashboard'}))
+})
+
+it('does not re-target a check after a version change or when either record no longer belongs to the current demand',()=>{
+ const detailed:AnalysisSnapshot={...data,deliverySnapshot:{...data.deliverySnapshot!,components:[{id:'dashboard',state:'HANDED_OFF'}]},verificationHistory:{...data.verificationHistory!,records:[{...data.verificationHistory!.records[0]!,diagnostics:{missingRows:1,unexpectedRows:0,valueMismatches:0,componentResults:[{componentId:'dashboard',status:'PASS'}],hasMoreComponents:false}}]}}
+ const ui=render(<DeliveryJourney analysis={detailed}/>)
+ fireEvent.click(ui.getByRole('button',{name:'定位组件 dashboard 最近可见验收检查 r1 · 通过'}))
+ const next={...detailed,revision:10,deliverySnapshot:{...detailed.deliverySnapshot!,aggregateRevision:10}}
+ ui.rerender(<DeliveryJourney analysis={next}/>)
+ expect(ui.getByRole('listitem',{name:'验收轮次 r1 · 组件 dashboard'}).hasAttribute('data-selected')).toBe(false)
+ ui.rerender(<DeliveryJourney analysis={{...next,verificationHistory:{...next.verificationHistory!,demandId:'another-demand'}}}/>)
+ expect(ui.queryByRole('button',{name:/定位组件 dashboard 最近可见验收检查/})).toBeNull()
+ expect(ui.queryByRole('button',{name:'定位组件 dashboard 的交接记录'})).toBeNull()
 })

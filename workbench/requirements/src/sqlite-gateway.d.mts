@@ -22,5 +22,5 @@ export interface GatewayOptions {
  authorizeProductChange?:Policy
 }
 /** The default embedded adapter closes synchronously. */
-export interface SqliteReviewGateway extends DomainReviewGateway {listProfessionalWork:NonNullable<DomainReviewGateway['listProfessionalWork']>;readProfessionalWork:NonNullable<DomainReviewGateway['readProfessionalWork']>;commitBusinessQuestionAnswer:NonNullable<DomainReviewGateway['commitBusinessQuestionAnswer']>;close():void}
+export interface SqliteReviewGateway extends DomainReviewGateway {listProfessionalWork:NonNullable<DomainReviewGateway['listProfessionalWork']>;readProfessionalWork:NonNullable<DomainReviewGateway['readProfessionalWork']>;reserveProfessionalReview:NonNullable<DomainReviewGateway['reserveProfessionalReview']>;settleProfessionalReview:NonNullable<DomainReviewGateway['settleProfessionalReview']>;readProfessionalReview:NonNullable<DomainReviewGateway['readProfessionalReview']>;commitBusinessQuestionAnswer:NonNullable<DomainReviewGateway['commitBusinessQuestionAnswer']>;close():void}
 export declare function createSqliteReviewGateway(options:GatewayOptions):SqliteReviewGateway

@@ -363,3 +363,24 @@ it('stops an exact delegated review without treating the receipt as stopped or e
  expect((ui.getByRole('button',{name:'委托 AI 核查'}) as HTMLButtonElement).disabled).toBe(false)
  expect(ui.queryByRole('button',{name:'AI 建议：查看交接证据'})).toBeNull()
 })
+
+it('restores a durable unconfirmed result without replaying it and allows an explicit new review',async()=>{
+ const reference=professionalReference(item)!
+ const restored={...item,review:{reference,status:'UNKNOWN' as const,requestId:'previous-process',authorized:false as const}}
+ const frame:ProfessionalWorkFrame={status:'available',items:[restored],hasMore:false}
+ const submitted:import('../src/types.ts').ProfessionalReviewRequest[]=[]
+ const submitReview:import('../src/client/ProfessionalDelegation.tsx').SubmitProfessionalReview=async request=>{
+  submitted.push(request);return {status:'accepted',requestId:request.requestId,authorized:false}
+ }
+ const ui=render(<ProfessionalWork work={work(frame)} submitReview={submitReview}/>)
+ fireEvent.click(ui.getByRole('button',{name:/orders/}))
+ expect(ui.getByText('上次核查结果未确认 · 可重新委托')).toBeTruthy()
+ expect(ui.queryByRole('button',{name:'停止核查'})).toBeNull()
+ expect(submitted).toHaveLength(0)
+ fireEvent.click(ui.getByRole('button',{name:'委托 AI 核查'}))
+ fireEvent.change(ui.getByLabelText('核查问题'),{target:{value:'重新核查当前证据'}})
+ fireEvent.click(ui.getByRole('button',{name:'发送只读委托'}))
+ await waitFor(()=>expect(submitted).toHaveLength(1))
+ expect(submitted[0]).toMatchObject({reference,question:'重新核查当前证据'})
+ expect(submitted[0]!.requestId).not.toBe('previous-process')
+})

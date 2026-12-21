@@ -154,6 +154,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    component.ownerRole==='BI_OWNER'?(misconfiguredBiPolicyCalls++,[{id:'blocked-bi',platform:'DATAWORKS',label:'错误授权测试入口',url:'https://workspace.test/blocked-bi'}]):[]
  },undefined,(principal,item)=>focusReader?.(principal,item),{
   read:(principal,item)=>reviewBridge?.read(principal,item),
+  observe:async(context,principal,item,signal)=>reviewBridge?.observe?reviewBridge.observe(context,principal,item,signal):{},
   delegate:async(context,request,signal)=>reviewBridge?reviewBridge.delegate(context,request,signal):{status:'unavailable',authorized:false},
   stop:async(context,request,signal)=>reviewBridge?reviewBridge.stop(context,request,signal):{status:'unavailable',authorized:false}
  })
@@ -174,7 +175,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
   signal.throwIfAborted()
  })
  focusReader=professionalAgentService.lookup
- reviewBridge={read:professionalAgentService.reviewState,delegate:professionalAgentService.delegate,stop:professionalAgentService.stop}
+ reviewBridge={read:professionalAgentService.reviewState,observe:professionalAgentService.observe,delegate:professionalAgentService.delegate,stop:professionalAgentService.stop}
  onTestFinished(()=>professionalAgentService.close())
  // Count distinct real Host lease contexts rather than timer ticks. The
  // navigation and main panel must share one passive carrier per roster.
@@ -399,6 +400,15 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     await journey.getByRole('button',{name:'定位受影响组件 order_dashboard',exact:true}).click()
     await expect.poll(()=>journey.getByRole('article',{name:'组件 order_dashboard',exact:true}).evaluate(el=>el.ownerDocument.activeElement===el)).toBe(true)
     await capture('01t-unbound-order-delivery-1440')
+    // Also navigate the stored check of an ordinary handed-off component,
+    // independently of the dashboard repair. The historical PASS is not a release.
+    await journey.getByRole('button',{name:'定位组件 order_metric 最近可见验收检查 r'+verification.revision+' · 通过',exact:true}).click()
+    const metricCheck=journey.getByRole('listitem',{name:'验收轮次 r'+verification.revision+' · 组件 order_metric',exact:true})
+    await expect.poll(()=>metricCheck.evaluate(el=>el.closest('details')?.open===true&&el.ownerDocument.activeElement===el)).toBe(true)
+    await capture('01t2-unbound-order-component-check-1440')
+    await metricCheck.getByRole('button',{name:'定位组件 order_metric 的交接记录',exact:true}).click()
+    await expect.poll(()=>journey.getByRole('article',{name:'组件 order_metric',exact:true}).evaluate(el=>el.ownerDocument.activeElement===el)).toBe(true)
+    await journey.getByText('未交付',{exact:true}).waitFor()
     expect(await recipientPage.locator('[data-conversation-scroll]:visible').count()).toBe(0)
     const dir=process.env.DATAOS_WEB_EVIDENCE_DIR
     if(dir)await recipientPage.screenshot({path:join(dir,'01zb-recipient-component-work-1440.png')})
@@ -700,6 +710,13 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await desk.getByRole('button',{name:'定位受影响组件 order_dashboard',exact:true}).click()
    await expect.poll(()=>desk.getByRole('article',{name:'组件 order_dashboard',exact:true}).evaluate(el=>el.ownerDocument.activeElement===el)).toBe(true)
    await capture('01v2-domain-governance-repair-focus-1440')
+   await desk.getByRole('button',{name:'定位组件 order_metric 最近可见验收检查 r'+verification.revision+' · 通过',exact:true}).click()
+   const dockMetricCheck=desk.getByRole('listitem',{name:'验收轮次 r'+verification.revision+' · 组件 order_metric',exact:true})
+   await expect.poll(()=>dockMetricCheck.evaluate(el=>el.closest('details')?.open===true&&el.ownerDocument.activeElement===el)).toBe(true)
+   await capture('01v3-domain-governance-component-check-focus-1440')
+   await dockMetricCheck.getByRole('button',{name:'定位组件 order_metric 的交接记录',exact:true}).click()
+   await expect.poll(()=>desk.getByRole('article',{name:'组件 order_metric',exact:true}).evaluate(el=>el.ownerDocument.activeElement===el)).toBe(true)
+   expect(await desk.locator('[data-dockkit-pane]:visible').count()).toBe(2)
    const checkTab=desk.getByRole('tab',{name:/消费验收/u})
    await checkTab.click({button:'right'})
    await page.getByRole('menuitem',{name:'浮动此证据',exact:true}).click()

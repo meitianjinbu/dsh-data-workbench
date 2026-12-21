@@ -185,6 +185,13 @@ try {
       await new Promise(resolve=>setTimeout(resolve,25));advised=await readHost()
     }
     if(advised.status!=='available'||advised.items.find(item=>item.componentId==='order_metric')?.review?.status!=='ADVISED'||nativeDocumentHash(advised.items.find(item=>item.componentId==='order_metric')?.focusSuggestion)!==nativeDocumentHash(focus)||advised.items.find(item=>item.componentId==='order_event_completeness')?.focusSuggestion)throw Error('Host advisory escaped scope or did not settle')
+    const reopened=createSqliteReviewGateway({path,authenticate:context=>context===u.context?developer:null,authorizeProductMetadata:authorizeFixtureProductMetadata})
+    let persistedReview=false
+    try{
+     const recovered=await reopened.readProfessionalReview(u.context,reference)
+     persistedReview=recovered?.status==='ADVISED'&&recovered.requestId===request.requestId&&nativeDocumentHash(recovered.focus)===nativeDocumentHash(focus)
+     if(!persistedReview)throw Error('Reopened SQLite review journal is missing the committed native advisory')
+    }finally{reopened.close()}
     const policyBefore=bpPolicyCalls
     const bpDenied=(await runtime.refreshAgent(agent)).status==='denied'&&bpPolicyCalls===policyBefore
     let reassignmentDenied=false
@@ -202,7 +209,7 @@ try {
     const withdrawn=!names().includes(readName)&&!names().includes(focusName)&&after.status==='available'&&after.items.every(item=>!item.focusSuggestion)
     if(!withdrawn||nativeDocumentHash(after)!==nativeDocumentHash(before))throw Error('Revocation changed durable handoff')
     await runtime.releaseAgent(agent)
-    process.stdout.write('WORKBENCH_PROFESSIONAL_AGENT '+JSON.stringify({calls,focus,sessionId:agent.id,usage:{inputTokens},delegated:true,auditLinked,absentBefore,scopedCatalog,bpDenied,reassignmentDenied,withdrawn,unchanged:true})+'\n')
+    process.stdout.write('WORKBENCH_PROFESSIONAL_AGENT '+JSON.stringify({calls,focus,sessionId:agent.id,usage:{inputTokens},delegated:true,auditLinked,persistedReview,absentBefore,scopedCatalog,bpDenied,reassignmentDenied,withdrawn,unchanged:true})+'\n')
   }else if(phase==='scoped-cold-prepare'||phase==='scoped-cold-answer'||phase==='scoped-cold-restore'||phase==='scoped-cold-replay'){
     const path=process.env.WORKBENCH_SCOPED_DB,readyPath=process.env.WORKBENCH_COLLAB_READY
     if(!path||!readyPath)throw Error('Missing cold restore fixture paths')

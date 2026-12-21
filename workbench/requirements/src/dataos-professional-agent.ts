@@ -1,22 +1,23 @@
 /** Explicit deployment binding for a non-BP, read-only native professional Agent.
  * No user/model argument can create a grant or choose a component to read. */
+import {createHash,randomUUID} from 'node:crypto'
 import type {Agent} from '@deepseek-ai/dsh-agent'
 import {createUserMessage} from '@deepseek-ai/dsh-llm'
 import {defineTool,type ToolDefinition} from '@deepseek-ai/dsh-tools'
 import type {DataOSAuthority,AuthorityLease} from './dataos-authority.ts'
-import type {DomainReviewGateway,PortGateway} from './domain-gateway.ts'
+import type {DomainReviewGateway,PortGateway,ProfessionalReviewSettlement,ProfessionalReviewOutcome} from './domain-gateway.ts'
 import type {AnalysisPrincipal} from './analysis.mjs'
 import type {ProfessionalHandoffScope,ProfessionalWorkItem,ProfessionalFocusSuggestion,ProfessionalReviewRequest,ProfessionalReviewStopRequest,ProfessionalReviewState,ProfessionalReviewResult} from '../../../packages/extensions/dataos/src/types.ts'
 import {decodeProfessionalWork,decodeProfessionalScope,matchesProfessionalScope,professionalReference,professionalFocus,decodeProfessionalFocus,decodeProfessionalReviewRequest,decodeProfessionalReviewStopRequest,matchesProfessionalReference} from '../../../packages/extensions/dataos/src/professional-work.ts'
 
 type Peer=Parameters<DataOSAuthority['lease']>[0]
-type Gateway=PortGateway&Pick<DomainReviewGateway,'readProfessionalWork'>
+type Gateway=PortGateway&Pick<DomainReviewGateway,'readProfessionalWork'|'reserveProfessionalReview'|'settleProfessionalReview'|'readProfessionalReview'>
 type Invocation={agent?:unknown;signal:AbortSignal}
 type ReviewDispatch=(agent:object,request:ProfessionalReviewRequest,signal:AbortSignal)=>Promise<void>
-type ReviewTask={request:ProfessionalReviewRequest;status:'RUNNING'|'STOPPING'|'STOPPED'|'ADVISED'|'NO_ADVICE';cancel:AbortController;candidate?:ProfessionalFocusSuggestion}
+type ReviewTask={request:ProfessionalReviewRequest;status:'RUNNING'|'STOPPING'|ProfessionalReviewOutcome;executionId:string;settling?:true;cancel:AbortController;candidate?:ProfessionalFocusSuggestion}
 const pendingReview=(task:ReviewTask|undefined)=>task?.status==='RUNNING'||task?.status==='STOPPING'
 function stopTask(task:ReviewTask){
- if(task.status==='RUNNING'){task.status='STOPPING';delete task.candidate;task.cancel.abort()}
+ if(task.status==='RUNNING'&&!task.settling){task.status='STOPPING';delete task.candidate;task.cancel.abort()}
 }
 type RegisterTools=(agent:object,tools:readonly ToolDefinition[],firstBinding:boolean)=>()=>void
 /** The production call site has already checked exact live Agent identity.
@@ -36,7 +37,7 @@ export const registerNativeProfessionalTools:RegisterTools= (target,tools,firstB
 }
 interface Grant {
  agent:object;sessionId:string;peer:Peer;principal:AnalysisPrincipal;scope:ProfessionalHandoffScope
- pinned:AuthorityLease;cancel:AbortController;detach:()=>void;suggestion?:ProfessionalFocusSuggestion;review?:ReviewTask;reviewIds:Set<string>
+ pinned:AuthorityLease;cancel:AbortController;detach:()=>void;suggestion?:ProfessionalFocusSuggestion;review?:ReviewTask;admission?:string;reviewIds:Set<string>
 }
 const deny=():never=>{throw Error('FORBIDDEN')}
 function sessionId(agent:unknown):string|undefined{
@@ -45,6 +46,11 @@ function sessionId(agent:unknown):string|undefined{
 /** Advisory state belongs to the live, revocable grant. Native DSH owns the
  * actual tool receipt in its Session log; no domain mutation or proof is recorded. */
 export function createScopedProfessionalAgent<G extends Gateway>(authority:DataOSAuthority<G>,isLive:(agent:object)=>boolean,registerTools?:RegisterTools,dispatchReview?:ReviewDispatch){
+ const gateway=authority.gateway
+ const journal=gateway.reserveProfessionalReview&&gateway.settleProfessionalReview&&gateway.readProfessionalReview?{
+  reserve:gateway.reserveProfessionalReview.bind(gateway),settle:gateway.settleProfessionalReview.bind(gateway),read:gateway.readProfessionalReview.bind(gateway)
+ }:undefined
+ if(!journal&&(gateway.reserveProfessionalReview||gateway.settleProfessionalReview||gateway.readProfessionalReview))throw Error('PROFESSIONAL_REVIEW_JOURNAL_INCOMPLETE')
  const grants=new Map<object,Grant>()
  // Kept for the live Agent lifetime, even if its grant is explicitly released.
  const assignments=new WeakMap<object,{identity:string;reviewIds:Set<string>}>()
@@ -104,7 +110,7 @@ export function createScopedProfessionalAgent<G extends Gateway>(authority:DataO
   call.signal.throwIfAborted()
   if(!call.agent||typeof call.agent!=='object')return deny()
   const grant=grants.get(call.agent)
-  if(!grant||!current(grant))return deny()
+  if(!grant||!current(grant)||grant.admission)return deny()
   const lease=authority.lease(grant.peer,AbortSignal.any([call.signal,grant.pinned.signal,grant.cancel.signal]))
   if(!lease)return deny()
   const task=grant.review
@@ -144,7 +150,7 @@ export function createScopedProfessionalAgent<G extends Gateway>(authority:DataO
  function reviewState(principal:AnalysisPrincipal,item:ProfessionalWorkItem):ProfessionalReviewState|undefined{
   if(!dispatchReview)return
   const grant=reviewGrant(principal,item),reference=professionalReference(item)
-  if(!grant||!reference)return
+  if(!grant||!reference||grant.admission)return
   const task=grant.review
   if(task&&matchesProfessionalReference(item,task.request.reference))return {reference,status:task.status,requestId:task.request.requestId,authorized:false}
   if(task&&pendingReview(task)){stopTask(task);return}
@@ -163,32 +169,56 @@ export function createScopedProfessionalAgent<G extends Gateway>(authority:DataO
    if(!grant)return unavailable
    const previous=grant.review
    if(previous?.request.requestId===request.requestId){
+    if(journal){
+     const latest=await journal.read(context,request.reference)
+     if(signal.aborted||!current(grant)||grant.review!==previous||latest?.requestId!==request.requestId)return unavailable
+    }
     return previous.request.question===request.question&&matchesProfessionalReference(item,previous.request.reference)?{status:'accepted',requestId:request.requestId,authorized:false}:unavailable
    }
-   if(pendingReview(previous))return busy
-   // Bound the transient replay barrier rather than silently evict IDs.
-   if(grant.reviewIds.has(request.requestId)||grant.reviewIds.size>=32)return unavailable
-   const task:ReviewTask={request,status:'RUNNING',cancel:new AbortController()}
-   grant.review=task;grant.reviewIds.add(request.requestId);delete grant.suggestion
+   if(pendingReview(previous)||grant.admission)return busy
+   // The embedded journal is the durable replay barrier; fixture-only
+   // compositions without a journal retain the bounded live-Agent barrier.
+   if(!journal&&(grant.reviewIds.has(request.requestId)||grant.reviewIds.size>=32))return unavailable
+   const executionId=randomUUID()
+   grant.admission=executionId
+   try{
+    if(journal){
+     const reserved=await journal.reserve(context,{reference:request.reference,requestId:request.requestId,questionHash:createHash('sha256').update(request.question).digest('hex'),sessionId:grant.sessionId,executionId})
+     if(reserved!=='reserved')return unavailable
+    }
+    // A committed reservation is never replayed even if the user disconnects
+    // or the bound Agent is revoked before native dispatch. Outcome UNKNOWN.
+    if(signal.aborted||!current(grant)||grant.admission!==executionId||!authority.principalForContext(context))return unavailable
+   }finally{if(grant.admission===executionId)delete grant.admission}
+   const task:ReviewTask={request,status:'RUNNING',executionId,cancel:new AbortController()}
+   grant.review=task;if(!journal)grant.reviewIds.add(request.requestId);delete grant.suggestion
    // User connection may close after acceptance. Agent's independently issued
    // execution lease owns the ongoing advisory, not the user transport.
    const lifetime=AbortSignal.any([grant.pinned.signal,grant.cancel.signal,task.cancel.signal])
    const settle=async(failed:boolean)=>{
     if(!current(grant)||grant.review!==task)return
-    // A tool receipt is intermediate until the native turn ends successfully
-    // and a fresh authoritative read confirms the same version and recipient.
+    let focus:ProfessionalFocusSuggestion|undefined
     if(!failed&&task.status==='RUNNING'&&task.candidate){
      try{
       const latest=await exact(grant.scope,{context:grant.pinned.context,signal:lifetime})
-      if(current(grant)&&grant.review===task&&task.status==='RUNNING'&&matchesProfessionalReference(latest,request.reference)){
-       const focus=decodeProfessionalFocus(task.candidate,latest)
-       if(focus){grant.suggestion=focus;task.status='ADVISED'}
-      }
-     }catch(error){/* withdrawal, stale scope or unreadable committed input: no advisory */}
+      if(current(grant)&&grant.review===task&&task.status==='RUNNING'&&matchesProfessionalReference(latest,request.reference))focus=decodeProfessionalFocus(task.candidate,latest)
+     }catch(error){/* withdrawn, stale or unreadable: no advice */}
     }
     if(!current(grant)||grant.review!==task)return
-    if(task.status==='STOPPING')task.status='STOPPED'
-    else if(task.status==='RUNNING')task.status='NO_ADVICE'
+    const outcome:ProfessionalReviewOutcome=task.status==='STOPPING'?'STOPPED':focus?'ADVISED':'NO_ADVICE'
+    task.settling=true
+    // The CAS is the publish point. Only the latest reservation owned by
+    // this execution can publish, and ADVICE rechecks the exact handoff.
+    let committed=!journal
+    if(journal){
+     const identity={reference:request.reference,requestId:request.requestId,sessionId:grant.sessionId,executionId}
+     const settlement:ProfessionalReviewSettlement=outcome==='ADVISED'&&focus?{...identity,outcome:'ADVISED',focus}:{...identity,outcome:outcome==='STOPPED'?'STOPPED':'NO_ADVICE'}
+     try{committed=await journal.settle(grant.pinned.context,settlement)}catch(error){/* no confirmed durable result */}
+    }
+    if(!current(grant)||grant.review!==task)return
+    task.status=committed?outcome:'UNKNOWN'
+    delete task.settling
+    if(committed&&outcome==='ADVISED'&&focus)grant.suggestion=focus
     delete task.candidate
    }
    try{void dispatchReview(grant.agent,request,lifetime).then(()=>settle(false),()=>settle(true))}
@@ -205,14 +235,45 @@ export function createScopedProfessionalAgent<G extends Gateway>(authority:DataO
    const item=await exact(scope,{context,signal})
    if(signal.aborted||!authority.principalForContext(context)||!matchesProfessionalReference(item,request.reference))return unavailable
    const grant=reviewGrant(principal,item),task=grant?.review
-   if(!grant||!task||task.request.requestId!==request.requestId||!matchesProfessionalReference(item,task.request.reference)||task.status==='ADVISED'||task.status==='NO_ADVICE')return unavailable
+   if(!grant||!task||task.request.requestId!==request.requestId||!matchesProfessionalReference(item,task.request.reference)||task.settling||task.status==='ADVISED'||task.status==='NO_ADVICE'||task.status==='UNKNOWN')return unavailable
    stopTask(task)
    return {status:'accepted',requestId:request.requestId,authorized:false}
   }catch(error){return unavailable}
  }
  function lookup(principal:AnalysisPrincipal,item:ProfessionalWorkItem){
   const grant=reviewGrant(principal,item)
-  return grant?.suggestion?decodeProfessionalFocus(grant.suggestion,item):undefined
+  return grant?.suggestion&&!grant.admission?decodeProfessionalFocus(grant.suggestion,item):undefined
+ }
+ /** Observe the journal only through the exact current recipient lease.
+  * An old reservation never recreates an Agent or replays an unconfirmed turn. */
+ async function observe(context:object,principal:AnalysisPrincipal,item:ProfessionalWorkItem,signal:AbortSignal):Promise<{review?:ProfessionalReviewState;focus?:ProfessionalFocusSuggestion}>{
+  const grant=reviewGrant(principal,item),reference=professionalReference(item)
+  if(!grant||!reference||signal.aborted||!authority.principalForContext(context))return {}
+  if(grant.admission&&dispatchReview)return {review:{reference,status:'READY',authorized:false}}
+  if(!dispatchReview||!journal){
+   const review=reviewState(principal,item),focus=lookup(principal,item)
+   return {...(review?{review}:{}),...(focus?{focus}:{})}
+  }
+  const task=grant.review
+  try{
+   const record=await journal.read(context,reference)
+   if(signal.aborted||!authority.principalForContext(context)||reviewGrant(principal,item)!==grant)return {}
+   if(grant.admission)return {review:{reference,status:'READY',authorized:false}}
+   if(grant.review!==task)return {}
+   if(task&&pendingReview(task)){
+    if(!matchesProfessionalReference(item,task.request.reference)||record?.requestId!==task.request.requestId){stopTask(task);return {}}
+    // A persisted unknown is running only while the exact live in-memory
+    // execution owns that reservation. A replaced/absent owner is not running.
+    if(record.status==='UNKNOWN')return {review:{reference,status:task.status,requestId:record.requestId,authorized:false}}
+   }
+   if(!record){
+    const focus=lookup(principal,item)
+    return {review:{reference,status:'READY',authorized:false},...(focus?{focus}:{})}
+   }
+   const focus=record.status==='ADVISED'?decodeProfessionalFocus(record.focus,item):undefined
+   const status=record.status==='ADVISED'&&!focus?'UNKNOWN':record.status
+   return {review:{reference,status,requestId:record.requestId,authorized:false},...(focus?{focus}:{})}
+  }catch(error){return {}}
  }
  const tools:readonly ToolDefinition[]=[
    defineTool({
@@ -234,7 +295,7 @@ export function createScopedProfessionalAgent<G extends Gateway>(authority:DataO
     }
    }),
  ]
- return {bindAgent,releaseAgent,read,suggest,lookup,reviewState,delegate,stop,close(){closed=true;for(const agent of [...pending.keys(),...grants.keys()])releaseAgent(agent)}}
+ return {bindAgent,releaseAgent,read,suggest,lookup,reviewState,observe,delegate,stop,close(){closed=true;for(const agent of [...pending.keys(),...grants.keys()])releaseAgent(agent)}}
 }
 
 const guardedNativeReviewAgents=new WeakSet<object>()

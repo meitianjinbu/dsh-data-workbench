@@ -67,7 +67,7 @@ export function decodeProfessionalReviewState(v:unknown,item:ProfessionalWorkIte
  const reference=decodeProfessionalReference(v.reference)
  if(!reference||!matchesProfessionalReference(item,reference))return
  if(v.status==='READY'&&Object.keys(v).length===3)return {reference,status:'READY',authorized:false}
- if((v.status==='RUNNING'||v.status==='STOPPING'||v.status==='STOPPED'||v.status==='ADVISED'||v.status==='NO_ADVICE')&&Object.keys(v).length===4&&reviewId(v.requestId))return {reference,status:v.status,requestId:v.requestId,authorized:false}
+ if((v.status==='RUNNING'||v.status==='STOPPING'||v.status==='STOPPED'||v.status==='ADVISED'||v.status==='NO_ADVICE'||v.status==='UNKNOWN')&&Object.keys(v).length===4&&reviewId(v.requestId))return {reference,status:v.status,requestId:v.requestId,authorized:false}
 }
 /** An advisory can point only at an existing internal review tool and the exact
  * currently observed version. No platform target, script or mutation is accepted. */

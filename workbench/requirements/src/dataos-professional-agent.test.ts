@@ -279,3 +279,88 @@ it('withholds all candidate focus when the native turn fails after a successful 
   expect(service.lookup(principal,item)).toBeUndefined()
  }finally{fail();service.close();authority.close()}
 })
+
+it('uses a persistent reservation before native dispatch and restores only committed advice or an unknown outcome under a new verified Agent',async()=>{
+ const reference=professionalReference(item)!
+ const reservations=new Set<string>()
+ let saved:import('./domain-gateway.ts').ProfessionalReviewJournalEntry|null=null
+ const reserve=vi.fn(async(_context:unknown,r:{requestId:string})=>{
+  if(reservations.has(r.requestId))return 'duplicate' as const
+  reservations.add(r.requestId);saved={requestId:r.requestId,status:'UNKNOWN'}
+  return 'reserved' as const
+ })
+ const settle=vi.fn(async(_context:unknown,r:import('./domain-gateway.ts').ProfessionalReviewSettlement)=>{
+  if(saved?.requestId!==r.requestId)return false
+  saved=r.outcome==='ADVISED'?{requestId:r.requestId,status:'ADVISED',focus:r.focus}:{requestId:r.requestId,status:r.outcome};return true
+ })
+ const authority=createDataOSAuthority(auth=>({
+  resolveDemandProductPort:async()=>null,
+  readProfessionalWork:async(context:unknown):Promise<ProfessionalWorkFrame>=>auth(context)?{status:'available',items:[item],hasMore:false}:{status:'unavailable'},
+  reserveProfessionalReview:reserve,settleProfessionalReview:settle,readProfessionalReview:async()=>saved
+ }))
+ const userPeer={signal:new AbortController().signal},agentPeer={signal:new AbortController().signal},first={session:{id:'s1'}},fresh={session:{id:'s2'}}
+ for(const peer of [userPeer,agentPeer])authority.bind(peer,principal,Date.now()+60000)
+ const user=authority.lease(userPeer)!
+ let complete=()=>{}
+ const dispatch=vi.fn((_agent:object,_request:unknown,_signal:AbortSignal)=>new Promise<void>(resolve=>{complete=resolve}))
+ const firstService=createScopedProfessionalAgent(authority,a=>a===first,undefined,dispatch)
+ const restored=createScopedProfessionalAgent(authority,a=>a===fresh,undefined,dispatch)
+ const original={reference,requestId:'durable-original',question:'核查'}
+ try{
+  await firstService.bindAgent(first,agentPeer,scope)
+  expect(await firstService.delegate(user.context,original,user.signal)).toMatchObject({status:'accepted'})
+  expect(reserve).toHaveBeenCalledBefore(dispatch)
+  expect(await firstService.observe(user.context,principal,item,user.signal)).toMatchObject({review:{status:'RUNNING',requestId:original.requestId}})
+  firstService.close();complete()
+  expect(await restored.observe(user.context,principal,item,user.signal)).toEqual({})
+  await restored.bindAgent(fresh,agentPeer,scope)
+  expect(await restored.observe(user.context,principal,item,user.signal)).toMatchObject({review:{status:'UNKNOWN',requestId:original.requestId}})
+  expect(await restored.delegate(user.context,original,user.signal)).toMatchObject({status:'unavailable'})
+  expect(dispatch).toHaveBeenCalledTimes(1)
+  const next={...original,requestId:'durable-next'}
+  expect(await restored.delegate(user.context,next,user.signal)).toMatchObject({status:'accepted'})
+  await restored.suggest({agent:fresh,signal:user.signal},reference,'evidence')
+  expect((await restored.observe(user.context,principal,item,user.signal)).focus).toBeUndefined()
+  complete()
+  await vi.waitFor(async()=>expect(await restored.observe(user.context,principal,item,user.signal)).toMatchObject({review:{status:'ADVISED',requestId:next.requestId},focus:{target:'evidence'}}))
+  expect(settle).toHaveBeenCalledWith(expect.any(Object),expect.objectContaining({requestId:next.requestId,outcome:'ADVISED',sessionId:'s2',executionId:expect.any(String)}))
+  restored.releaseAgent(fresh)
+  expect(await restored.observe(user.context,principal,item,user.signal)).toEqual({})
+  await restored.bindAgent(fresh,agentPeer,scope)
+  expect(await restored.observe(user.context,principal,item,user.signal)).toMatchObject({review:{status:'ADVISED',requestId:next.requestId},focus:{target:'evidence'}})
+ }finally{complete();firstService.close();restored.close();authority.close()}
+})
+
+it('keeps admission singular while the journal commits and never dispatches a reserved request after transport withdrawal',async()=>{
+ const reference=professionalReference(item)!,request={reference,requestId:'admit',question:'核查'}
+ let entered!:()=>void,commit!:()=>void
+ const ready=new Promise<void>(resolve=>{entered=resolve})
+ const pending=new Promise<void>(resolve=>{commit=resolve})
+ let record:import('./domain-gateway.ts').ProfessionalReviewJournalEntry|null=null
+ const reserve=vi.fn(async(_context:unknown,r:import('./domain-gateway.ts').ProfessionalReviewReservation)=>{
+  entered();await pending;record={requestId:r.requestId,status:'UNKNOWN'};return 'reserved' as const
+ })
+ const authority=createDataOSAuthority(auth=>({
+  resolveDemandProductPort:async()=>null,
+  readProfessionalWork:async(context:unknown):Promise<ProfessionalWorkFrame>=>auth(context)?{status:'available',items:[item],hasMore:false}:{status:'unavailable'},
+  reserveProfessionalReview:reserve,settleProfessionalReview:async()=>false,readProfessionalReview:async()=>record
+ }))
+ const actorPeer={signal:new AbortController().signal},agentPeer={signal:new AbortController().signal},agent={session:{id:'admit-agent'}}
+ for(const peer of [actorPeer,agentPeer])authority.bind(peer,principal,Date.now()+60000)
+ const user=authority.lease(actorPeer)!,caller=new AbortController()
+ const dispatch=vi.fn(async()=>{})
+ const service=createScopedProfessionalAgent(authority,a=>a===agent,undefined,dispatch)
+ let inFlight:Promise<unknown>|undefined
+ try{
+  await service.bindAgent(agent,agentPeer,scope)
+  inFlight=service.delegate(user.context,request,caller.signal)
+  await ready
+  expect(await service.observe(user.context,principal,item,user.signal)).toMatchObject({review:{status:'READY'}})
+  expect(await service.delegate(user.context,{...request,requestId:'second'},user.signal)).toMatchObject({status:'busy'})
+  caller.abort();commit()
+  expect(await inFlight).toMatchObject({status:'unavailable'})
+  expect(dispatch).not.toHaveBeenCalled()
+  expect(reserve).toHaveBeenCalledTimes(1)
+  expect(await service.observe(user.context,principal,item,user.signal)).toMatchObject({review:{status:'UNKNOWN',requestId:request.requestId}})
+ }finally{commit();await inFlight;service.close();authority.close()}
+})

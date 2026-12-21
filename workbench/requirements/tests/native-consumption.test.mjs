@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {createSqliteReviewGateway} from '../src/sqlite-gateway.mjs';
 import {createSqliteDemandStore} from '../src/sqlite-commands.mjs';
 import {nativeDocumentHash} from '../src/native-contracts.mjs';
@@ -247,9 +248,10 @@ test('assigned work projection preserves project isolation and actual session bi
 });
 
 test('component work is visible only to the exact authorized recipient and current project/role',async()=>{
- const path=':memory:',business={tenantId:'a',actorId:'requester',roles:['BUSINESS'],projectIds:['p1','p2']};
+ const dir=mkdtempSync(join(tmpdir(),'professional-review-journal-')),path=join(dir,'requirements.db'),business={tenantId:'a',actorId:'requester',roles:['BUSINESS'],projectIds:['p1','p2']};
  const recipient={tenantId:'a',actorId:'dev-1',roles:['DATA_DEVELOPER'],projectIds:['p1']};
- const g=createSqliteReviewGateway({path,authenticate:x=>x,authorizeBaseline:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,authorizationId:'baseline'}),authorizeHandoff:({principal,subjectHash,subject})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'handoff',ownerRole:'DATA_DEVELOPER',...(subject.component.id==='assigned'?{recipient:{tenantId:'a',projectId:subject.projectId,actorId:'dev-1',role:'DATA_DEVELOPER'}}:{})})});
+ const open=()=>createSqliteReviewGateway({path,authenticate:x=>x,authorizeBaseline:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,authorizationId:'baseline'}),authorizeHandoff:({principal,subjectHash,subject})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'handoff',ownerRole:'DATA_DEVELOPER',...(subject.component.id==='assigned'?{recipient:{tenantId:'a',projectId:subject.projectId,actorId:'dev-1',role:'DATA_DEVELOPER'}}:{})})});
+ let g=open();
  try{
   const empty={status:'available',items:[],hasMore:false,eligibleRoles:['DATA_DEVELOPER']};
   assert.deepEqual(await g.listProfessionalWork(recipient),{status:'unavailable'});
@@ -262,7 +264,7 @@ test('component work is visible only to the exact authorized recipient and curre
    await g.submitDemand(business,{...cmd('submit'),projectId,title:'Order delivery',intake:{message:'Order duty',sourceRefs:[],attachments:[]}});
    await g.advanceDemand(bp,{...cmd('advance'),expectedRevision:1,next:'ANALYZING'});
    const intent=await g.saveIntentDraft(bp,{...cmd('intent'),expectedRevision:2,intent:{goal:'Order delivery',consumptionRequirements:[{scenario:'Order review'}]}});
-   await g.saveAgreementDraft(bp,{...cmd('draft'),expectedRevision:3,intentRevision:1,intentHash:intent.contentHash,components:['assigned','role-only'].map(id=>({id,type:'DATASET',action:'CREATE',workScope:'DEVELOPMENT',specification:{name:id}}))});
+   await g.saveAgreementDraft(bp,{...cmd('draft'),expectedRevision:3,intentRevision:1,intentHash:intent.contentHash,components:['assigned','role-only','role-only-later'].map(id=>({id,type:'DATASET',action:'CREATE',workScope:'DEVELOPMENT',specification:{name:id}}))});
    await g.advanceDemand(bp,{...cmd('review'),expectedRevision:4,next:'READY_FOR_REVIEW'});
    const ready=await g.prepareAgreementBaseline(bp,{demandId,draftRevision:1});
    const baseline=await g.baselineAgreement(bp,{...cmd('baseline'),expectedRevision:5,draftRevision:1,subjectHash:ready.subjectHash});
@@ -294,7 +296,61 @@ test('component work is visible only to the exact authorized recipient and curre
   }
   assert.equal((await g.listProfessionalWork({...recipient,projectIds:['p2']})).items[0].projectId,'p2');
   await assert.rejects(()=>g.listComponentHandoffs(recipient,{demandId:'assigned-demand'}),e=>e.code==='FORBIDDEN');
- }finally{g.close()}
+  const reference={...exact,kind:'DataOSProfessionalReference',aggregateRevision:item.aggregateRevision,state:item.state,authorized:false};
+  const first={reference,requestId:'review-1',questionHash:'a'.repeat(64),sessionId:'native-session-1',executionId:'owner-token-1'};
+  const focus={kind:'DataOSProfessionalFocus',reference,target:'spec',authorized:false};
+  assert.equal(await g.readProfessionalReview(recipient,reference),null);
+  assert.equal(await g.reserveProfessionalReview(recipient,first),'reserved');
+  assert.deepEqual(await g.readProfessionalReview(recipient,reference),{requestId:'review-1',status:'UNKNOWN'});
+  assert.equal(await g.reserveProfessionalReview(recipient,first),'duplicate');
+  assert.equal(await g.reserveProfessionalReview(recipient,{...first,sessionId:'other-session',executionId:'other-token'}),'duplicate');
+  await assert.rejects(()=>g.reserveProfessionalReview(recipient,{...first,questionHash:'b'.repeat(64)}),e=>e.code==='IDEMPOTENCY_CONFLICT');
+  for(const p of [{...recipient,actorId:'dev-2'},{...recipient,tenantId:'b'},{...recipient,roles:['BUSINESS']},{...recipient,projectIds:['p2']}]){
+   await assert.rejects(()=>g.reserveProfessionalReview(p,first),e=>e.code==='FORBIDDEN');
+   await assert.rejects(()=>g.readProfessionalReview(p,reference),e=>e.code==='FORBIDDEN');
+  }
+  const stale={...reference,aggregateRevision:item.aggregateRevision-1};
+  await assert.rejects(()=>g.reserveProfessionalReview(recipient,{...first,requestId:'stale',reference:stale}),e=>e.code==='FORBIDDEN');
+  await assert.rejects(()=>g.readProfessionalReview(recipient,stale),e=>e.code==='FORBIDDEN');
+  g.close();g=open();
+  assert.deepEqual(await g.readProfessionalReview(recipient,reference),{requestId:'review-1',status:'UNKNOWN'});
+  assert.equal(await g.reserveProfessionalReview(recipient,first),'duplicate');
+  const settle={reference,requestId:first.requestId,sessionId:first.sessionId,executionId:first.executionId,outcome:'ADVISED',focus};
+  assert.equal(await g.settleProfessionalReview(recipient,{...settle,executionId:'other-token'}),false);
+  assert.equal(await g.settleProfessionalReview(recipient,{...settle,sessionId:'other-session'}),false);
+  await assert.rejects(()=>g.settleProfessionalReview(recipient,{...settle,focus:{...focus,target:'operate'}}),e=>e.code==='INVALID_INPUT');
+  await assert.rejects(()=>g.settleProfessionalReview(recipient,{...settle,focus:{...focus,target:'input',obligationId:'missing'}}),e=>e.code==='INVALID_INPUT');
+  const second={...first,requestId:'review-2',executionId:'owner-token-2'};
+  assert.equal(await g.reserveProfessionalReview(recipient,second),'reserved');
+  assert.equal(await g.settleProfessionalReview(recipient,settle),false);
+  assert.equal(await g.settleProfessionalReview(recipient,{...settle,requestId:second.requestId,executionId:second.executionId}),true);
+  assert.equal(await g.settleProfessionalReview(recipient,{...settle,requestId:second.requestId,executionId:second.executionId}),false);
+  g.close();g=open();
+  assert.deepEqual(await g.readProfessionalReview(recipient,reference),{requestId:'review-2',status:'ADVISED',focus});
+  assert.equal((await g.listProfessionalWork(recipient)).items[0].aggregateRevision,item.aggregateRevision);
+  const third={...first,requestId:'review-3',executionId:'owner-token-3'};
+  assert.equal(await g.reserveProfessionalReview(recipient,third),'reserved');
+  await g.handoffComponent(bp,{demandId,commandId:'late-handoff',idempotencyKey:'late-handoff',expectedRevision:item.aggregateRevision,agreementHash,componentId:'role-only-later'});
+  const current=(await g.listProfessionalWork(recipient)).items[0];
+  assert.equal(current.aggregateRevision,item.aggregateRevision+1);
+  const newest={...reference,aggregateRevision:current.aggregateRevision};
+  await assert.rejects(()=>g.readProfessionalReview(recipient,reference),e=>e.code==='FORBIDDEN');
+  assert.equal(await g.readProfessionalReview(recipient,newest),null);
+  const staleSettle={reference,requestId:third.requestId,sessionId:third.sessionId,executionId:third.executionId};
+  await assert.rejects(()=>g.settleProfessionalReview(recipient,{...staleSettle,outcome:'ADVISED',focus}),e=>e.code==='FORBIDDEN');
+  assert.equal(await g.settleProfessionalReview(recipient,{...staleSettle,outcome:'STOPPED'}),true);
+  assert.equal(await g.settleProfessionalReview(recipient,{...staleSettle,outcome:'UNKNOWN'}),false);
+  assert.equal(await g.readProfessionalReview(recipient,newest),null);
+  assert.equal((await g.listProfessionalWork(recipient)).items[0].aggregateRevision,current.aggregateRevision);
+  const inspector=new DatabaseSync(path);
+  try{
+   assert.deepEqual(inspector.prepare('SELECT request_id,status FROM professional_review_journal ORDER BY seq').all().map(r=>[r.request_id,r.status]),[['review-1','UNKNOWN'],['review-2','ADVISED'],['review-3','STOPPED']]);
+   assert.throws(()=>inspector.exec("UPDATE professional_review_journal SET status='UNKNOWN',focus=NULL WHERE request_id='review-2'"),/immutable review reservation or outcome/);
+   assert.throws(()=>inspector.exec("DELETE FROM professional_review_journal WHERE request_id='review-1'"),/immutable review reservation/);
+   assert.throws(()=>inspector.exec("INSERT OR REPLACE INTO professional_review_journal SELECT seq,tenant_id,'replacement',project_id,demand_id,component_id,actor_id,reference,question_hash,session_id,execution_id,status,focus FROM professional_review_journal WHERE request_id='review-1'"),/immutable review reservation/);
+  }finally{inspector.close()}
+
+ }finally{g.close();rmSync(dir,{recursive:true,force:true})}
 });
 
 test('assigned work surfaces only unacknowledged durable resume events for the authorized binding',async()=>{

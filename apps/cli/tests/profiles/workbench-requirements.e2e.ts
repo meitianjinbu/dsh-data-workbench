@@ -625,7 +625,7 @@ it('N06 native professional Agent reads exact handoff and suggests only its form
   const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_PROFESSIONAL_AGENT '))
   expect(line).toBeDefined()
   const proof=JSON.parse(line!.slice('WORKBENCH_PROFESSIONAL_AGENT '.length))
-  expect(proof).toMatchObject({calls:['professional_context_read','professional_focus_suggest'],focus:{target:'input',obligationId:'order-lag-obligation',reference:{componentId:'order_metric',ownerRole:'DATA_DEVELOPER',authorized:false},authorized:false},delegated:true,auditLinked:true,absentBefore:true,scopedCatalog:true,bpDenied:true,reassignmentDenied:true,withdrawn:true,unchanged:true,sessionId:expect.any(String)})
+  expect(proof).toMatchObject({calls:['professional_context_read','professional_focus_suggest'],focus:{target:'input',obligationId:'order-lag-obligation',reference:{componentId:'order_metric',ownerRole:'DATA_DEVELOPER',authorized:false},authorized:false},delegated:true,auditLinked:true,persistedReview:true,absentBefore:true,scopedCatalog:true,bpDenied:true,reassignmentDenied:true,withdrawn:true,unchanged:true,sessionId:expect.any(String)})
   expect(proof.usage.inputTokens).toBeGreaterThan(0)
  }finally{await rm(dir,{recursive:true,force:true})}
 },110000)

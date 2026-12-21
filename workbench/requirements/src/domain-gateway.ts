@@ -2,7 +2,7 @@
  * Implementations must enforce identity, transaction, revision and idempotency
  * semantics; the interface is not itself an authorization or conformance proof. */
 import type {ResumeEvent} from './resume-dispatch.mjs'
-import type {CandidateListResult,ProfessionalHandoffScope,ProfessionalWorkFrame,WorkListFrame,WorkSelector,BusinessQuestion,BusinessQuestionFrame,BusinessAnswerResult} from '../../../packages/extensions/dataos/src/types.ts'
+import type {CandidateListResult,ProfessionalHandoffScope,ProfessionalContextReference,ProfessionalFocusSuggestion,ProfessionalWorkFrame,WorkListFrame,WorkSelector,BusinessQuestion,BusinessQuestionFrame,BusinessAnswerResult} from '../../../packages/extensions/dataos/src/types.ts'
 
 /** Untrusted request payloads are validated by the gateway and domain store.
  * Host identity is supplied separately; declarations do not confer authority. */
@@ -25,6 +25,11 @@ export interface BusinessQuestionCommit {answer:BusinessQuestionAnswer;scope:Bus
 export interface CollaborationRecord {id:string;issueIds:string[];status:string;question:string;subjectRevision:number;subjectHash:string}
 export interface DemandState {demand:DemandRecord;intent:IntentDraft|null;issues:IssueRecord[];collaboration:CollaborationRecord[];authorized:false}
 export interface VerificationRecord {revision:number;componentStatus:'PASS'|'NOT_PASSED';consumptionStatus:'PASS'|'FAIL';agreementHash:string;authorized:false}
+/** Trusted advisory journal. No mutation/acceptance capability or raw question. */
+export interface ProfessionalReviewReservation {reference:ProfessionalContextReference;requestId:string;questionHash:string;sessionId:string;executionId:string}
+export type ProfessionalReviewOutcome='ADVISED'|'NO_ADVICE'|'STOPPED'|'UNKNOWN'
+export type ProfessionalReviewSettlement=Omit<ProfessionalReviewReservation,'questionHash'>&({outcome:'ADVISED';focus:ProfessionalFocusSuggestion}|{outcome:Exclude<ProfessionalReviewOutcome,'ADVISED'>;focus?:never})
+export type ProfessionalReviewJournalEntry={requestId:string;status:'ADVISED';focus:ProfessionalFocusSuggestion}|{requestId:string;status:Exclude<ProfessionalReviewOutcome,'ADVISED'>;focus?:never}
 type Read<T=unknown>=(context:unknown,request:unknown)=>Promise<T>
 export interface DomainReviewGateway {
  discoverDemandProducts:Read
@@ -33,6 +38,9 @@ export interface DomainReviewGateway {
  listContractChangeCandidates:Read<Extract<CandidateListResult,{status:'available'}>>
  listProfessionalWork?:(context:unknown,observeEmpty?:boolean)=>Promise<ProfessionalWorkFrame>
  readProfessionalWork?:(context:unknown,scope:ProfessionalHandoffScope)=>Promise<ProfessionalWorkFrame>
+ reserveProfessionalReview?:(context:unknown,request:ProfessionalReviewReservation)=>Promise<'reserved'|'duplicate'>
+ settleProfessionalReview?:(context:unknown,request:ProfessionalReviewSettlement)=>Promise<boolean>
+ readProfessionalReview?:(context:unknown,reference:ProfessionalContextReference)=>Promise<ProfessionalReviewJournalEntry|null>
  listAssignedWork:(context:unknown,selector?:WorkSelector)=>Promise<Extract<WorkListFrame,{status:'available'}>>
  getContractChangeCandidate:Read
  discoverNativeProducts:Read

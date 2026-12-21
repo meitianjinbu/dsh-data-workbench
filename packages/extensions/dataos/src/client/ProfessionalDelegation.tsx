@@ -18,7 +18,7 @@ export function ProfessionalDelegation({review,submit,stop}:{review:Professional
  const pending=useRef<AbortController|undefined>(undefined)
  useEffect(()=>()=>pending.current?.abort(),[])
  useEffect(()=>{
-  if(notice==='accepted'&&review.requestId===request.current?.id&&review.status!=='RUNNING'&&review.status!=='STOPPING'){
+  if((notice==='accepted'||review.status==='UNKNOWN')&&review.requestId===request.current?.id&&review.status!=='RUNNING'&&review.status!=='STOPPING'){
    request.current=undefined;setNotice(undefined)
   }
  },[notice,review.requestId,review.status])
@@ -49,7 +49,7 @@ export function ProfessionalDelegation({review,submit,stop}:{review:Professional
   }catch(error){if(!controller.signal.aborted)setStopState({requestId:id,status:'unavailable'})}
   finally{if(pending.current===controller)pending.current=undefined}
  }
- const status=review.status==='STOPPING'?'正在停止核查':review.status==='STOPPED'?'核查已停止':waiting||review.status==='RUNNING'?'AI 正在核查':review.status==='ADVISED'?'AI 已提出核查建议':review.status==='NO_ADVICE'?'本次未形成有效核查建议':undefined
+ const status=review.status==='STOPPING'?'正在停止核查':review.status==='STOPPED'?'核查已停止':waiting||review.status==='RUNNING'?'AI 正在核查':review.status==='ADVISED'?'AI 已提出核查建议':review.status==='NO_ADVICE'?'本次未形成有效核查建议':review.status==='UNKNOWN'?'上次核查结果未确认 · 可重新委托':undefined
  return <section className={css.professionalDelegation} aria-label="AI 委托">
   <div><Button size="sm" variant="outline" onClick={()=>setExpanded(v=>!v)} disabled={busy}>{expanded?'收起委托':'委托 AI 核查'}</Button>{status&&<small role="status">{status}</small>}
   {stop&&review.status==='RUNNING'&&<Button size="sm" variant="outline" onClick={()=>void stopCurrent()} disabled={stopNotice==='sending'||stopNotice==='accepted'}>停止核查</Button>}

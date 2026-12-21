@@ -112,6 +112,21 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
       const scope=structuredClone(request)
       return store.listProfessionalWork(await identity(context),false,scope)
     },
+    async reserveProfessionalReview(context,request){
+      if(!object(request))fail('INVALID_INPUT')
+      const value=structuredClone(request)
+      return store.reserveProfessionalReview(await identity(context),value)
+    },
+    async settleProfessionalReview(context,request){
+      if(!object(request))fail('INVALID_INPUT')
+      const value=structuredClone(request)
+      return store.settleProfessionalReview(await identity(context),value)
+    },
+    async readProfessionalReview(context,reference){
+      if(!object(reference))fail('INVALID_INPUT')
+      const value=structuredClone(reference)
+      return store.readProfessionalReview(await identity(context),value)
+    },
     async listAssignedWork(context,selector){
       return store.listAssignedWork(await identity(context,'DATA_BP'),selector)
     },

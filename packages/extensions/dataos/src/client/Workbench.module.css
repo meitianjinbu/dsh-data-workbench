@@ -298,7 +298,7 @@
 .governanceRecord{display:grid;gap:8px;min-width:0;padding:10px 12px;border:1px solid #e1e7ef;border-radius:7px;background:#fff;overflow-wrap:anywhere}
 .governanceRecord header{display:flex;align-items:flex-start;justify-content:space-between;gap:6px 12px;flex-wrap:wrap}
 .governanceRecord header>div{min-width:0}.governanceRecord header strong{font-size:14px}
-.governanceRecord[data-selected],.governanceRecord:focus-visible{outline:2px solid #315cd5;outline-offset:-2px}
+.governanceRecord[data-selected],.governanceRecord:focus-visible,.componentChecks li[data-selected],.componentChecks li:focus-visible{outline:2px solid #315cd5;outline-offset:-2px}
 .governanceStatus{font-size:12px;color:#52647b;font-weight:600}
 .governanceStatus[data-alert],.componentChecks [data-alert]{color:#9a4b0d}
 .repairContext{display:grid;gap:5px;border-top:1px solid #e1e7ef;padding-top:8px;min-width:0}

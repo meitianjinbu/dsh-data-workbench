@@ -82,7 +82,7 @@ export interface ProfessionalFocusSuggestion {
 export interface ProfessionalReviewRequest {reference:ProfessionalContextReference;requestId:string;question:string}
 export interface ProfessionalReviewStopRequest {reference:ProfessionalContextReference;requestId:string}
 export type ProfessionalReviewResult={status:'accepted';requestId:string;authorized:false}|{status:'busy'|'unavailable';authorized:false}
-export interface ProfessionalReviewState {reference:ProfessionalContextReference;status:'READY'|'RUNNING'|'STOPPING'|'STOPPED'|'ADVISED'|'NO_ADVICE';requestId?:string;authorized:false}
+export interface ProfessionalReviewState {reference:ProfessionalContextReference;status:'READY'|'RUNNING'|'STOPPING'|'STOPPED'|'ADVISED'|'NO_ADVICE'|'UNKNOWN';requestId?:string;authorized:false}
 export type ProfessionalWorkFrame={status:'available';items:ProfessionalWorkItem[];hasMore:boolean;eligibleRoles?:never}|{status:'available';items:[];hasMore:false;eligibleRoles:ProfessionalInboxRole[]}|{status:'unavailable'}
 export interface ProfessionalWorkRequest {scope:'professional'}
 

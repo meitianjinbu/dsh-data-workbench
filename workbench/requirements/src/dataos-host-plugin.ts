@@ -29,6 +29,7 @@ export const inject = ['typert']
  * An entry URL is not a platform credential, execution right or proof of SSO. */
 export interface ProfessionalReviewBridge {
  read(principal:AnalysisPrincipal,item:ProfessionalWorkItem):unknown
+ observe?(context:object,principal:AnalysisPrincipal,item:ProfessionalWorkItem,signal:AbortSignal):Promise<{review?:unknown;focus?:unknown}>
  delegate(context:object,request:ProfessionalReviewRequest,signal:AbortSignal):Promise<ProfessionalReviewResult>
  stop(context:object,request:ProfessionalReviewStopRequest,signal:AbortSignal):Promise<ProfessionalReviewResult>
 }
@@ -133,7 +134,7 @@ export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(c
         if(!policy&&!focusReader&&!composition.professionalReview)return frame
         // Independently fail closed for each Host decoration. The handoff itself
         // must remain available if an optional policy or advisory is denied.
-        const items=frame.items.map(item=>{
+        const items=await Promise.all(frame.items.map(async item=>{
           let decorated=item
           const {projectId,demandId,componentId,subjectHash,agreementHash,ownerRole,state}=item
           if(policy&&canUseProfessionalPlatformRole(ownerRole)){
@@ -142,7 +143,7 @@ export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(c
               if(targets?.length)decorated={...decorated,platformTargets:targets}
             }catch{/* independently denied */}
           }
-          if(focusReader){
+          if(focusReader&&!composition.professionalReview?.observe){
             try{
               const focus=decodeProfessionalFocus(focusReader(principal,item),item)
               if(focus)decorated={...decorated,focusSuggestion:focus}
@@ -150,12 +151,15 @@ export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(c
           }
           if(composition.professionalReview){
             try{
-              const review=decodeProfessionalReviewState(composition.professionalReview.read(principal,item),item)
+              const observed=composition.professionalReview.observe?await composition.professionalReview.observe(context,principal,item,signal):undefined
+              const review=decodeProfessionalReviewState(composition.professionalReview.observe?observed?.review:composition.professionalReview.read(principal,item),item)
               if(review)decorated={...decorated,review}
+              const focus=decodeProfessionalFocus(observed?.focus,item)
+              if(focus&&(review?.status==='ADVISED'||review?.status==='READY'))decorated={...decorated,focusSuggestion:focus}
             }catch{/* independently denied */}
           }
           return decorated
-        })
+        }))
         signal.throwIfAborted()
         if(!authority.principalForContext(context))return {status:'unavailable'}
         return {...frame,items}
