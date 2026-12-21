@@ -1,8 +1,7 @@
 import {Button,Tag} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {ProfessionalWorkItem} from '../types.ts'
-import {projectOperationsReadiness} from './professional-context.ts'
+import {professionalRole,projectOperationsReadiness} from './professional-context.ts'
 import css from './Workbench.module.css'
-const roleLabels:Record<string,string>={DATA_OPS:'数据运维',DATA_DEVELOPER:'数据开发',DATA_BP:'数据 BP',BI_OWNER:'BI 负责人',DATA_OWNER:'数据负责人',BUSINESS:'业务'}
 const phaseLabels:Record<string,string>={BASELINE:'基线前',HANDOFF:'交接前',ACCEPTANCE:'验收前',OPERATE:'运行前'}
 /** An operations recipient's contract view. No telemetry, independent test
  * result, incident, operational authority or recovery is inferred from handoff. */
@@ -26,13 +25,13 @@ export function OperationsReadiness({item,onLocateObligation}:{item:Professional
      <dl className={css.professionalFields}>
       <div><dt>检查对象</dt><dd>{o.subjectRef.kind} / {o.subjectRef.id} · r{o.subjectRef.revision}</dd></div>
       <div><dt>方法引用</dt><dd>{o.methodRef}</dd></div>
-      <div><dt>责任角色</dt><dd>{roleLabels[o.ownerRole]??o.ownerRole}</dd></div>
+      <div><dt>责任角色</dt><dd>{professionalRole(o.ownerRole)}</dd></div>
       <div><dt>期望结果</dt><dd><code>{JSON.stringify(o.expected)}</code></dd></div>
      </dl>
     </article>)}</div>}
    </section>
    <section className={css.opsSection}><h3>前置交付义务</h3>
-    {readiness.prerequisites.length===0?<p>未声明前置义务。</p>:<div className={css.inputTableWrap}><table className={css.inputTable}><thead><tr><th>约束</th><th>阶段</th><th>责任角色</th><th>结果</th></tr></thead><tbody>{readiness.prerequisites.map(o=><tr key={o.id}><td><button type="button" className={css.obligationLink} aria-label={'定位义务：'+o.assertion} onClick={()=>onLocateObligation(o.id)}>{o.assertion}</button></td><td>{phaseLabels[o.requiredBefore]}</td><td>{roleLabels[o.ownerRole]??o.ownerRole}</td><td>未核对</td></tr>)}</tbody></table></div>}
+    {readiness.prerequisites.length===0?<p>未声明前置义务。</p>:<div className={css.inputTableWrap}><table className={css.inputTable}><thead><tr><th>约束</th><th>阶段</th><th>责任角色</th><th>结果</th></tr></thead><tbody>{readiness.prerequisites.map(o=><tr key={o.id}><td><button type="button" className={css.obligationLink} aria-label={'定位义务：'+o.assertion} onClick={()=>onLocateObligation(o.id)}>{o.assertion}</button></td><td>{phaseLabels[o.requiredBefore]}</td><td>{professionalRole(o.ownerRole)}</td><td>未核对</td></tr>)}</tbody></table></div>}
    </section>
    <section className={css.opsSection}><h3>交接上下文</h3><dl className={css.professionalFields}><div><dt>声明依赖</dt><dd>{readiness.dependencyIds.join('、')||'无声明'}</dd></div><div><dt>延期问题</dt><dd>{readiness.deferredIssueIds.join('、')||'无声明'}</dd></div><div><dt>证据引用</dt><dd>{readiness.evidenceRefs.map(r=>r.kind+' / '+r.id+' · r'+r.revision).join('；')||'无声明'}</dd></div></dl></section>
   </>}

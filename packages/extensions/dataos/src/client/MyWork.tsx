@@ -41,10 +41,10 @@ export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,f
  const immersive=professionalFocus&&professionalVisible&&professional.frame?.status==='available'
  useLayoutEffect(()=>{if(immersive)return enterImmersive?.()},[immersive,enterImmersive])
  const heading=business||view==='home'?'我的工作':view==='focus'?'需求调查':'项目交付'
- return <main aria-label={'DataOS '+heading} className={css.main} data-dataos-shell="workspace" data-professional-immersive={immersive||undefined}>
-  {!immersive&&<header className={css.top}><span>{business||view==='home'?'个人空间':'项目空间'} / {heading}</span></header>}
+ return <main aria-label={'DataOS '+heading} className={css.main} data-dataos-shell="workspace" data-professional-mode={professionalVisible||undefined} data-professional-immersive={immersive||undefined}>
+  {!immersive&&<header className={css.top}>{professionalVisible?<div className={css.professionalShellHeader}><small>个人空间</small><h1>{heading}</h1></div>:<span>{business||view==='home'?'个人空间':'项目空间'} / {heading}</span>}</header>}
   <div className={css.body}>
-   {!immersive&&<div className={css.workHeader}><h1 className={css.heading}>{heading}</h1></div>}
+   {!immersive&&!professionalVisible&&<div className={css.workHeader}><h1 className={css.heading}>{heading}</h1></div>}
    {!inbox.seen&&inbox.state.status==='loading'?<div className={css.panel}><p role="status">正在确认工作权限…</p><Button variant="outline" onClick={inbox.refresh}>重新读取</Button></div>:
     business?<div className={css.panel}><BusinessQuestionPanel inbox={inbox} submit={submitBusinessAnswer}/></div>:
     professionalVisible?<ProfessionalWork work={professional} onImmersiveChange={setProfessionalFocus} {...(openPlatform?{openPlatform}:{})}/>: 

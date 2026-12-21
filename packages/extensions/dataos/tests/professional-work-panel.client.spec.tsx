@@ -169,3 +169,48 @@ it('releases old DockKit occurrences even when the same component is reassigned 
  await waitFor(()=>expect(ui.getByRole('region',{name:'组件交付工作区'})).not.toBe(original))
  expect(ui.getByRole('region',{name:'组件交付工作区'}).querySelectorAll('[data-dockkit-tab]')).toHaveLength(1)
 })
+
+it('keeps the selected DockKit desk while prioritizing and filtering invalidated work',()=>{
+ const healthy={...item,componentId:'healthy',state:'HANDED_OFF' as const}
+ const repaired={...item,componentId:'rehanded',state:'REHANDED_OFF' as const}
+ const invalid={...item,componentId:'repair',state:'INVALIDATED' as const}
+ const ui=render(<ProfessionalWork work={work({status:'available',items:[healthy,repaired,invalid],hasMore:false})}/>)
+ const list=ui.getByRole('complementary',{name:'组件工作清单'})
+ expect(list.querySelectorAll('button[data-work-item]')[0]?.textContent).toContain('repair')
+ fireEvent.click(ui.getByRole('button',{name:/healthy/}))
+ const desk=ui.getByRole('region',{name:'组件交付工作区'})
+ fireEvent.click(ui.getByRole('button',{name:'查看交接证据'}))
+ fireEvent.click(ui.getByRole('button',{name:'待修复 1'}))
+ expect(ui.getByText('当前打开项不在筛选结果内。')).toBeTruthy()
+ expect(list.querySelectorAll('button[data-work-item]')).toHaveLength(1)
+ expect(ui.getByRole('region',{name:'组件交付工作区'})).toBe(desk)
+ expect(desk.querySelectorAll('[data-dockkit-tab]')).toHaveLength(2)
+ fireEvent.click(ui.getByRole('button',{name:'全部 3'}))
+ expect(list.querySelectorAll('button[data-work-item]')).toHaveLength(3)
+ expect(ui.queryByText('当前打开项不在筛选结果内。')).toBeNull()
+ expect(ui.getByRole('region',{name:'组件交付工作区'})).toBe(desk)
+})
+it('locates the current professional role obligation from the spec into the exact bound input without duplicate tabs',()=>{
+ const ref=(kind:string,id:string)=>({kind,id,revision:1})
+ const dev={...item,componentType:'METRIC',workScope:'DATA',state:'HANDED_OFF' as const}
+ const handoff=JSON.stringify([dev.demandId,dev.agreementHash,dev.componentId])
+ const obligation={id:'o1',subjectRef:ref('DeliveryComponent',dev.componentId),assertion:'研发时效核查',methodRef:'fixture:lag',expected:5,requiredBefore:'ACCEPTANCE',critical:true,ownerRole:'DATA_DEVELOPER'}
+ const other={...obligation,id:'o2',assertion:'BP 独立验收',ownerRole:'DATA_BP'}
+ const input={id:'development:'+handoff,tenantId:'t',revision:1,demandId:dev.demandId,agreementRef:ref('Agreement','agreement'),handoffId:handoff,intentRef:ref('BusinessIntent','intent'),semanticRef:ref('SemanticSpecification','sem'),proposalRef:ref('SolutionProposal','proposal'),bindings:[],obligations:[obligation,other],deferredIssueIds:[],evidenceRefs:[],decisionRefs:[],componentId:dev.componentId,componentRevision:1,target:'DATA',specification:{type:'METRIC'},dependencyIds:[]}
+ const frame:ProfessionalWorkFrame={status:'available',items:[{...dev,developmentInputJson:JSON.stringify(input)}],hasMore:false}
+ const ui=render(<ProfessionalWork work={work(frame)}/>)
+ fireEvent.click(ui.getByRole('button',{name:/orders/}))
+ const review=ui.getByRole('region',{name:'研发核查'})
+ expect(review.textContent).toContain('未核验')
+ expect(review.querySelector('details')?.open).toBe(false)
+ fireEvent.click(ui.getByRole('button',{name:'定位义务：研发时效核查'}))
+ const formal=ui.getByRole('region',{name:'正式研发输入'})
+ const target=formal.querySelector('details[data-obligation-id="o1"]') as HTMLDetailsElement
+ expect(target.open).toBe(true)
+ expect(document.activeElement).toBe(target.querySelector('summary'))
+ fireEvent.click(ui.getByRole('button',{name:'查看规格'}))
+ fireEvent.click(ui.getByRole('button',{name:'定位义务：研发时效核查'}))
+ expect(ui.getAllByRole('tab',{name:/研发输入/})).toHaveLength(1)
+ expect(document.activeElement).toBe(target.querySelector('summary'))
+ expect(ui.queryByRole('button',{name:/确认通过|执行核查/})).toBeNull()
+})

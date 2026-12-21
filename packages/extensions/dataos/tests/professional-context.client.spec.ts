@@ -1,6 +1,6 @@
 import {expect,it} from 'vitest'
 import type {ProfessionalWorkItem} from '../src/types.ts'
-import {decodeBoundDevelopmentInput,projectProfessionalRelations,projectOperationsReadiness} from '../src/client/professional-context.ts'
+import {decodeBoundDevelopmentInput,projectProfessionalRelations,projectOperationsReadiness,projectProfessionalReview,projectProfessionalQueue} from '../src/client/professional-context.ts'
 const item:ProfessionalWorkItem={projectId:'p1',demandId:'d1',title:'订单到达时效',aggregateRevision:8,agreementHash:'a'.repeat(64),subjectHash:'b'.repeat(64),componentId:'metric',componentType:'METRIC',workScope:'DATA',action:'CREATE',ownerRole:'DATA_DEVELOPER',state:'HANDED_OFF',specificationJson:'{"type":"METRIC","semanticRef":"sem","grain":"day","calculation":"lag","exceptions":"null"}',developmentInputJson:null,dependencyIds:['source','source'],authorized:false}
 const ref=(kind:string,id:string)=>({kind,id,revision:1})
 const handoffId=JSON.stringify([item.demandId,item.agreementHash,item.componentId])
@@ -41,4 +41,33 @@ it('projects operation obligations by phase without treating an authorized hando
  expect(projectOperationsReadiness({...ops,agreementHash:'c'.repeat(64)})).toEqual({status:'input-unavailable',handoffState:'HANDED_OFF'})
  expect(projectOperationsReadiness({...ops,ownerRole:'DATA_DEVELOPER'})).toBeUndefined()
  expect(projectProfessionalRelations(ops).nodes.find(n=>n.kind==='developmentInput')?.label).toBe('运维输入 · r1')
+})
+
+it('prioritizes exact role obligations by criticality and phase without implying that other role obligations passed',()=>{
+ const own=input.obligations[0]!
+ const early={...own,id:'early',assertion:'基线前核查',requiredBefore:'BASELINE',critical:false}
+ const critical={...own,id:'critical',assertion:'交接前关键核查',requiredBefore:'HANDOFF'}
+ const other={...own,id:'independent',assertion:'独立核查',ownerRole:'DATA_BP'}
+ const withInput={...item,developmentInputJson:JSON.stringify({...input,obligations:[early,own,other,critical]})}
+ const review=projectProfessionalReview(withInput)
+ expect(review).toMatchObject({title:'研发核查',status:'declared',own:[critical,own,early],other:[other],inputRevision:1})
+ expect(projectProfessionalReview({...withInput,ownerRole:'BI_OWNER'})).toMatchObject({title:'BI 交付核查',status:'declared',own:[],other:expect.arrayContaining([other])})
+ expect(projectProfessionalReview({...withInput,ownerRole:'DATA_OWNER'})).toMatchObject({title:'数据责任核查',own:[]})
+ expect(projectProfessionalReview({...withInput,ownerRole:'DATA_OPS'})).toBeUndefined()
+ expect(projectProfessionalReview({...withInput,agreementHash:'c'.repeat(64)})).toEqual({title:'研发核查',status:'input-unavailable'})
+ const duplicate={...withInput,developmentInputJson:JSON.stringify({...input,obligations:[own,own]})}
+ expect(decodeBoundDevelopmentInput(duplicate)).toBeUndefined()
+ expect(projectProfessionalReview(duplicate)).toEqual({title:'研发核查',status:'input-unavailable'})
+})
+it('prioritizes only declared invalidation, preserves server order of the other work and never broadens a role roster',()=>{
+ const healthy={...item,componentId:'healthy',demandId:'healthy-demand',ownerRole:'BI_OWNER',state:'HANDED_OFF' as const}
+ const invalid={...item,componentId:'repair',projectId:'repair-project',state:'INVALIDATED' as const}
+ const repaired={...item,componentId:'rehanded',state:'REHANDED_OFF' as const}
+ const roster=[healthy,repaired,invalid]
+ expect(projectProfessionalQueue(roster,'',false)).toEqual([invalid,healthy,repaired])
+ expect(projectProfessionalQueue(roster,'',true)).toEqual([invalid])
+ expect(projectProfessionalQueue(roster,'BI 负责人',false)).toEqual([healthy])
+ expect(projectProfessionalQueue(roster,'repair-project',false)).toEqual([invalid])
+ expect(projectProfessionalQueue(roster,'foreign-project',false)).toEqual([])
+ expect(roster).toEqual([healthy,repaired,invalid])
 })

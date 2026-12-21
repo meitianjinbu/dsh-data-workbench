@@ -132,7 +132,9 @@ function observations<K,F extends Frame>(
 export function shareAuthorizedRoster<F extends Frame>(
  open:AuthorizedFollower<F>,decode:(value:unknown)=>F|undefined,unavailable:F,
 ):AuthorizedFollower<F>&{refresh:()=>void;isCurrent:(frame:unknown)=>boolean}{
- const shared=observations((_key:null,signal,lost)=>open(signal,lost),decode,unavailable,true)
+ // The internal null roster key is not a decoder option. For example,
+ // decodeProfessionalWork uses its second argument to control platform descriptors.
+ const shared=observations((_key:null,signal,lost)=>open(signal,lost),value=>decode(value),unavailable,true)
  return Object.assign((signal:AbortSignal,lost:()=>void)=>shared.follow(null,signal,lost),{
   observe:(signal:AbortSignal,lost:()=>void,receive:(frame:F)=>void)=>shared.observe(null,signal,lost,receive),
   refresh:()=>shared.refresh(null),isCurrent:(frame:unknown)=>shared.isCurrent(null,frame),

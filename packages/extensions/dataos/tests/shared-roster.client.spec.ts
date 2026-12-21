@@ -100,3 +100,23 @@ it('role channels are independent; carrier loss removes current projections and 
   }finally{fresh.abort();await l.return?.()}
  }finally{a.abort();b.abort();c.abort();business.finish();professional.finish();assigned.finish();await i.return?.();await j.return?.();await k.return?.()}
 })
+
+it('preserves a granted professional platform descriptor without forwarding the internal roster key as a decoder option',async()=>{
+ const source=carrier<ProfessionalWorkFrame>()
+ // The production registration passes this exact decoder, whose optional second
+ // argument controls whether platform grants are permitted in an incoming frame.
+ const follow=shareAuthorizedRoster(source.open,decodeProfessionalWork,unavailable)
+ const controller=new AbortController()
+ const stream=follow(controller.signal,()=>{})[Symbol.asyncIterator]()
+ const frame:ProfessionalWorkFrame={status:'available',items:[{projectId:'p',demandId:'d',title:'Orders',aggregateRevision:1,agreementHash:'a'.repeat(64),subjectHash:'b'.repeat(64),componentId:'orders',componentType:'DATASET',workScope:'DATA',action:'CREATE',ownerRole:'DATA_DEVELOPER',state:'HANDED_OFF',specificationJson:'{}',developmentInputJson:null,dependencyIds:[],authorized:false,platformTargets:[{id:'dw',platform:'DATAWORKS',label:'DataWorks',url:'https://dw.test/project'}]}],hasMore:false}
+ try{
+  const first=stream.next()
+  await vi.waitFor(()=>expect(source.openings).toHaveLength(1))
+  source.openings[0]!.push(frame)
+  expect((await first).value).toEqual(frame)
+  const rejected=stream.next()
+  if(frame.status!=='available')throw new Error('Expected professional fixture')
+  source.openings[0]!.push({...frame,items:frame.items.map(item=>({...item,ownerRole:'BI_OWNER'}))})
+  expect((await rejected).value).toEqual(unavailable)
+ }finally{controller.abort();source.finish();await stream.return?.()}
+})
