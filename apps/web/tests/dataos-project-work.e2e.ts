@@ -286,11 +286,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await gateway.advanceDemand(bp,{...orderCommand('review'),expectedRevision:orderRevision++,next:'READY_FOR_REVIEW'})
    const ready=await gateway.prepareAgreementBaseline(bp,{demandId:'v5-order-freshness',draftRevision:1})
    const baseline=await gateway.baselineAgreement(bp,{...orderCommand('baseline'),expectedRevision:orderRevision++,draftRevision:1,subjectHash:ready.subjectHash})
-   await gateway.handoffComponent(bp,{...orderCommand('handoff-metric'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_metric'})
-   await gateway.handoffComponent(bp,{...orderCommand('handoff-dashboard'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_dashboard'})
-   await gateway.handoffComponent(bp,{...orderCommand('handoff-ops'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_lag_alert'})
-   const verification=await gateway.recordConsumptionVerification(bp,{...orderCommand('verify'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash})
-   expect(verification.consumptionStatus).toBe('FAIL')
+   let verification!:Awaited<ReturnType<typeof gateway.recordConsumptionVerification>>
    const journey=orderAnalysis.getByRole('region',{name:'需求交付链路'})
    // The real recipient has a separate authenticated peer, not a client role switch.
    const recipientPage=await newEnglishPage(browser)
@@ -299,6 +295,18 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     await recipientPage.setViewportSize({width:1440,height:900})
     await recipientPage.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
     const recipientWork=recipientPage.getByRole('region',{name:'专业交付工作'})
+    await recipientWork.getByText('当前没有已分配的交付组件',{exact:true}).waitFor({timeout:30_000})
+    await recipientWork.getByText('BI 负责人',{exact:true}).waitFor()
+    expect(await recipientPage.getByRole('button',{name:'项目交付',exact:true}).count()).toBe(0)
+    expect(await recipientWork.getByRole('region',{name:'组件交付工作区'}).count()).toBe(0)
+    const beforeAssignment=process.env.DATAOS_WEB_EVIDENCE_DIR
+    if(beforeAssignment)await recipientPage.screenshot({path:join(beforeAssignment,'01z0-recipient-empty-1440.png')})
+    // The first assignment arrives on the already-open authorized recipient page.
+    await gateway.handoffComponent(bp,{...orderCommand('handoff-metric'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_metric'})
+    await gateway.handoffComponent(bp,{...orderCommand('handoff-dashboard'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_dashboard'})
+    await gateway.handoffComponent(bp,{...orderCommand('handoff-ops'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_lag_alert'})
+    verification=await gateway.recordConsumptionVerification(bp,{...orderCommand('verify'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash})
+    expect(verification.consumptionStatus).toBe('FAIL')
     await recipientWork.getByRole('button',{name:/order_dashboard/u}).waitFor({timeout:30_000})
     expect(await recipientWork.getByText('order_metric',{exact:true}).count()).toBe(0)
     expect(await recipientPage.getByText('V5 月度续约率需求',{exact:true}).count()).toBe(0)

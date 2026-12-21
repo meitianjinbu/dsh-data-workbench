@@ -132,3 +132,14 @@ it('opens the operations readiness tab for an authorized operator, not a develop
  expect(ui.getByRole('region',{name:'运行前核查'}).textContent).toContain('原交接已失效')
  expect(ui.queryByRole('button',{name:/执行|恢复确认/})).toBeNull()
 })
+
+it('shows an authorized empty professional inbox and receives the first assignment without a role switch',()=>{
+ const ui=render(<ProfessionalWork work={work({status:'available',items:[],hasMore:false,eligibleRoles:['BI_OWNER']})}/>)
+ expect(ui.getByText('当前没有已分配的交付组件')).toBeTruthy()
+ expect(ui.getByText('BI 负责人')).toBeTruthy()
+ expect(ui.queryByText('运维交接')).toBeNull()
+ expect(ui.queryByRole('region',{name:'组件交付工作区'})).toBeNull()
+ ui.rerender(<ProfessionalWork work={work({status:'available',items:[{...item,ownerRole:'BI_OWNER'}],hasMore:false})}/>)
+ fireEvent.click(ui.getByRole('button',{name:/orders/}))
+ expect(ui.getByRole('region',{name:'组件交付工作区'})).toBeTruthy()
+})

@@ -31,7 +31,7 @@ export interface DomainReviewGateway {
  resolveDemandProductPort:Read
  saveContractChangeCandidate:Read
  listContractChangeCandidates:Read<Extract<CandidateListResult,{status:'available'}>>
- listProfessionalWork?:(context:unknown)=>Promise<ProfessionalWorkFrame>
+ listProfessionalWork?:(context:unknown,observeEmpty?:boolean)=>Promise<ProfessionalWorkFrame>
  listAssignedWork:(context:unknown,selector?:WorkSelector)=>Promise<Extract<WorkListFrame,{status:'available'}>>
  getContractChangeCandidate:Read
  discoverNativeProducts:Read

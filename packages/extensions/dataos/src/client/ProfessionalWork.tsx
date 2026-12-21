@@ -134,6 +134,10 @@ export function ProfessionalWork({work,openPlatform,onImmersiveChange}:{work:Ret
   return()=>onImmersiveChange?.(false)
  },[activeFocus,focused,onImmersiveChange])
  if(frame?.status!=='available')return <section className={css.panel} aria-label="专业交付工作"><p role="status">{frame?'专业交付权限不可用。':'正在读取授权组件…'}</p><Button variant="outline" onClick={work.refresh}>刷新交付</Button></section>
+ if(frame.eligibleRoles)return <section className={css.professionalWorkspace} aria-label="专业交付工作">
+  <header className={css.professionalHead}><div><h2>{frame.eligibleRoles.every(role=>role==='DATA_OPS')?'运维交接':'接收交付'}</h2><small>{frame.eligibleRoles.map(professionalRole).join(' · ')}</small></div><Button variant="outline" size="sm" onClick={work.refresh}>刷新交付</Button></header>
+  <div className={css.professionalBlank}><strong role="status">当前没有已分配的交付组件</strong><p>收到交接后会自动显示在此处。</p></div>
+ </section>
  const items=frame.items.filter(item=>[item.componentId,item.title,item.projectId,item.ownerRole].some(v=>v.toLowerCase().includes(query.toLowerCase())))
  return <section className={css.professionalWorkspace} data-immersive={activeFocus||undefined} aria-label="专业交付工作">
   {!activeFocus&&<header className={css.professionalHead}><div><h2>{frame.items.every(item=>item.ownerRole==='DATA_OPS')?'运维交接':'接收交付'}</h2><small>{frame.items.length} 个已授权组件 · {frame.items.filter(item=>item.state==='INVALIDATED').length} 个待修复{frame.hasMore?' · 仅显示前 50 项':''}</small></div><div className={css.professionalActions}>{current&&<Button variant="outline" size="sm" onClick={()=>setFocused(true)}>聚焦工作区</Button>}<Button variant="outline" size="sm" onClick={work.refresh}>刷新交付</Button></div></header>}

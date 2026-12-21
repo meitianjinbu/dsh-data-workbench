@@ -47,7 +47,7 @@ export function ProductNavigation({collapsed,drawer,usePanelInfo,selectPanel,tog
  const inbox=useBusinessQuestions(followBusinessQuestions)
  const roster=useNavigationRoster(!inbox.seen&&inbox.state.status==='unavailable',followAssignedWork)
  const professional=useProfessionalWork(followProfessionalWork,!inbox.seen&&inbox.state.status==='unavailable')
- const recipientRoles=professional.frame?.status==='available'?[...new Set(professional.frame.items.map(item=>item.ownerRole))]:[]
+ const recipientRoles=professional.frame?.status==='available'?(professional.frame.eligibleRoles??[...new Set(professional.frame.items.map(item=>item.ownerRole))]):[]
  const recipientLabel=recipientRoles.length===1?professionalRole(recipientRoles[0]!):'专业协作'
  const audience=workbenchAudience(inbox.state.status,inbox.seen,roster)
  const compact=collapsed&&!drawer

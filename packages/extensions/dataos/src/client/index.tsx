@@ -21,6 +21,7 @@ import {createWorkbenchNavigation} from './workbench-navigation.ts'
 import type {AssignedWork,DemandScope} from '../types.ts'
 import type {WorkFollower,FollowDemandAnalysis} from './authorized-work-stream.ts'
 import { matchesWorkDemand } from './assigned-work.ts'
+import {shareSessionWork} from './shared-session-work.ts'
 import { createAuthorizedWorkFollower,createBusinessQuestionFollower,createAuthorizedPortFollower,createProfessionalWorkFollower } from './authorized-work-stream.ts'
 import type { PortResultReference } from './port-result-reference.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -126,7 +127,7 @@ function registerWorkspace(ctx: Context): void {
     const result=await ctx.remote.dataos.answerBusinessQuestion(request,signal)
     return result.ok?result.value:{status:'unavailable',authorized:false}
   }
-  const followSessionWork:FollowSessionWork=(sessionId,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'session',sessionId},generation))(signal,onCarrierLost)
+  const followSessionWork:FollowSessionWork=shareSessionWork((sessionId,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'session',sessionId},generation))(signal,onCarrierLost))
   const followAnalysis:FollowSessionWork=(sessionId,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'analysis',sessionId},generation))(signal,onCarrierLost)
   const followDemandWork=(scope:DemandScope,signal:AbortSignal,onCarrierLost:()=>void)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'demand',projectId:scope.projectId,demandId:scope.demandId},generation))(signal,onCarrierLost)
   const followDemandAnalysis:FollowDemandAnalysis=(scope,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'demand-analysis',projectId:scope.projectId,demandId:scope.demandId},generation))(signal,onCarrierLost)

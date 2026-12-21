@@ -111,10 +111,14 @@ export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(c
       try{
         signal.throwIfAborted()
         if(!gateway.listProfessionalWork||!authority.principalForContext(context))return {status:'unavailable'}
-        const frame=decodeProfessionalWork(await gateway.listProfessionalWork(context),false)
+        const frame=decodeProfessionalWork(await gateway.listProfessionalWork(context,true),false)
         signal.throwIfAborted()
         const principal=authority.principalForContext(context)
         if(!principal||frame?.status!=='available'||!frame.items.every(item=>principal.projectIds?.includes(item.projectId)&&principal.roles.includes(item.ownerRole)))return {status:'unavailable'}
+        if(frame.eligibleRoles){
+          if(!principal.projectIds?.length||principal.roles.includes('BUSINESS')||principal.roles.includes('DATA_BP')||!frame.eligibleRoles.every(role=>principal.roles.includes(role)))return {status:'unavailable'}
+          return frame
+        }
         const policy=composition.resolveProfessionalPlatforms
         if(!policy)return frame
         // Each malformed or denied policy result hides only the launch capability;

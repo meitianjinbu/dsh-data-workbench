@@ -1339,7 +1339,7 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
       },
       // Do not widen the assigned-BP demand reader. This projection is
       // independently scoped to one immutable component handoff and recipient.
-      listProfessionalWork(p){return transaction(()=>{
+      listProfessionalWork(p,observeEmpty=false){return transaction(()=>{
         if(!Array.isArray(p.projectIds)||!p.projectIds.every(text)||!p.projectIds.length)return {status:'unavailable'}
         const rows=db.prepare(`SELECT h.document AS handoff,d.document AS demand,b.content_hash,
           (SELECT max(i.verification_revision) FROM component_invalidation i
@@ -1353,7 +1353,13 @@ export function createSqliteDemandStore(path = './data/requirements.db') {
           AND json_extract(d.document,'$.projectId') IN (SELECT value FROM json_each(?))
           AND json_extract(h.document,'$.recipient.projectId')=json_extract(d.document,'$.projectId')
           ORDER BY h.demand_id,h.component_id LIMIT 51`).all(p.tenantId,p.actorId,JSON.stringify(p.roles),JSON.stringify(p.projectIds))
-        if(!rows.length)return {status:'unavailable'}
+        if(!rows.length){
+          // A trusted caller may observe its own empty inbox, without discovering
+          // assignments, recipient identities or projects outside its current scope.
+          const eligibleRoles=['BI_OWNER','DATA_DEVELOPER','DATA_OPS','DATA_OWNER'].filter(role=>p.roles.includes(role))
+          if(observeEmpty===true&&eligibleRoles.length&&!p.roles.includes('BUSINESS')&&!p.roles.includes('DATA_BP'))return {status:'available',items:[],hasMore:false,eligibleRoles}
+          return {status:'unavailable'}
+        }
         const items=rows.slice(0,50).map(row=>{
           const h=JSON.parse(row.handoff),d=JSON.parse(row.demand)
           if(h.agreementHash!==row.content_hash||h.projectId!==d.projectId||h.demandId!==d.demandId||h.authorized!==true)fail('FORBIDDEN')

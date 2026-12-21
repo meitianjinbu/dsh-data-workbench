@@ -251,6 +251,12 @@ test('component work is visible only to the exact authorized recipient and curre
  const recipient={tenantId:'a',actorId:'dev-1',roles:['DATA_DEVELOPER'],projectIds:['p1']};
  const g=createSqliteReviewGateway({path,authenticate:x=>x,authorizeBaseline:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,authorizationId:'baseline'}),authorizeHandoff:({principal,subjectHash,subject})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'handoff',ownerRole:'DATA_DEVELOPER',...(subject.component.id==='assigned'?{recipient:{tenantId:'a',projectId:subject.projectId,actorId:'dev-1',role:'DATA_DEVELOPER'}}:{})})});
  try{
+  const empty={status:'available',items:[],hasMore:false,eligibleRoles:['DATA_DEVELOPER']};
+  assert.deepEqual(await g.listProfessionalWork(recipient),{status:'unavailable'});
+  assert.deepEqual(await g.listProfessionalWork(recipient,true),empty);
+  for(const p of [{...recipient,roles:['BUSINESS']},{...recipient,roles:['DATA_BP']},{...recipient,roles:['DATA_BP','DATA_DEVELOPER']},{...recipient,projectIds:[]}]){
+   assert.deepEqual(await g.listProfessionalWork(p,true),{status:'unavailable'});
+  }
   for(const [demandId,projectId] of [['assigned-demand','p1'],['other-project','p2']]){
    const cmd=s=>({demandId,commandId:demandId+s,idempotencyKey:demandId+s});
    await g.submitDemand(business,{...cmd('submit'),projectId,title:'Order delivery',intake:{message:'Order duty',sourceRefs:[],attachments:[]}});
@@ -267,6 +273,10 @@ test('component work is visible only to the exact authorized recipient and curre
   const frame=await g.listProfessionalWork(recipient);
   assert.equal(frame.status,'available');
   assert.equal(frame.items.length,1);
+  assert.deepEqual(await g.listProfessionalWork(recipient,true),frame);
+  for(const p of [{...recipient,actorId:'dev-2'},{...recipient,tenantId:'b'},{...recipient,projectIds:['p3']}]){
+   assert.deepEqual(await g.listProfessionalWork(p,true),empty);
+  }
   const item=frame.items[0];
   assert.deepEqual([item.projectId,item.demandId,item.componentId,item.ownerRole,item.state],['p1','assigned-demand','assigned','DATA_DEVELOPER','HANDED_OFF']);
   assert.equal(item.specificationJson,JSON.stringify({name:'assigned'}));

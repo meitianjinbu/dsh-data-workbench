@@ -78,6 +78,33 @@ describe('trusted native Host gateway composition',()=>{
   expect(lease.signal.aborted).toBe(true);expect(close).toHaveBeenCalledTimes(1)
   expect(await exposed.listAssignedWork?.(lease.context,lease.signal)).toEqual({status:'unavailable'})
  })
+ it('validates role-only empty observation against the current trusted principal without invoking platform grants',async()=>{
+  let exposed:DataOSRemoteAuthority|undefined,dispose:(()=>void|Promise<void>)|undefined
+  const ctx={effect(activate:()=>()=>void|Promise<void>){dispose=activate()},provide(name:string,value:unknown){if(name==='dataosAuthority')exposed=value as DataOSRemoteAuthority}} as unknown as Context
+  const denied=async()=>{throw Error('FORBIDDEN')}
+  const empty={status:'available' as const,items:[] as [],hasMore:false as const,eligibleRoles:['DATA_DEVELOPER' as const]}
+  const list=vi.fn<NonNullable<HostReviewGateway['listProfessionalWork']>>(async()=>empty)
+  const policy=vi.fn(()=>[])
+  const gateway:HostReviewGateway={resolveDemandProductPort:denied,loadDemandState:denied,getDemand:denied,getAgreementBaseline:denied,getComponentState:denied,listConsumptionVerifications:denied,listContractChangeCandidates:denied,getContractChangeCandidate:denied,saveContractChangeCandidate:denied,listAssignedWork:denied,listProfessionalWork:list,close:()=>{}}
+  const authority=installDataOSAuthorityWithGateway(ctx,{createGateway:()=>gateway,resolveProfessionalPlatforms:policy})
+  if(!exposed||!dispose)throw Error('missing composition')
+  const peer={signal:new AbortController().signal}
+  expect(await exposed.listProfessionalWork?.({},peer.signal)).toEqual({status:'unavailable'})
+  expect(list).not.toHaveBeenCalled()
+  for(const roles of [['BUSINESS'],['DATA_BP','DATA_DEVELOPER'],['BI_OWNER'],['DATA_DEVELOPER']] as const){
+   authority.bind(peer,{tenantId:'t',actorId:'professional',roles:[...roles],projectIds:['p']},Date.now()+60_000)
+   const lease=authority.lease(peer)!
+   expect(await exposed.listProfessionalWork?.(lease.context,lease.signal)).toEqual(roles.length===1&&roles[0]==='DATA_DEVELOPER'?empty:{status:'unavailable'})
+   expect(list).toHaveBeenLastCalledWith(lease.context,true)
+  }
+  const revoke=authority.bind(peer,{tenantId:'t',actorId:'professional',roles:['DATA_DEVELOPER'],projectIds:[]},Date.now()+60_000)
+  const lease=authority.lease(peer)!
+  expect(await exposed.listProfessionalWork?.(lease.context,lease.signal)).toEqual({status:'unavailable'})
+  revoke()
+  expect(await exposed.listProfessionalWork?.(lease.context,lease.signal)).toEqual({status:'unavailable'})
+  expect(policy).not.toHaveBeenCalled()
+  await dispose()
+ })
  it('fails before allocating a gateway for invalid editor origin and propagates factory failure',()=>{
   const create=vi.fn(()=>{throw Error('STORE_UNAVAILABLE')})
   const ctx={} as Context

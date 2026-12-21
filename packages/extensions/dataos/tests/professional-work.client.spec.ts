@@ -31,3 +31,9 @@ it('limits native platform entries to trusted developer and operations responsib
   expect(decodeProfessionalWork({...frame,items:[{...item,ownerRole}]})).toMatchObject({items:[{...item,ownerRole}]})
  }
 })
+
+it('accepts only a bounded role-only empty observation, never an implicit assignment',()=>{
+ const empty={status:'available',items:[],hasMore:false,eligibleRoles:['DATA_DEVELOPER','DATA_OPS']}
+ expect(decodeProfessionalWork(empty)).toEqual(empty)
+ for(const next of [{...empty,eligibleRoles:[]},{...empty,eligibleRoles:['BUSINESS']},{...empty,eligibleRoles:['DATA_BP']},{...empty,eligibleRoles:['DATA_OPS','DATA_OPS']},{...empty,hasMore:true},{...empty,items:[item]},{...empty,projectIds:['p1']}])expect(decodeProfessionalWork(next)).toBeUndefined()
+})

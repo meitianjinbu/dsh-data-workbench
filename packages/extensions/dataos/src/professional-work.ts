@@ -1,4 +1,4 @@
-import type {ProfessionalWorkItem,ProfessionalWorkFrame,ProfessionalPlatformTarget} from './types.ts'
+import type {ProfessionalWorkItem,ProfessionalWorkFrame,ProfessionalPlatformTarget,ProfessionalInboxRole} from './types.ts'
 const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 const text=(v:unknown,max=512):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=max
 const hash=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)
@@ -13,6 +13,9 @@ export function professionalWorkKey(item:Pick<ProfessionalWorkItem,'projectId'|'
  * This is a presentation boundary; the Host still must independently grant each target. */
 export function canUseProfessionalPlatformRole(role:string):boolean{
  return role==='DATA_DEVELOPER'||role==='DATA_OPS'
+}
+export function isProfessionalInboxRole(role:unknown):role is ProfessionalInboxRole{
+ return role==='BI_OWNER'||role==='DATA_DEVELOPER'||role==='DATA_OPS'||role==='DATA_OWNER'
 }
 export function professionalInputTitle(role:string):string{
  return role==='DATA_OPS'?'运维输入':role==='DATA_DEVELOPER'?'研发输入':'交付输入'
@@ -47,6 +50,8 @@ function decodeItem(v:unknown,allowPlatformTargets:boolean):ProfessionalWorkItem
 export function decodeProfessionalWork(v:unknown,allowPlatformTargets=true):ProfessionalWorkFrame|undefined{
  if(!object(v))return
  if(v.status==='unavailable'&&Object.keys(v).length===1)return {status:'unavailable'}
+ if(v.status==='available'&&Object.keys(v).length===4&&Array.isArray(v.items)&&!v.items.length&&v.hasMore===false&&Array.isArray(v.eligibleRoles)&&v.eligibleRoles.length>0&&v.eligibleRoles.length<=4&&new Set(v.eligibleRoles).size===v.eligibleRoles.length&&v.eligibleRoles.every(isProfessionalInboxRole))
+  return {status:'available',items:[],hasMore:false,eligibleRoles:v.eligibleRoles}
  if(v.status!=='available'||Object.keys(v).length!==3||!Array.isArray(v.items)||!v.items.length||v.items.length>50||typeof v.hasMore!=='boolean')return
  const items:ProfessionalWorkItem[]=[]
  const keys=new Set<string>()

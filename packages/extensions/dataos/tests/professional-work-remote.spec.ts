@@ -96,3 +96,20 @@ it('observes the first business question from an authorized empty inbox and stop
   expect(read).toHaveBeenCalledTimes(3)
  }finally{caller.abort();await next;await iterator.return?.()}
 })
+
+it('observes an eligible empty professional inbox until the first real component arrives',async()=>{
+ clock.wait.mockReset().mockResolvedValue(undefined)
+ const empty:ProfessionalWorkFrame={status:'available',items:[],hasMore:false,eligibleRoles:['DATA_DEVELOPER']}
+ const read=vi.fn(async():Promise<ProfessionalWorkFrame>=>original).mockResolvedValueOnce(empty).mockResolvedValueOnce({...empty})
+ const {iterator,caller,lease}=start(read)
+ let next:Promise<IteratorResult<ProfessionalWorkFrame>>|undefined
+ try{
+  expect((await iterator.next()).value).toEqual(empty)
+  next=iterator.next()
+  await vi.waitFor(()=>expect(read).toHaveBeenCalledTimes(3),{timeout:500})
+  expect((await next).value).toEqual(original)
+  lease.abort()
+  expect((await iterator.next()).value).toEqual({status:'unavailable'})
+  expect((await iterator.next()).done).toBe(true)
+ }finally{caller.abort();await next;await iterator.return?.()}
+})

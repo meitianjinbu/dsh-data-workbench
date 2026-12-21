@@ -64,7 +64,8 @@ export interface ProfessionalWorkItem {
  specificationJson:string;developmentInputJson:string|null;dependencyIds:string[];authorized:false
  platformTargets?:ProfessionalPlatformTarget[]
 }
-export type ProfessionalWorkFrame={status:'available';items:ProfessionalWorkItem[];hasMore:boolean}|{status:'unavailable'}
+export type ProfessionalInboxRole='BI_OWNER'|'DATA_DEVELOPER'|'DATA_OPS'|'DATA_OWNER'
+export type ProfessionalWorkFrame={status:'available';items:ProfessionalWorkItem[];hasMore:boolean;eligibleRoles?:never}|{status:'available';items:[];hasMore:false;eligibleRoles:ProfessionalInboxRole[]}|{status:'unavailable'}
 export interface ProfessionalWorkRequest {scope:'professional'}
 
 /** Host composition only; credentials never cross the wire. */
