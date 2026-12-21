@@ -9,9 +9,9 @@ import { nativeDocumentHash } from './native-contracts.mjs'
 import { readAnalysisFrame, type ExecutionReader } from './dataos-analysis-reader.ts'
 import { readPortFrame, readPortBaselineFrame } from './dataos-port-reader.ts'
 import DataOSRemote from './dataos-remote.ts'
-import {decodeProfessionalWork,decodeProfessionalPlatformTargets,canUseProfessionalPlatformRole,decodeProfessionalFocus,decodeProfessionalReviewState,decodeProfessionalReviewRequest,decodeProfessionalReviewResult} from '../../../packages/extensions/dataos/src/professional-work.ts'
+import {decodeProfessionalWork,decodeProfessionalPlatformTargets,canUseProfessionalPlatformRole,decodeProfessionalFocus,decodeProfessionalReviewState,decodeProfessionalReviewRequest,decodeProfessionalReviewStopRequest,decodeProfessionalReviewResult} from '../../../packages/extensions/dataos/src/professional-work.ts'
 import {decodeBusinessQuestions,decodeBusinessAnswerRequest,decodeBusinessAnswer} from '../../../packages/extensions/dataos/src/business-questions.ts'
-import type {CandidateListResult,ProfessionalWorkFrame,ProfessionalWorkItem,WorkListFrame,BusinessQuestionFrame,BusinessAnswerResult,ProfessionalReviewRequest,ProfessionalReviewResult} from '../../../packages/extensions/dataos/src/types.ts'
+import type {CandidateListResult,ProfessionalWorkFrame,ProfessionalWorkItem,WorkListFrame,BusinessQuestionFrame,BusinessAnswerResult,ProfessionalReviewRequest,ProfessionalReviewStopRequest,ProfessionalReviewResult} from '../../../packages/extensions/dataos/src/types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { dataosHostAuthority: DataOSAuthority }
@@ -30,6 +30,7 @@ export const inject = ['typert']
 export interface ProfessionalReviewBridge {
  read(principal:AnalysisPrincipal,item:ProfessionalWorkItem):unknown
  delegate(context:object,request:ProfessionalReviewRequest,signal:AbortSignal):Promise<ProfessionalReviewResult>
+ stop(context:object,request:ProfessionalReviewStopRequest,signal:AbortSignal):Promise<ProfessionalReviewResult>
 }
 export type ProfessionalFocusReader=(principal:AnalysisPrincipal,item:ProfessionalWorkItem)=>unknown
 export type ProfessionalPlatformPolicy=(input:{principal:AnalysisPrincipal;component:Pick<ProfessionalWorkItem,'projectId'|'demandId'|'componentId'|'subjectHash'|'agreementHash'|'ownerRole'|'state'>})=>unknown
@@ -172,6 +173,19 @@ export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(c
         if(!authority.principalForContext(context))return unavailable
         return decodeProfessionalReviewResult(value,request.requestId)??unavailable
       }catch{return unavailable}
+    },
+    stopProfessionalReview:async(context,input,signal):Promise<ProfessionalReviewResult>=>{
+      const unavailable:ProfessionalReviewResult={status:'unavailable',authorized:false}
+      try{
+        signal.throwIfAborted()
+        const request=decodeProfessionalReviewStopRequest(input)
+        const principal=authority.principalForContext(context)
+        if(!request||!composition.professionalReview||!principal?.roles.includes(request.reference.ownerRole)||!principal.projectIds?.includes(request.reference.projectId))return unavailable
+        const value=await composition.professionalReview.stop(context,request,signal)
+        signal.throwIfAborted()
+        if(!authority.principalForContext(context))return unavailable
+        return decodeProfessionalReviewResult(value,request.requestId)??unavailable
+      }catch(error){return unavailable}
     },
     listAssignedWork:async(context,signal,selector):Promise<WorkListFrame>=>{
       try{

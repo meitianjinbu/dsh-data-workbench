@@ -151,6 +151,7 @@ try {
     const reference=professionalReference(metric!)
     if(!reference)throw Error('Missing current professional reference')
     const readHost=()=>ctx.dataosAuthority.listProfessionalWork!(u.context,u.signal)
+    const reviewStart=agent.session.seq
     const request={reference,requestId:'professional-fixture-delegation',question:'查看当前订单研发交接，建议定位到需核查的契约义务。'}
     const beforeDelegation=await readHost()
     if(beforeDelegation.status!=='available'||beforeDelegation.items.find(item=>item.componentId==='order_metric')?.review?.status!=='READY'||beforeDelegation.items.find(item=>item.componentId==='order_event_completeness')?.review)throw Error('Wrong delegation eligibility')
@@ -173,6 +174,9 @@ try {
      if(accepted.status!=='accepted'||repeated.status!=='accepted')throw Error('Authorized delegation rejected')
      await agent.whenIdle()
     }finally{dispose()}
+    const journal=await agent.session.readEvents(reviewStart)
+    const auditLinked=journal.some(event=>event.type==='user/message'&&event.data.content.some(block=>block.type==='text'&&block.text.includes(request.requestId)&&block.text.includes(request.reference.subjectHash)&&block.text.includes(request.question)))&&journal.filter(event=>event.type==='turn/end'&&event.data.reason.kind==='completed').length===1
+    if(!auditLinked)throw Error('Delegated native Session is missing exact review identity or completed turn')
     const focus=JSON.parse(output)
     if(focus.target!=='input'||focus.obligationId!=='order-lag-obligation'||focus.reference.componentId!=='order_metric'||focus.authorized!==false)throw Error('Native focus receipt mismatch')
     let advised=await readHost()
@@ -188,6 +192,7 @@ try {
     if(!bpDenied||!reassignmentDenied)throw Error('Dedicated Agent context was reused')
     // Rebinding the same exact assignment after a native turn is permitted.
     await runtime.bindProfessionalAgent(agent,agentPeer,scope)
+    if((await delegate(u.context,request,u.signal)).status!=='unavailable')throw Error('Rebound Agent accepted a previously submitted review ID')
     const replay=(await ctx.tools.execute({agent,signal:new AbortController().signal,calls:[{type:'tool-call',id:brandString<ToolCallId>('professional-fixture-withdraw'),name:focusName,arguments:JSON.stringify({referenceJson:JSON.stringify(focus.reference),target:'input',obligationId:'order-lag-obligation'})}]})).results[0]?.result
     if(replay?.isError!==false)throw Error('Same-scope advisory did not recover')
     const reattached=await readHost()
@@ -197,7 +202,7 @@ try {
     const withdrawn=!names().includes(readName)&&!names().includes(focusName)&&after.status==='available'&&after.items.every(item=>!item.focusSuggestion)
     if(!withdrawn||nativeDocumentHash(after)!==nativeDocumentHash(before))throw Error('Revocation changed durable handoff')
     await runtime.releaseAgent(agent)
-    process.stdout.write('WORKBENCH_PROFESSIONAL_AGENT '+JSON.stringify({calls,focus,sessionId:agent.id,usage:{inputTokens},delegated:true,absentBefore,scopedCatalog,bpDenied,reassignmentDenied,withdrawn,unchanged:true})+'\n')
+    process.stdout.write('WORKBENCH_PROFESSIONAL_AGENT '+JSON.stringify({calls,focus,sessionId:agent.id,usage:{inputTokens},delegated:true,auditLinked,absentBefore,scopedCatalog,bpDenied,reassignmentDenied,withdrawn,unchanged:true})+'\n')
   }else if(phase==='scoped-cold-prepare'||phase==='scoped-cold-answer'||phase==='scoped-cold-restore'||phase==='scoped-cold-replay'){
     const path=process.env.WORKBENCH_SCOPED_DB,readyPath=process.env.WORKBENCH_COLLAB_READY
     if(!path||!readyPath)throw Error('Missing cold restore fixture paths')

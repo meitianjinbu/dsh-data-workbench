@@ -14,13 +14,13 @@ import {attentionPresentation,executionAttention,resumableExecutionRows} from '.
 import type {AssignedWork} from '../types.ts'
 import type {WorkbenchNavigation} from './workbench-navigation.ts'
 import type {RenderProjectContracts} from './DemandAnalysisPanel.tsx'
-import type {SubmitProfessionalReview} from './ProfessionalDelegation.tsx'
+import type {SubmitProfessionalReview,StopProfessionalReview} from './ProfessionalDelegation.tsx'
 import {ProfessionalWork,useProfessionalWork} from './ProfessionalWork.tsx'
 import type {OpenPlatformPage} from './PlatformPage.tsx'
 import css from './Workbench.module.css'
 
-export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,followAssignedWork,observeAssignedWork=followAssignedWork,followAnalysis,followDemandAnalysis,followBusinessQuestions,followProfessionalWork,submitBusinessAnswer,submitProfessionalReview,view='home',navigation,closeFocus,openInvestigation,renderContracts,openPlatform,enterImmersive}:PropsRuntime<'main'>&{
- openSession:Context['uiWorkspace']['openSession'];followAssignedWork:FollowAssignedWork;observeAssignedWork?:FollowAssignedWork;followAnalysis:FollowSessionWork;followDemandAnalysis?:FollowDemandAnalysis;followBusinessQuestions:BusinessQuestionFollower;followProfessionalWork:ProfessionalWorkFollower;submitBusinessAnswer:SubmitBusinessAnswer;submitProfessionalReview?:SubmitProfessionalReview;view?:'home'|'projects'|'focus';navigation:WorkbenchNavigation;closeFocus?:()=>void;openInvestigation?:(work:AssignedWork)=>void;renderContracts?:RenderProjectContracts;openPlatform?:OpenPlatformPage;enterImmersive?:()=>void|(()=>void)
+export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,followAssignedWork,observeAssignedWork=followAssignedWork,followAnalysis,followDemandAnalysis,followBusinessQuestions,followProfessionalWork,submitBusinessAnswer,submitProfessionalReview,stopProfessionalReview,view='home',navigation,closeFocus,openInvestigation,renderContracts,openPlatform,enterImmersive}:PropsRuntime<'main'>&{
+ openSession:Context['uiWorkspace']['openSession'];followAssignedWork:FollowAssignedWork;observeAssignedWork?:FollowAssignedWork;followAnalysis:FollowSessionWork;followDemandAnalysis?:FollowDemandAnalysis;followBusinessQuestions:BusinessQuestionFollower;followProfessionalWork:ProfessionalWorkFollower;submitBusinessAnswer:SubmitBusinessAnswer;submitProfessionalReview?:SubmitProfessionalReview;stopProfessionalReview?:StopProfessionalReview;view?:'home'|'projects'|'focus';navigation:WorkbenchNavigation;closeFocus?:()=>void;openInvestigation?:(work:AssignedWork)=>void;renderContracts?:RenderProjectContracts;openPlatform?:OpenPlatformPage;enterImmersive?:()=>void|(()=>void)
 }){
  const intent=useSyncExternalStore(navigation.subscribe,navigation.getSnapshot,navigation.getSnapshot)
  const focusTarget=view==='focus'?intent.focus?.target:undefined
@@ -48,7 +48,7 @@ export function MyWork({useSessions,useWorkspaces,useSessionStatus,openSession,f
    {!immersive&&!professionalVisible&&<div className={css.workHeader}><h1 className={css.heading}>{heading}</h1></div>}
    {!inbox.seen&&inbox.state.status==='loading'?<div className={css.panel}><p role="status">正在确认工作权限…</p><Button variant="outline" onClick={inbox.refresh}>重新读取</Button></div>:
     business?<div className={css.panel}><BusinessQuestionPanel inbox={inbox} submit={submitBusinessAnswer}/></div>:
-    professionalVisible?<ProfessionalWork work={professional} onImmersiveChange={setProfessionalFocus} {...(submitProfessionalReview?{submitReview:submitProfessionalReview}:{})} {...(openPlatform?{openPlatform}:{})}/>:
+    professionalVisible?<ProfessionalWork work={professional} onImmersiveChange={setProfessionalFocus} {...(submitProfessionalReview?{submitReview:submitProfessionalReview}:{})} {...(stopProfessionalReview?{stopReview:stopProfessionalReview}:{})} {...(openPlatform?{openPlatform}:{})}/>:
     view==='focus'&&!focusTarget?<div className={css.panel}><p role="status">未选择授权需求。</p><Button onClick={closeFocus}>返回工作清单</Button></div>:
     <AssignedWorkPanel {...(renderContracts?{renderContracts}:{})} key={view+':'+intent.revision} view={view==='projects'?'projects':'home'} {...(focusTarget===undefined?{}:{focusTarget})} {...(closeFocus===undefined?{}:{onCloseFocus:closeFocus})} {...(openInvestigation===undefined?{}:{onOpenInvestigation:openInvestigation})} {...(initialProject===undefined?{}:{initialProject})} follow={selectedFollow} observe={view==='focus'?selectedFollow:observeAssignedWork} followAnalysis={followAnalysis} {...(followDemandAnalysis?{followDemandAnalysis}:{})} attentionOrder={ready?rows.map(row=>row.id):[]} sessionAvailable={id=>ready&&resumable.some(row=>row.id===id)} attention={id=>{const row=rows.find(row=>row.id===id);return ready&&row?attentionPresentation(row.id,row.attention,statuses.get(row.id)):undefined}} openSession={id=>{const row=resumable.find(row=>row.id===id);if(ready&&row)openSession(row.id)}}/>}
   </div>

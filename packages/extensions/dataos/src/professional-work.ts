@@ -1,4 +1,4 @@
-import type {ProfessionalWorkItem,ProfessionalWorkFrame,ProfessionalPlatformTarget,ProfessionalInboxRole,ProfessionalHandoffScope,ProfessionalContextReference,ProfessionalFocusSuggestion,ProfessionalReviewRequest,ProfessionalReviewResult,ProfessionalReviewState} from './types.ts'
+import type {ProfessionalWorkItem,ProfessionalWorkFrame,ProfessionalPlatformTarget,ProfessionalInboxRole,ProfessionalHandoffScope,ProfessionalContextReference,ProfessionalFocusSuggestion,ProfessionalReviewRequest,ProfessionalReviewStopRequest,ProfessionalReviewResult,ProfessionalReviewState} from './types.ts'
 import {decodeBoundDevelopmentInput} from './professional-input.ts'
 const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 const text=(v:unknown,max=512):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=max
@@ -52,6 +52,11 @@ export function decodeProfessionalReviewRequest(v:unknown):ProfessionalReviewReq
  const reference=decodeProfessionalReference(v.reference)
  if(reference)return {reference,requestId:v.requestId,question:v.question.trim()}
 }
+export function decodeProfessionalReviewStopRequest(v:unknown):ProfessionalReviewStopRequest|undefined{
+ if(!object(v)||Object.keys(v).length!==2||!reviewId(v.requestId))return
+ const reference=decodeProfessionalReference(v.reference)
+ if(reference)return {reference,requestId:v.requestId}
+}
 export function decodeProfessionalReviewResult(v:unknown,requestId:string):ProfessionalReviewResult|undefined{
  if(!object(v)||v.authorized!==false)return
  if(v.status==='accepted'&&Object.keys(v).length===3&&v.requestId===requestId&&reviewId(v.requestId))return {status:'accepted',requestId:v.requestId,authorized:false}
@@ -62,7 +67,7 @@ export function decodeProfessionalReviewState(v:unknown,item:ProfessionalWorkIte
  const reference=decodeProfessionalReference(v.reference)
  if(!reference||!matchesProfessionalReference(item,reference))return
  if(v.status==='READY'&&Object.keys(v).length===3)return {reference,status:'READY',authorized:false}
- if((v.status==='RUNNING'||v.status==='ADVISED'||v.status==='NO_ADVICE')&&Object.keys(v).length===4&&reviewId(v.requestId))return {reference,status:v.status,requestId:v.requestId,authorized:false}
+ if((v.status==='RUNNING'||v.status==='STOPPING'||v.status==='STOPPED'||v.status==='ADVISED'||v.status==='NO_ADVICE')&&Object.keys(v).length===4&&reviewId(v.requestId))return {reference,status:v.status,requestId:v.requestId,authorized:false}
 }
 /** An advisory can point only at an existing internal review tool and the exact
  * currently observed version. No platform target, script or mutation is accepted. */

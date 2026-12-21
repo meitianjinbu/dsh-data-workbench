@@ -40,7 +40,8 @@ export async function installDataOSRuntime(ctx:Context,options:DataOSRuntimeOpti
  let professional:ReturnType<typeof createScopedProfessionalAgent<SqliteReviewGateway>>|undefined
  const authority=installDataOSAuthority(ctx,options.host,{inspect:async(context,work,signal)=>executionReader?executionReader.inspect(context,work,signal):'unavailable'},options.enableProfessionalAgents===true?(principal,item)=>professional?.lookup(principal,item):undefined,options.enableProfessionalDelegation===true?{
   read:(principal,item)=>professional?.reviewState(principal,item),
-  delegate:async(context,request,signal)=>professional?professional.delegate(context,request,signal):{status:'unavailable',authorized:false}
+  delegate:async(context,request,signal)=>professional?professional.delegate(context,request,signal):{status:'unavailable',authorized:false},
+  stop:async(context,request,signal)=>professional?professional.stop(context,request,signal):{status:'unavailable',authorized:false}
  }:undefined)
  const execution=await installDataOSScopedExecution(ctx,authority,options.connector)
  executionReader=execution

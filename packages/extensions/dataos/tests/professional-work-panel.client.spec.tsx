@@ -341,3 +341,25 @@ it('delegates a natural-language review from the current component and waits for
  ui.rerender(<ProfessionalWork work={work(frame(item))} submitReview={submitReview}/>)
  expect(ui.queryByRole('region',{name:'AI 委托'})).toBeNull()
 })
+
+it('stops an exact delegated review without treating the receipt as stopped or exposing intermediate advice',async()=>{
+ const reference=professionalReference(item)!,requestId='active-review'
+ const frame=(status:import('../src/types.ts').ProfessionalReviewState['status'],focus=professionalFocus(item,reference,'evidence')!):ProfessionalWorkFrame=>({status:'available',items:[{...item,focusSuggestion:focus,review:{reference,status,requestId,authorized:false}}],hasMore:false})
+ const stopped:import('../src/types.ts').ProfessionalReviewStopRequest[]=[]
+ const submitReview:import('../src/client/ProfessionalDelegation.tsx').SubmitProfessionalReview=async()=>({status:'unavailable',authorized:false})
+ const stopReview:import('../src/client/ProfessionalDelegation.tsx').StopProfessionalReview=async request=>{stopped.push(request);return {status:'accepted',requestId:request.requestId,authorized:false}}
+ const ui=render(<ProfessionalWork work={work(frame('RUNNING'))} submitReview={submitReview} stopReview={stopReview}/>)
+ fireEvent.click(ui.getByRole('button',{name:/orders/}))
+ expect(ui.queryByRole('button',{name:'AI 建议：查看交接证据'})).toBeNull()
+ fireEvent.click(ui.getByRole('button',{name:'停止核查'}))
+ await waitFor(()=>expect(stopped).toEqual([{reference,requestId}]))
+ await waitFor(()=>expect(ui.getByText('已请求停止，等待核查结束。')).toBeTruthy())
+ expect(ui.queryByText('核查已停止')).toBeNull()
+ ui.rerender(<ProfessionalWork work={work(frame('STOPPING'))} submitReview={submitReview} stopReview={stopReview}/>)
+ expect(ui.getByText('正在停止核查')).toBeTruthy()
+ expect((ui.getByRole('button',{name:'委托 AI 核查'}) as HTMLButtonElement).disabled).toBe(true)
+ ui.rerender(<ProfessionalWork work={work(frame('STOPPED'))} submitReview={submitReview} stopReview={stopReview}/>)
+ expect(ui.getByText('核查已停止')).toBeTruthy()
+ expect((ui.getByRole('button',{name:'委托 AI 核查'}) as HTMLButtonElement).disabled).toBe(false)
+ expect(ui.queryByRole('button',{name:'AI 建议：查看交接证据'})).toBeNull()
+})

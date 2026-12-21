@@ -140,3 +140,23 @@ it('authorizes only a typed professional delegation via the current invocation l
  expect(await invoke(request)).toEqual(unavailable)
  expect(delegate).toHaveBeenCalledTimes(3)
 })
+
+it('accepts only the exact stop request over the current invocation lease and suppresses revoked replies',async()=>{
+ const {professionalReference}=await import('../src/professional-work.ts')
+ const request={reference:professionalReference(item)!,requestId:'review-1'}
+ const caller=new AbortController(),lease=new AbortController(),lifetime=new AbortController(),context={}
+ const unavailable={status:'unavailable',authorized:false},accepted={status:'accepted',authorized:false,requestId:request.requestId}
+ const stop=vi.fn(async()=>accepted)
+ const receiver={lifetime,ctx:{invocation:{peer:{signal:caller.signal}},dataosAuthority:{lease:()=>({context,signal:lease.signal}),stopProfessionalReview:stop}}}
+ const invoke=(value:unknown)=>Reflect.apply(DataOSRemote.prototype.stopProfessionalReview,receiver,[value,caller.signal])
+ expect(await invoke({...request,sessionId:'foreign'})).toEqual(unavailable)
+ expect(stop).not.toHaveBeenCalled()
+ expect(await invoke(request)).toEqual(accepted)
+ expect(stop).toHaveBeenCalledWith(context,request,expect.any(AbortSignal))
+ let complete!:(value:typeof accepted)=>void
+ stop.mockImplementationOnce(()=>new Promise(resolve=>{complete=resolve}))
+ const pending=invoke(request)
+ lease.abort()
+ complete(accepted)
+ expect(await pending).toEqual(unavailable)
+})
