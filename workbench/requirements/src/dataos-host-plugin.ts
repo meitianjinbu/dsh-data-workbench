@@ -9,9 +9,9 @@ import { nativeDocumentHash } from './native-contracts.mjs'
 import { readAnalysisFrame, type ExecutionReader } from './dataos-analysis-reader.ts'
 import { readPortFrame, readPortBaselineFrame } from './dataos-port-reader.ts'
 import DataOSRemote from './dataos-remote.ts'
-import {decodeProfessionalWork,decodeProfessionalPlatformTargets,canUseProfessionalPlatformRole,decodeProfessionalFocus} from '../../../packages/extensions/dataos/src/professional-work.ts'
+import {decodeProfessionalWork,decodeProfessionalPlatformTargets,canUseProfessionalPlatformRole,decodeProfessionalFocus,decodeProfessionalReviewState,decodeProfessionalReviewRequest,decodeProfessionalReviewResult} from '../../../packages/extensions/dataos/src/professional-work.ts'
 import {decodeBusinessQuestions,decodeBusinessAnswerRequest,decodeBusinessAnswer} from '../../../packages/extensions/dataos/src/business-questions.ts'
-import type {CandidateListResult,ProfessionalWorkFrame,ProfessionalWorkItem,WorkListFrame,BusinessQuestionFrame,BusinessAnswerResult} from '../../../packages/extensions/dataos/src/types.ts'
+import type {CandidateListResult,ProfessionalWorkFrame,ProfessionalWorkItem,WorkListFrame,BusinessQuestionFrame,BusinessAnswerResult,ProfessionalReviewRequest,ProfessionalReviewResult} from '../../../packages/extensions/dataos/src/types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { dataosHostAuthority: DataOSAuthority }
@@ -27,6 +27,10 @@ export const inject = ['typert']
 /** Platform policy is supplied by trusted deployment code, never by a wire caller.
  * Input is an authenticated principal and already-authorized immutable handoff.
  * An entry URL is not a platform credential, execution right or proof of SSO. */
+export interface ProfessionalReviewBridge {
+ read(principal:AnalysisPrincipal,item:ProfessionalWorkItem):unknown
+ delegate(context:object,request:ProfessionalReviewRequest,signal:AbortSignal):Promise<ProfessionalReviewResult>
+}
 export type ProfessionalFocusReader=(principal:AnalysisPrincipal,item:ProfessionalWorkItem)=>unknown
 export type ProfessionalPlatformPolicy=(input:{principal:AnalysisPrincipal;component:Pick<ProfessionalWorkItem,'projectId'|'demandId'|'componentId'|'subjectHash'|'agreementHash'|'ownerRole'|'state'>})=>unknown
 
@@ -37,7 +41,7 @@ export type HostOptions = Omit<GatewayOptions, 'authenticate'> & {
   readonly editorUrl?: string
   readonly resolveProfessionalPlatforms?:ProfessionalPlatformPolicy
 }
-export function installDataOSAuthority(ctx:Context,options:HostOptions,executionReader?:ExecutionReader,readProfessionalFocus?:ProfessionalFocusReader):DataOSAuthority<SqliteReviewGateway> {
+export function installDataOSAuthority(ctx:Context,options:HostOptions,executionReader?:ExecutionReader,readProfessionalFocus?:ProfessionalFocusReader,professionalReview?:ProfessionalReviewBridge):DataOSAuthority<SqliteReviewGateway> {
   if (!options || typeof options.authorizeProductMetadata !== 'function' || !options.path) {
     throw Error('DATAOS_HOST_POLICY_REQUIRED')
   }
@@ -47,6 +51,7 @@ export function installDataOSAuthority(ctx:Context,options:HostOptions,execution
     ...(resolveProfessionalPlatforms===undefined?{}:{resolveProfessionalPlatforms}),
     ...(executionReader?{executionReader}:{}),
     ...(readProfessionalFocus?{readProfessionalFocus}:{}),
+    ...(professionalReview?{professionalReview}:{}),
     createGateway(authenticate){return createSqliteReviewGateway({...gatewayOptions,authenticate})},
   })
 }
@@ -58,6 +63,7 @@ export interface HostGatewayComposition<G extends HostReviewGateway=HostReviewGa
  readonly editorUrl?: string
  readonly executionReader?:ExecutionReader
  readonly readProfessionalFocus?:ProfessionalFocusReader
+ readonly professionalReview?:ProfessionalReviewBridge
  readonly resolveProfessionalPlatforms?:ProfessionalPlatformPolicy
  createGateway(authenticate:(context:unknown)=>AnalysisPrincipal|null):G
 }
@@ -123,7 +129,7 @@ export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(c
           return frame
         }
         const policy=composition.resolveProfessionalPlatforms,focusReader=composition.readProfessionalFocus
-        if(!policy&&!focusReader)return frame
+        if(!policy&&!focusReader&&!composition.professionalReview)return frame
         // Independently fail closed for each Host decoration. The handoff itself
         // must remain available if an optional policy or advisory is denied.
         const items=frame.items.map(item=>{
@@ -141,12 +147,31 @@ export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(c
               if(focus)decorated={...decorated,focusSuggestion:focus}
             }catch{/* independently denied */}
           }
+          if(composition.professionalReview){
+            try{
+              const review=decodeProfessionalReviewState(composition.professionalReview.read(principal,item),item)
+              if(review)decorated={...decorated,review}
+            }catch{/* independently denied */}
+          }
           return decorated
         })
         signal.throwIfAborted()
         if(!authority.principalForContext(context))return {status:'unavailable'}
         return {...frame,items}
       }catch{return {status:'unavailable'}}
+    },
+    delegateProfessionalReview:async(context,input,signal):Promise<ProfessionalReviewResult>=>{
+      const unavailable:ProfessionalReviewResult={status:'unavailable',authorized:false}
+      try{
+        signal.throwIfAborted()
+        const request=decodeProfessionalReviewRequest(input)
+        const principal=authority.principalForContext(context)
+        if(!request||!composition.professionalReview||!principal?.roles.includes(request.reference.ownerRole)||!principal.projectIds?.includes(request.reference.projectId))return unavailable
+        const value=await composition.professionalReview.delegate(context,request,signal)
+        signal.throwIfAborted()
+        if(!authority.principalForContext(context))return unavailable
+        return decodeProfessionalReviewResult(value,request.requestId)??unavailable
+      }catch{return unavailable}
     },
     listAssignedWork:async(context,signal,selector):Promise<WorkListFrame>=>{
       try{

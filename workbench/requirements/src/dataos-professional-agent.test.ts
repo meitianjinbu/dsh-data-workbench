@@ -2,6 +2,7 @@ import {expect,it,vi} from 'vitest'
 import {defineTool} from '@deepseek-ai/dsh-tools'
 import {createDataOSAuthority} from './dataos-authority.ts'
 import {createScopedProfessionalAgent,registerNativeProfessionalTools} from './dataos-professional-agent.ts'
+import {professionalReference} from '../../../packages/extensions/dataos/src/professional-work.ts'
 import type {ProfessionalWorkFrame,ProfessionalWorkItem} from '../../../packages/extensions/dataos/src/types.ts'
 const principal={tenantId:'tenant',actorId:'recipient',roles:['DATA_DEVELOPER'],projectIds:['p']}
 const item:ProfessionalWorkItem={projectId:'p',demandId:'d',componentId:'c',title:'delivery',componentType:'METRIC',workScope:'DATA',action:'CREATE',ownerRole:'DATA_DEVELOPER',aggregateRevision:7,agreementHash:'a'.repeat(64),subjectHash:'b'.repeat(64),state:'HANDED_OFF',specificationJson:'{"type":"METRIC"}',developmentInputJson:null,dependencyIds:[],authorized:false}
@@ -139,4 +140,61 @@ it('native registration rejects used or busy sessions on first binding and rolls
  const remove=registerNativeProfessionalTools(used,definitions.slice(0,1),false)
  remove();remove()
  expect(disposed).toEqual(['first','first'])
+})
+
+it('delegates only to one live exact authorized Agent and coalesces a repeated request without reusing stale context',async()=>{
+ let frame:ProfessionalWorkFrame={status:'available',items:[item],hasMore:false}
+ const authority=createDataOSAuthority(auth=>({resolveDemandProductPort:async()=>null,readProfessionalWork:async(context:unknown)=>auth(context)?frame:{status:'unavailable'} as const}))
+ const agentPeer={signal:new AbortController().signal},userPeer={signal:new AbortController().signal},wrongPeer={signal:new AbortController().signal},agent={session:{id:'dedicated'}}
+ for(const p of [agentPeer,userPeer])authority.bind(p,principal,Date.now()+60000)
+ authority.bind(wrongPeer,{...principal,actorId:'other-recipient'},Date.now()+60000)
+ const user=authority.lease(userPeer)!,wrong=authority.lease(wrongPeer)!
+ let finish=()=>{}
+ const pending=new Promise<void>(resolve=>{finish=resolve})
+ const dispatch=vi.fn(()=>pending)
+ const service=createScopedProfessionalAgent(authority,a=>a===agent,undefined,dispatch)
+ const reference=professionalReference(item)!
+ const request={reference,requestId:'review-1',question:'检查契约义务'}
+ try{
+  expect(await service.delegate(user.context,request,user.signal)).toEqual({status:'unavailable',authorized:false})
+  await service.bindAgent(agent,agentPeer,scope)
+  expect(await service.delegate(wrong.context,request,wrong.signal)).toEqual({status:'unavailable',authorized:false})
+  expect(await service.delegate(user.context,{...request,reference:{...reference,aggregateRevision:6}},user.signal)).toEqual({status:'unavailable',authorized:false})
+  expect(await service.delegate(user.context,request,user.signal)).toEqual({status:'accepted',requestId:'review-1',authorized:false})
+  expect(await service.delegate(user.context,request,user.signal)).toEqual({status:'accepted',requestId:'review-1',authorized:false})
+  expect(await service.delegate(user.context,{...request,requestId:'review-2'},user.signal)).toEqual({status:'busy',authorized:false})
+  expect(dispatch).toHaveBeenCalledTimes(1)
+  expect(service.reviewState(principal,item)).toMatchObject({status:'RUNNING',requestId:'review-1'})
+  const suggestion=await service.suggest({agent,signal:new AbortController().signal},reference,'evidence')
+  expect(suggestion.target).toBe('evidence')
+  finish()
+  await vi.waitFor(()=>expect(service.reviewState(principal,item)).toMatchObject({status:'ADVISED',requestId:'review-1'}))
+  const changed={...item,aggregateRevision:8}
+  frame={status:'available',items:[changed],hasMore:false}
+  expect(service.reviewState(principal,changed)).toMatchObject({status:'READY'})
+  expect(service.lookup(principal,changed)).toBeUndefined()
+  authority.invalidate()
+  expect(service.reviewState(principal,changed)).toBeUndefined()
+ }finally{finish();service.close();authority.close()}
+})
+
+it('restricts the dedicated native delegation to two tools and cancels the turn on grant withdrawal',async()=>{
+ const guard=vi.fn(),restrict=vi.fn(),followup=vi.fn(),cancel=vi.fn()
+ let idle!:()=>void
+ const agent={status:'idle',inbox:{nextTurn:[],nextStep:[]},ctx:{tools:{guard,restrict}},followup,cancel,whenIdle:()=>new Promise<void>(resolve=>{idle=resolve})}
+ const lifetime=new AbortController()
+ const {dispatchNativeProfessionalReview}=await import('./dataos-professional-agent.ts')
+ const request={reference:professionalReference(item)!,question:'Check metric evidence',requestId:'review-1'}
+ const pending=dispatchNativeProfessionalReview(agent,request,lifetime.signal)
+ expect(restrict).toHaveBeenCalledWith({allow:[]})
+ const check=guard.mock.calls[0]![0]
+ expect(check({agent,name:'professional_context_read'})).toBeUndefined()
+ expect(check({agent,name:'professional_focus_suggest'})).toBeUndefined()
+ expect(check({agent,name:'shell'})).toBeTruthy()
+ expect(check({agent:{},name:'professional_context_read'})).toBeTruthy()
+ expect(JSON.stringify(followup.mock.calls[0])).toContain(request.question)
+ lifetime.abort()
+ expect(cancel).toHaveBeenCalledWith({kind:'hook',reason:'DataOS professional review grant revoked'})
+ idle()
+ await expect(pending).rejects.toThrow()
 })

@@ -113,3 +113,30 @@ it('observes an eligible empty professional inbox until the first real component
   expect((await iterator.next()).done).toBe(true)
  }finally{caller.abort();await next;await iterator.return?.()}
 })
+
+it('authorizes only a typed professional delegation via the current invocation lease and drops late receipts',async()=>{
+ const {professionalReference}=await import('../src/professional-work.ts')
+ const request={reference:professionalReference(item)!,requestId:'review-1',question:'Review evidence'}
+ const caller=new AbortController(),lease=new AbortController(),lifetime=new AbortController(),context={}
+ const unavailable={status:'unavailable',authorized:false}
+ const accepted={status:'accepted',authorized:false,requestId:request.requestId}
+ const delegate=vi.fn(async()=>accepted)
+ const acquire=vi.fn(()=>({context,signal:lease.signal}))
+ const receiver={lifetime,ctx:{invocation:{peer:{signal:caller.signal}},dataosAuthority:{lease:acquire,delegateProfessionalReview:delegate}}}
+ const invoke=(value:unknown)=>Reflect.apply(DataOSRemote.prototype.delegateProfessionalReview,receiver,[value,caller.signal])
+ expect(await invoke({...request,agentId:'browser-selected'})).toEqual(unavailable)
+ expect(delegate).not.toHaveBeenCalled()
+ expect(await invoke(request)).toEqual(accepted)
+ expect(delegate).toHaveBeenCalledWith(context,request,expect.any(AbortSignal))
+ delegate.mockResolvedValueOnce({...accepted,requestId:'different'})
+ expect(await invoke(request)).toEqual(unavailable)
+ let complete!:(value:typeof accepted)=>void
+ delegate.mockImplementationOnce(()=>new Promise(resolve=>{complete=resolve}))
+ const pending=invoke(request)
+ lease.abort()
+ complete(accepted)
+ expect(await pending).toEqual(unavailable)
+ acquire.mockReturnValueOnce(undefined as never)
+ expect(await invoke(request)).toEqual(unavailable)
+ expect(delegate).toHaveBeenCalledTimes(3)
+})

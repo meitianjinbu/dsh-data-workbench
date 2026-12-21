@@ -15,7 +15,7 @@ import {readAnalysisFrame} from '../../../../../workbench/requirements/src/datao
 import {readPortFrame} from '../../../../../workbench/requirements/src/dataos-port-reader.ts'
 import {validatePortCandidate} from '../../../../../workbench/requirements/src/dataos-candidate.ts'
 import {orderFormalFixture} from '../../../../../workbench/requirements/tests/fixtures/order-formal.ts'
-import {professionalScope} from '../../../../../packages/extensions/dataos/src/professional-work.ts'
+import {professionalScope,professionalReference} from '../../../../../packages/extensions/dataos/src/professional-work.ts'
 import {nativeDocumentHash} from '../../../../../workbench/requirements/src/native-contracts.mjs'
 import type {PortRequest,SaveCandidateRequest} from '../../../../../packages/extensions/dataos/src/types.ts'
 const record=(value:unknown):value is Record<string,unknown>=>typeof value==='object'&&value!==null&&!Array.isArray(value)
@@ -111,7 +111,7 @@ try {
         if(componentId!=='order_metric'&&componentId!=='order_event_completeness')throw Error('Unexpected handoff')
         return {actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'professional-fixture-handoff',ownerRole:'DATA_DEVELOPER',recipient:{tenantId,projectId,actorId:developer.actorId,role:'DATA_DEVELOPER'},developmentContext:order.developmentContext(componentId)}
        }},
-      connector:{async search(){return []}},authorizeAgent:()=>{bpPolicyCalls++;return null},enableProfessionalAgents:true,
+      connector:{async search(){return []}},authorizeAgent:()=>{bpPolicyCalls++;return null},enableProfessionalAgents:true,enableProfessionalDelegation:true,
     }))
     const runtime=ctx.dataosRuntime,authority=runtime.authority,gateway=authority.gateway
     const peer=()=>({signal:new AbortController().signal})
@@ -148,15 +148,39 @@ try {
     await runtime.bindProfessionalAgent(agent,agentPeer,scope)
     const scopedCatalog=names().includes(readName)&&names().includes(focusName)&&!ctx.tools.get(readName)
     if(!scopedCatalog)throw Error('Professional tools not scoped')
-    const calls:string[]=[]
-    const turn=await runFixtureTurn(ctx,{task:'查看当前订单研发交接，建议定位到需核查的契约义务。只读，不执行。',onEvent(_id,event){
-      if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
-    }})
-    const focus=JSON.parse(turn.output)
-    if(turn.sessionId!==agent.id||focus.target!=='input'||focus.obligationId!=='order-lag-obligation'||focus.reference.componentId!=='order_metric'||focus.authorized!==false)throw Error('Native focus receipt mismatch')
+    const reference=professionalReference(metric!)
+    if(!reference)throw Error('Missing current professional reference')
     const readHost=()=>ctx.dataosAuthority.listProfessionalWork!(u.context,u.signal)
-    const advised=await readHost()
-    if(advised.status!=='available'||nativeDocumentHash(advised.items.find(item=>item.componentId==='order_metric')?.focusSuggestion)!==nativeDocumentHash(focus)||advised.items.find(item=>item.componentId==='order_event_completeness')?.focusSuggestion)throw Error('Host advisory escaped scope')
+    const request={reference,requestId:'professional-fixture-delegation',question:'查看当前订单研发交接，建议定位到需核查的契约义务。'}
+    const beforeDelegation=await readHost()
+    if(beforeDelegation.status!=='available'||beforeDelegation.items.find(item=>item.componentId==='order_metric')?.review?.status!=='READY'||beforeDelegation.items.find(item=>item.componentId==='order_event_completeness')?.review)throw Error('Wrong delegation eligibility')
+    const calls:string[]=[]
+    let output='',inputTokens=0
+    const dispose=ctx.on('session/event',(session,event)=>{
+      if(session!==agent?.session||event.type!=='assistant/message')return
+      for(const block of event.data.message.content){
+       if(block.type==='tool-call')calls.push(block.name)
+       else if(block.type==='text')output+=block.text
+      }
+      inputTokens+=event.data.usage?.inputTokens??0
+    })
+    const delegate=ctx.dataosAuthority.delegateProfessionalReview!
+    try{
+     const denied=await delegate(p.context,request,p.signal)
+     if(denied.status!=='unavailable')throw Error('BP peer accepted professional delegation')
+     const accepted=await delegate(u.context,request,u.signal)
+     const repeated=await delegate(u.context,request,u.signal)
+     if(accepted.status!=='accepted'||repeated.status!=='accepted')throw Error('Authorized delegation rejected')
+     await agent.whenIdle()
+    }finally{dispose()}
+    const focus=JSON.parse(output)
+    if(focus.target!=='input'||focus.obligationId!=='order-lag-obligation'||focus.reference.componentId!=='order_metric'||focus.authorized!==false)throw Error('Native focus receipt mismatch')
+    let advised=await readHost()
+    const settleDeadline=Date.now()+10000
+    while(advised.status==='available'&&advised.items.find(item=>item.componentId==='order_metric')?.review?.status==='RUNNING'&&Date.now()<settleDeadline){
+      await new Promise(resolve=>setTimeout(resolve,25));advised=await readHost()
+    }
+    if(advised.status!=='available'||advised.items.find(item=>item.componentId==='order_metric')?.review?.status!=='ADVISED'||nativeDocumentHash(advised.items.find(item=>item.componentId==='order_metric')?.focusSuggestion)!==nativeDocumentHash(focus)||advised.items.find(item=>item.componentId==='order_event_completeness')?.focusSuggestion)throw Error('Host advisory escaped scope or did not settle')
     const policyBefore=bpPolicyCalls
     const bpDenied=(await runtime.refreshAgent(agent)).status==='denied'&&bpPolicyCalls===policyBefore
     let reassignmentDenied=false
@@ -173,7 +197,7 @@ try {
     const withdrawn=!names().includes(readName)&&!names().includes(focusName)&&after.status==='available'&&after.items.every(item=>!item.focusSuggestion)
     if(!withdrawn||nativeDocumentHash(after)!==nativeDocumentHash(before))throw Error('Revocation changed durable handoff')
     await runtime.releaseAgent(agent)
-    process.stdout.write('WORKBENCH_PROFESSIONAL_AGENT '+JSON.stringify({calls,focus,sessionId:turn.sessionId,usage:turn.usage,absentBefore,scopedCatalog,bpDenied,reassignmentDenied,withdrawn,unchanged:true})+'\n')
+    process.stdout.write('WORKBENCH_PROFESSIONAL_AGENT '+JSON.stringify({calls,focus,sessionId:agent.id,usage:{inputTokens},delegated:true,absentBefore,scopedCatalog,bpDenied,reassignmentDenied,withdrawn,unchanged:true})+'\n')
   }else if(phase==='scoped-cold-prepare'||phase==='scoped-cold-answer'||phase==='scoped-cold-restore'||phase==='scoped-cold-replay'){
     const path=process.env.WORKBENCH_SCOPED_DB,readyPath=process.env.WORKBENCH_COLLAB_READY
     if(!path||!readyPath)throw Error('Missing cold restore fixture paths')

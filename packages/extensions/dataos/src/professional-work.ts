@@ -1,4 +1,4 @@
-import type {ProfessionalWorkItem,ProfessionalWorkFrame,ProfessionalPlatformTarget,ProfessionalInboxRole,ProfessionalHandoffScope,ProfessionalContextReference,ProfessionalFocusSuggestion} from './types.ts'
+import type {ProfessionalWorkItem,ProfessionalWorkFrame,ProfessionalPlatformTarget,ProfessionalInboxRole,ProfessionalHandoffScope,ProfessionalContextReference,ProfessionalFocusSuggestion,ProfessionalReviewRequest,ProfessionalReviewResult,ProfessionalReviewState} from './types.ts'
 import {decodeBoundDevelopmentInput} from './professional-input.ts'
 const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 const text=(v:unknown,max=512):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=max
@@ -43,6 +43,27 @@ export function decodeProfessionalReference(value:unknown):ProfessionalContextRe
  const scope=decodeProfessionalScope({projectId,demandId,componentId,agreementHash,subjectHash,ownerRole})
  if(scope)return {...scope,kind:'DataOSProfessionalReference',aggregateRevision:value.aggregateRevision as number,state:value.state,authorized:false}
 }
+export function matchesProfessionalReference(item:ProfessionalWorkItem,reference:ProfessionalContextReference):boolean{
+ return matchesProfessionalScope(item,reference)&&item.aggregateRevision===reference.aggregateRevision&&item.state===reference.state
+}
+const reviewId=(v:unknown):v is string=>text(v,128)&&/^[a-zA-Z0-9_-]+$/.test(v)
+export function decodeProfessionalReviewRequest(v:unknown):ProfessionalReviewRequest|undefined{
+ if(!object(v)||Object.keys(v).length!==3||!reviewId(v.requestId)||!text(v.question,1000))return
+ const reference=decodeProfessionalReference(v.reference)
+ if(reference)return {reference,requestId:v.requestId,question:v.question.trim()}
+}
+export function decodeProfessionalReviewResult(v:unknown,requestId:string):ProfessionalReviewResult|undefined{
+ if(!object(v)||v.authorized!==false)return
+ if(v.status==='accepted'&&Object.keys(v).length===3&&v.requestId===requestId&&reviewId(v.requestId))return {status:'accepted',requestId:v.requestId,authorized:false}
+ if((v.status==='busy'||v.status==='unavailable')&&Object.keys(v).length===2)return {status:v.status,authorized:false}
+}
+export function decodeProfessionalReviewState(v:unknown,item:ProfessionalWorkItem):ProfessionalReviewState|undefined{
+ if(!object(v)||v.authorized!==false)return
+ const reference=decodeProfessionalReference(v.reference)
+ if(!reference||!matchesProfessionalReference(item,reference))return
+ if(v.status==='READY'&&Object.keys(v).length===3)return {reference,status:'READY',authorized:false}
+ if((v.status==='RUNNING'||v.status==='ADVISED'||v.status==='NO_ADVICE')&&Object.keys(v).length===4&&reviewId(v.requestId))return {reference,status:v.status,requestId:v.requestId,authorized:false}
+}
 /** An advisory can point only at an existing internal review tool and the exact
  * currently observed version. No platform target, script or mutation is accepted. */
 export function professionalFocus(item:ProfessionalWorkItem,reference:unknown,target:unknown,obligationId?:unknown):ProfessionalFocusSuggestion|undefined{
@@ -77,7 +98,7 @@ export function decodeProfessionalPlatformTargets(v:unknown):ProfessionalPlatfor
  return targets
 }
 function decodeItem(v:unknown,allowPlatformTargets:boolean):ProfessionalWorkItem|undefined{
- if(!object(v)||Object.keys(v).length!==16+Number(Object.hasOwn(v,'platformTargets'))+Number(Object.hasOwn(v,'focusSuggestion'))||!text(v.projectId)||!text(v.demandId)||!text(v.title,4096)||
+ if(!object(v)||Object.keys(v).length!==16+Number(Object.hasOwn(v,'platformTargets'))+Number(Object.hasOwn(v,'focusSuggestion'))+Number(Object.hasOwn(v,'review'))||!text(v.projectId)||!text(v.demandId)||!text(v.title,4096)||
   !Number.isSafeInteger(v.aggregateRevision)||(v.aggregateRevision as number)<1||!hash(v.agreementHash)||!hash(v.subjectHash)||
   !text(v.componentId)||!text(v.componentType)||!text(v.workScope)||!text(v.action)||!text(v.ownerRole)||
   (v.state!=='HANDED_OFF'&&v.state!=='INVALIDATED'&&v.state!=='REHANDED_OFF')||
@@ -86,10 +107,18 @@ function decodeItem(v:unknown,allowPlatformTargets:boolean):ProfessionalWorkItem
  const platforms=Object.hasOwn(v,'platformTargets')?decodeProfessionalPlatformTargets(v.platformTargets):undefined
  if(Object.hasOwn(v,'platformTargets')&&(!allowPlatformTargets||!platforms||!canUseProfessionalPlatformRole(v.ownerRole)))return
  const item:ProfessionalWorkItem={projectId:v.projectId,demandId:v.demandId,title:v.title,aggregateRevision:v.aggregateRevision as number,agreementHash:v.agreementHash,subjectHash:v.subjectHash,componentId:v.componentId,componentType:v.componentType,workScope:v.workScope,action:v.action,ownerRole:v.ownerRole,state:v.state,specificationJson:v.specificationJson,developmentInputJson:v.developmentInputJson,dependencyIds:v.dependencyIds,authorized:false,...(platforms===undefined?{}:{platformTargets:platforms})}
- if(!Object.hasOwn(v,'focusSuggestion'))return item
  // Store projections must never invent Host decorations.
- const focus=allowPlatformTargets?decodeProfessionalFocus(v.focusSuggestion,item):undefined
- if(focus)return {...item,focusSuggestion:focus}
+ if(Object.hasOwn(v,'focusSuggestion')){
+  const focus=allowPlatformTargets?decodeProfessionalFocus(v.focusSuggestion,item):undefined
+  if(!focus)return
+  item.focusSuggestion=focus
+ }
+ if(Object.hasOwn(v,'review')){
+  const review=allowPlatformTargets?decodeProfessionalReviewState(v.review,item):undefined
+  if(!review)return
+  item.review=review
+ }
+ return item
 }
 /** Reject unexpected fields instead of forwarding trusted-policy recipient data. */
 export function decodeProfessionalWork(v:unknown,allowPlatformTargets=true):ProfessionalWorkFrame|undefined{

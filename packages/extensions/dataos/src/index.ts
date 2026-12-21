@@ -2,7 +2,8 @@
 import {setTimeout as delay} from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService, type TypertResource } from '@deepseek-ai/dsh-typert-protocol'
-import type { PortFrame, PortRequest, DataOSRemoteAuthority, CandidateRequest, CandidateResult, SaveCandidateRequest, SaveCandidateResult, CandidateRevisionResult, CandidateRecoveryRequest, CandidateRecoveryResult, CandidateListRequest, CandidateListResult, WorkListRequest, WorkListFrame, WorkSelector, BusinessQuestionListRequest, BusinessQuestionFrame, BusinessAnswerRequest, BusinessAnswerResult, ProfessionalWorkRequest, ProfessionalWorkFrame } from './types.ts'
+import type { PortFrame, PortRequest, DataOSRemoteAuthority, CandidateRequest, CandidateResult, SaveCandidateRequest, SaveCandidateResult, CandidateRevisionResult, CandidateRecoveryRequest, CandidateRecoveryResult, CandidateListRequest, CandidateListResult, WorkListRequest, WorkListFrame, WorkSelector, BusinessQuestionListRequest, BusinessQuestionFrame, BusinessAnswerRequest, BusinessAnswerResult, ProfessionalWorkRequest, ProfessionalWorkFrame, ProfessionalReviewRequest, ProfessionalReviewResult } from './types.ts'
+import {decodeProfessionalReviewRequest,decodeProfessionalReviewResult} from './professional-work.ts'
 export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -194,6 +195,23 @@ export default class DataOSRemote extends TypertRemoteService {
     const lifetime=AbortSignal.any([signal,peer.signal,this.lifetime.signal])
     const generation=AbortSignal.any([lifetime,lease.signal])
     yield* observeWorkFrames<ProfessionalWorkFrame>(lifetime,generation,unavailable,true,()=>authority.listProfessionalWork!(lease.context,generation))
+  }
+
+  /** Submit a read-only focus task to an independently bound live Agent.
+   * The advisory receipt is not completion, approval or an authorization. */
+  @Remote
+  async delegateProfessionalReview(input:ProfessionalReviewRequest,signal:AbortSignal):Promise<ProfessionalReviewResult>{
+    const unavailable:ProfessionalReviewResult={status:'unavailable',authorized:false}
+    const peer=this.ctx.invocation?.peer,request=decodeProfessionalReviewRequest(input)
+    if(!peer||!request)return unavailable
+    const authority=this.ctx.dataosAuthority,lease=authority.lease(peer)
+    if(!lease||!authority.delegateProfessionalReview)return unavailable
+    const generation=AbortSignal.any([signal,peer.signal,lease.signal,this.lifetime.signal])
+    try{
+      generation.throwIfAborted()
+      const result=await authority.delegateProfessionalReview(lease.context,request,generation)
+      return generation.aborted?unavailable:decodeProfessionalReviewResult(result,request.requestId)??unavailable
+    }catch{return unavailable}
   }
 
   /** Re-observe only current authorized business question cards; clear on lease loss. */

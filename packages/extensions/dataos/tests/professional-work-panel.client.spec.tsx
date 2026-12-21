@@ -312,3 +312,32 @@ it('keeps same-named components from separate project/demand scopes distinguisha
  expect(ui.getByRole('region',{name:'组件交付工作区'})).toBe(south)
  expect(south.querySelectorAll('[data-dockkit-tab]')).toHaveLength(1)
 })
+
+it('delegates a natural-language review from the current component and waits for the Host advisory status',async()=>{
+ const reference=professionalReference(item)!
+ const ready={...item,review:{reference,status:'READY' as const,authorized:false as const}}
+ const frame=(current:ProfessionalWorkItem):ProfessionalWorkFrame=>({status:'available',items:[current],hasMore:false})
+ const sent:import('../src/types.ts').ProfessionalReviewRequest[]=[]
+ const submitReview:import('../src/client/ProfessionalDelegation.tsx').SubmitProfessionalReview=async request=>{
+  sent.push(request);return {status:'accepted',requestId:request.requestId,authorized:false}
+ }
+ const ui=render(<ProfessionalWork work={work(frame(ready))} submitReview={submitReview}/>)
+ fireEvent.click(ui.getByRole('button',{name:/orders/}))
+ fireEvent.click(ui.getByRole('button',{name:'委托 AI 核查'}))
+ fireEvent.change(ui.getByLabelText('核查问题'),{target:{value:'哪些交接证据需要核查？'}})
+ fireEvent.click(ui.getByRole('button',{name:'发送只读委托'}))
+ await waitFor(()=>expect(sent).toHaveLength(1))
+ expect(sent[0]).toMatchObject({question:'哪些交接证据需要核查？',reference})
+ await waitFor(()=>expect(ui.getByText('AI 正在核查')).toBeTruthy())
+ expect((ui.getByRole('button',{name:'委托 AI 核查'}) as HTMLButtonElement).disabled).toBe(true)
+ const focus=professionalFocus(item,reference,'evidence')!
+ const advised={...item,focusSuggestion:focus,review:{reference,status:'ADVISED' as const,requestId:sent[0]!.requestId,authorized:false as const}}
+ ui.rerender(<ProfessionalWork work={work(frame(advised))} submitReview={submitReview}/>)
+ await waitFor(()=>expect(ui.getByText('AI 已提出核查建议')).toBeTruthy())
+ expect(ui.getByRole('button',{name:'AI 建议：查看交接证据'})).toBeTruthy()
+ expect(ui.queryByText('交接依据')).toBeNull()
+ fireEvent.click(ui.getByRole('button',{name:'AI 建议：查看交接证据'}))
+ expect(ui.getByText('交接依据')).toBeTruthy()
+ ui.rerender(<ProfessionalWork work={work(frame(item))} submitReview={submitReview}/>)
+ expect(ui.queryByRole('region',{name:'AI 委托'})).toBeNull()
+})

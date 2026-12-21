@@ -18,6 +18,7 @@
     "apps/cli/tests/**/*.ts",
     "workbench/requirements/src/**/*.ts",
     "workbench/requirements/src/**/*.d.mts",
+    "workbench/requirements/tests/fixtures/**/*.ts",
     "apps/plugin-market-generator/tests/**/*.ts",
     "apps/desktop/scripts/**/*.ts",
     "apps/desktop-publisher/src/**/*.ts",

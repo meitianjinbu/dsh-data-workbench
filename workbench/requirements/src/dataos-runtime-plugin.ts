@@ -12,7 +12,7 @@ import {createDataOSDemandRestoration,type DemandRestorePolicy} from './dataos-d
 import type {ExecutionReader} from './dataos-analysis-reader.ts'
 import type {AnalysisConnector} from './analysis-tool.ts'
 import type {SqliteReviewGateway} from './sqlite-gateway.mjs'
-import {createScopedProfessionalAgent,registerNativeProfessionalTools} from './dataos-professional-agent.ts'
+import {createScopedProfessionalAgent,registerNativeProfessionalTools,dispatchNativeProfessionalReview} from './dataos-professional-agent.ts'
 
 export interface DataOSRuntimeOptions {
  readonly host:HostOptions
@@ -23,6 +23,8 @@ export interface DataOSRuntimeOptions {
  readonly authorizeRestore?:DemandRestorePolicy
  /** Opt in to explicit, read-only professional Agent binding by trusted dispatch. */
  readonly enableProfessionalAgents?:true
+ /** Separately opt in to browser-triggered advisory turns on a dedicated, previously authorized Agent. */
+ readonly enableProfessionalDelegation?:true
 }
 
 /** Mount the native Remote, tool registry and scoped execution under one plugin
@@ -30,16 +32,20 @@ export interface DataOSRuntimeOptions {
  * not an identity recovered from the previously persisted Session. */
 export async function installDataOSRuntime(ctx:Context,options:DataOSRuntimeOptions){
  if(typeof options?.authorizeAgent!=='function'||typeof options?.connector?.search!=='function')throw Error('DATAOS_RUNTIME_POLICY_REQUIRED')
+ if(options.enableProfessionalDelegation&&!options.enableProfessionalAgents)throw Error('PROFESSIONAL_AGENT_POLICY_REQUIRED')
  let executionReader:ExecutionReader|undefined
  // A professional Agent is dedicated for its lifetime; it cannot acquire
  // a BP grant via refresh or reuse of its native session.
  const professionalMode=new WeakSet<Agent>(),bpMode=new WeakSet<Agent>(),professionalBinding=new WeakMap<Agent,object>()
  let professional:ReturnType<typeof createScopedProfessionalAgent<SqliteReviewGateway>>|undefined
- const authority=installDataOSAuthority(ctx,options.host,{inspect:async(context,work,signal)=>executionReader?executionReader.inspect(context,work,signal):'unavailable'},options.enableProfessionalAgents===true?(principal,item)=>professional?.lookup(principal,item):undefined)
+ const authority=installDataOSAuthority(ctx,options.host,{inspect:async(context,work,signal)=>executionReader?executionReader.inspect(context,work,signal):'unavailable'},options.enableProfessionalAgents===true?(principal,item)=>professional?.lookup(principal,item):undefined,options.enableProfessionalDelegation===true?{
+  read:(principal,item)=>professional?.reviewState(principal,item),
+  delegate:async(context,request,signal)=>professional?professional.delegate(context,request,signal):{status:'unavailable',authorized:false}
+ }:undefined)
  const execution=await installDataOSScopedExecution(ctx,authority,options.connector)
  executionReader=execution
  if(options.enableProfessionalAgents===true){
-  const service=createScopedProfessionalAgent(authority,agent=>'id' in agent&&typeof agent.id==='string'&&ctx.agents.get(brandString<SessionId>(agent.id))===agent,registerNativeProfessionalTools)
+  const service=createScopedProfessionalAgent(authority,agent=>'id' in agent&&typeof agent.id==='string'&&ctx.agents.get(brandString<SessionId>(agent.id))===agent,registerNativeProfessionalTools,options.enableProfessionalDelegation===true?dispatchNativeProfessionalReview:undefined)
   professional=service
   ctx.effect(()=>()=>service.close(),'dataos: professional Agent grants')
   ctx.on('agent/disposed',({agent})=>{professionalBinding.delete(agent);service.releaseAgent(agent)})

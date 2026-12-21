@@ -65,6 +65,7 @@ export interface ProfessionalWorkItem {
  specificationJson:string;developmentInputJson:string|null;dependencyIds:string[];authorized:false
  platformTargets?:ProfessionalPlatformTarget[]
  focusSuggestion?:ProfessionalFocusSuggestion
+ review?:ProfessionalReviewState
 }
 export type ProfessionalInboxRole='BI_OWNER'|'DATA_DEVELOPER'|'DATA_OPS'|'DATA_OWNER'
 /** Immutable identity of a single handoff; never a recipient or authorization token. */
@@ -77,6 +78,10 @@ export interface ProfessionalContextReference extends ProfessionalHandoffScope {
 export interface ProfessionalFocusSuggestion {
  kind:'DataOSProfessionalFocus';reference:ProfessionalContextReference;target:'spec'|'input'|'evidence'|'relations'|'operate';obligationId?:string;authorized:false
 }
+/** Ephemeral advisory delegation; never execution or acceptance authority. */
+export interface ProfessionalReviewRequest {reference:ProfessionalContextReference;requestId:string;question:string}
+export type ProfessionalReviewResult={status:'accepted';requestId:string;authorized:false}|{status:'busy'|'unavailable';authorized:false}
+export interface ProfessionalReviewState {reference:ProfessionalContextReference;status:'READY'|'RUNNING'|'ADVISED'|'NO_ADVICE';requestId?:string;authorized:false}
 export type ProfessionalWorkFrame={status:'available';items:ProfessionalWorkItem[];hasMore:boolean;eligibleRoles?:never}|{status:'available';items:[];hasMore:false;eligibleRoles:ProfessionalInboxRole[]}|{status:'unavailable'}
 export interface ProfessionalWorkRequest {scope:'professional'}
 
@@ -84,6 +89,7 @@ export interface ProfessionalWorkRequest {scope:'professional'}
 export interface DataOSRemoteAuthority {
   lease(peer: PeerScope): { context: object; signal: AbortSignal } | undefined
   listProfessionalWork?(context:object,signal:AbortSignal):Promise<ProfessionalWorkFrame>
+  delegateProfessionalReview?(context:object,request:ProfessionalReviewRequest,signal:AbortSignal):Promise<ProfessionalReviewResult>
   listAssignedWork?(context:object,signal:AbortSignal,selector?:WorkSelector):Promise<WorkListFrame>
   listBusinessQuestions?(context:object,signal:AbortSignal):Promise<BusinessQuestionFrame>
   answerBusinessQuestion?(context:object,request:BusinessAnswerRequest,signal:AbortSignal):Promise<BusinessAnswerResult>

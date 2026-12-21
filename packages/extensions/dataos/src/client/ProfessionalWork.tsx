@@ -1,10 +1,11 @@
 import {lazy,Suspense,useEffect,useLayoutEffect,useMemo,useRef,useCallback,useState,useSyncExternalStore} from 'react'
 import {Button,Tag,JsonTree} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {DockController,DockLayout,dockPaneIds,findTabPane,type DockLabels,type HalvesFit,type PaneId,type TabRecord} from '@deepseek-ai/dsh-client-ui-dockkit/client'
-import {decodeProfessionalWork,decodeProfessionalFocus,professionalWorkKey,professionalInputTitle,canUseProfessionalPlatformRole} from '../professional-work.ts'
+import {decodeProfessionalWork,decodeProfessionalFocus,decodeProfessionalReviewState,professionalWorkKey,professionalInputTitle,canUseProfessionalPlatformRole} from '../professional-work.ts'
 import type {ProfessionalWorkFrame,ProfessionalWorkItem,ProfessionalPlatformTarget} from '../types.ts'
 import {observeAuthorizedWork,type ProfessionalWorkFollower} from './authorized-work-stream.ts'
 import {PlatformPage,type OpenPlatformPage} from './PlatformPage.tsx'
+import {ProfessionalDelegation,type SubmitProfessionalReview} from './ProfessionalDelegation.tsx'
 import {OperationsReadiness} from './OperationsReadiness.tsx'
 import {DevelopmentInput,type ObligationFocus} from './DevelopmentInput.tsx'
 import {projectProfessionalRelations,decodeBoundDevelopmentInput,projectProfessionalQueue,projectProfessionalReview,professionalRole} from './professional-context.ts'
@@ -71,11 +72,12 @@ function Specification({json}:{json:string}){
  return <><h3>组件规格</h3>{fields.length>0&&<dl className={css.professionalFields}>{fields.map(([key,value])=><div key={key}><dt>{fieldLabels[key]??key}</dt><dd>{String(value)}</dd></div>)}</dl>}<details open={!fields.length}><summary>原始规格</summary><JsonTree label="组件规格" data={data} labels={treeLabels}/></details></>
 }
 function HashValue({value}:{value:string}){return <details><summary><code>{value.slice(0,12)}…</code></summary><code>{value}</code></details>}
-function ComponentDesk({item,openPlatform,onFocus,focused,active,onExit,onRefresh}:{item:ProfessionalWorkItem;openPlatform?:OpenPlatformPage;onFocus:()=>void;focused:boolean;active:boolean;onExit:()=>void;onRefresh:()=>void}){
+function ComponentDesk({item,openPlatform,submitReview,onFocus,focused,active,onExit,onRefresh}:{item:ProfessionalWorkItem;openPlatform?:OpenPlatformPage;submitReview?:SubmitProfessionalReview;onFocus:()=>void;focused:boolean;active:boolean;onExit:()=>void;onRefresh:()=>void}){
  const operations=item.ownerRole==='DATA_OPS'
  const platforms=canUseProfessionalPlatformRole(item.ownerRole)?item.platformTargets:undefined
  const inputTitle=professionalInputTitle(item.ownerRole)
  const focus=decodeProfessionalFocus(item.focusSuggestion,item)
+ const review=decodeProfessionalReviewState(item.review,item)
  const boundInput=useMemo(()=>decodeBoundDevelopmentInput(item),[item])
  const [{dock,anchor}]=useState(()=>{const dock=new DockController({closeEmptyPanes:true});dock.setExpanded(true);const kind=operations?'operate':'spec';const anchor=dock.openContent({kind,title:titles[kind],contentId:workTabKey(item,kind)});return {dock,anchor}})
  const snapshot=useSyncExternalStore(dock.subscribe,dock.getSnapshot,dock.getSnapshot)
@@ -135,6 +137,7 @@ function ComponentDesk({item,openPlatform,onFocus,focused,active,onExit,onRefres
    {active&&focus&&<div role="group" aria-label="AI 核查建议"><Button size="sm" variant="outline" onClick={()=>{if(focus.obligationId)locateObligation(focus.obligationId);else open(focus.target)}}>AI 建议：{focus.obligationId?'定位契约义务':focus.target==='input'?inputTitle:focus.target==='spec'?'查看规格':focus.target==='evidence'?'查看交接证据':focus.target==='relations'?'查看交付关系':'运行前核查'}</Button></div>}
    {platforms&&platforms.length>0&&<div role="group" aria-label="专业平台工具">{platforms.map(target=><Button key={target.id} size="sm" variant="outline" onClick={()=>launchPlatform(target)}>打开 {target.label}</Button>)}</div>}
   </div>
+  {review&&submitReview&&<ProfessionalDelegation key={JSON.stringify(review.reference)} review={review} submit={submitReview}/>}
   <div className={css.professionalDock}><DockLayout active={active} state={snapshot.state} canSplit={snapshot.canSplit&&Object.keys(snapshot.state.tabs).length>1} canAddTab={noAdd} canCloseTab={id=>id!==anchor} keepMounted={()=>true} renderTab={render} intents={dock} labels={labels} onRoom={setRoom}
    renderTabMenuItems={(tab,dismiss)=>tab.id!==anchor?<button type="button" role="menuitem" className={css.evidenceMenuItem} onClick={()=>{dismiss();dock.floatTab(tab.id)}}>{tab.kind==='platform'?'浮动平台工作窗':tab.kind==='relations'?'浮动关系画布':'浮动证据窗'}</button>:null} dropZones="horizontal" hideSplitWhenBlocked/></div>
  </section>
@@ -157,7 +160,7 @@ function reconcileDesks(state:DeskState,grants:ReadonlyMap<string,DeskGrant>):De
  if(selected===state.selected&&opened.length===state.opened.length&&opened.every((entry,i)=>entry===state.opened[i]))return state
  return {selected,opened}
 }
-export function ProfessionalWork({work,openPlatform,onImmersiveChange}:{work:ReturnType<typeof useProfessionalWork>;openPlatform?:OpenPlatformPage;onImmersiveChange?:(active:boolean)=>void}){
+export function ProfessionalWork({work,openPlatform,submitReview,onImmersiveChange}:{work:ReturnType<typeof useProfessionalWork>;openPlatform?:OpenPlatformPage;submitReview?:SubmitProfessionalReview;onImmersiveChange?:(active:boolean)=>void}){
  const [focused,setFocused]=useState(false)
  const [desks,setDesks]=useState<DeskState>({selected:undefined,opened:[]})
  const [query,setQuery]=useState('')
@@ -227,7 +230,7 @@ export function ProfessionalWork({work,openPlatform,onImmersiveChange}:{work:Ret
      {!items.length&&<p>无匹配组件</p>}
     </div>
    </aside>}
-   <div className={css.professionalDeskStack}>{resident.opened.map(d=><div key={d.grant} className={css.professionalDeskSlot} hidden={d.key!==selected}><ComponentDesk item={byKey.get(d.key)!} onFocus={()=>{if(d.key===selected)setFocused(true)}} focused={activeFocus&&d.key===selected} active={d.key===selected} onExit={()=>setFocused(false)} onRefresh={work.refresh} {...(openPlatform?{openPlatform}:{})}/></div>)}
+   <div className={css.professionalDeskStack}>{resident.opened.map(d=><div key={d.grant} className={css.professionalDeskSlot} hidden={d.key!==selected}><ComponentDesk item={byKey.get(d.key)!} onFocus={()=>{if(d.key===selected)setFocused(true)}} focused={activeFocus&&d.key===selected} active={d.key===selected} onExit={()=>setFocused(false)} onRefresh={work.refresh} {...(submitReview?{submitReview}:{})} {...(openPlatform?{openPlatform}:{})}/></div>)}
     {!current&&<div className={css.professionalBlank}><strong>选择待处理组件</strong><p>查看该组件的交付规格、基线和交接证据。</p></div>}
    </div>
   </div>

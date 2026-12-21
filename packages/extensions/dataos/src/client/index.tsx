@@ -14,6 +14,7 @@ import { DataOSCollaborationFrame } from './CollaborationWorkspace.tsx'
 import { DemandAnalysisPanel } from './DemandAnalysisPanel.tsx'
 import { MyWork } from './MyWork.tsx'
 import { ProductNavigation,ProductLeading,homePanel,projectsPanel,focusPanel } from './ProductNavigation.tsx'
+import type {SubmitProfessionalReview} from './ProfessionalDelegation.tsx'
 import type {SubmitBusinessAnswer} from './BusinessQuestionPanel.tsx'
 import { DecisionWorkContext,WorkHeader,WorkScopeLine,useSessionWork,type FollowSessionWork } from './WorkScope.tsx'
 import {workTarget,exactFocusWork} from './workbench-projection.ts'
@@ -135,6 +136,10 @@ function registerWorkspace(ctx: Context): void {
     const result=await ctx.remote.dataos.answerBusinessQuestion(request,signal)
     return result.ok?result.value:{status:'unavailable',authorized:false}
   }
+  const submitProfessionalReview:SubmitProfessionalReview=async(request,signal)=>{
+    const result=await ctx.remote.dataos.delegateProfessionalReview(request,signal)
+    return result.ok?result.value:{status:'unavailable',authorized:false}
+  }
   const followSessionWork:FollowSessionWork=shareSessionWork((sessionId,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'session',sessionId},generation))(signal,onCarrierLost))
   const followAnalysis:FollowSessionWork=(sessionId,signal,onCarrierLost)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'analysis',sessionId},generation))(signal,onCarrierLost)
   const followDemandWork=(scope:DemandScope,signal:AbortSignal,onCarrierLost:()=>void)=>createAuthorizedWorkFollower(options=>ctx.remote.$stream(options),generation=>ctx.remote.dataos.followAssignedWork({scope:'demand',projectId:scope.projectId,demandId:scope.demandId},generation))(signal,onCarrierLost)
@@ -198,7 +203,7 @@ function registerWorkspace(ctx: Context): void {
     scope.slots.inject('conversation.workspace.frame',()=>scope.slots.register({name:'conversation.workspace.frame',id:'dataos-collaboration-workspace',inject:()=>({followSessionWork,followAnalysis,returnToWork:(work:AssignedWork)=>showFocus(work)})},DataOSCollaborationFrame))
     scope.slots.inject('conversation.session.header.actions',()=>scope.slots.register({name:'conversation.session.header.actions',id:'dataos-work-scope',order:10,inject:()=>({followSessionWork,returnToWork:(work:AssignedWork)=>showFocus(work),openAnalysis:(sessionId:PropsRuntime<'conversation.session.header.actions'>['sessionId'])=>{scope.sidebarRight.openTabIn(sessionId,analysisKind)}})},WorkHeader))
     const enterImmersive=()=>scope.layout.focusMainPanel?.(homePanel)
-    const workProps=()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),followAssignedWork,observeAssignedWork,followAnalysis,followDemandAnalysis,followBusinessQuestions,followProfessionalWork,submitBusinessAnswer,navigation,renderContracts,openPlatform,enterImmersive})
+    const workProps=()=>({openSession:(target:Parameters<Context['uiWorkspace']['openSession']>[0])=>scope.uiWorkspace.openSession(target),followAssignedWork,observeAssignedWork,followAnalysis,followDemandAnalysis,followBusinessQuestions,followProfessionalWork,submitBusinessAnswer,submitProfessionalReview,navigation,renderContracts,openPlatform,enterImmersive})
     scope.slots.inject('main',()=>{
       const dispose=scope.slots.register({name:'main',key:homePanel,inject:()=>({...workProps(),view:'home' as const,openInvestigation:(work:AssignedWork)=>showFocus(work,'home')})},MyWork)
       // DataOS owns the initial product entry; native Session navigation remains explicit.
