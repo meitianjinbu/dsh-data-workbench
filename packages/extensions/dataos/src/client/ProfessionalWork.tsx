@@ -71,7 +71,7 @@ function Specification({json}:{json:string}){
  return <><h3>组件规格</h3>{fields.length>0&&<dl className={css.professionalFields}>{fields.map(([key,value])=><div key={key}><dt>{fieldLabels[key]??key}</dt><dd>{String(value)}</dd></div>)}</dl>}<details open={!fields.length}><summary>原始规格</summary><JsonTree label="组件规格" data={data} labels={treeLabels}/></details></>
 }
 function HashValue({value}:{value:string}){return <details><summary><code>{value.slice(0,12)}…</code></summary><code>{value}</code></details>}
-function ComponentDesk({item,openPlatform,onFocus,focused,onExit,onRefresh}:{item:ProfessionalWorkItem;openPlatform?:OpenPlatformPage;onFocus:()=>void;focused:boolean;onExit:()=>void;onRefresh:()=>void}){
+function ComponentDesk({item,openPlatform,onFocus,focused,active,onExit,onRefresh}:{item:ProfessionalWorkItem;openPlatform?:OpenPlatformPage;onFocus:()=>void;focused:boolean;active:boolean;onExit:()=>void;onRefresh:()=>void}){
  const operations=item.ownerRole==='DATA_OPS'
  const platforms=canUseProfessionalPlatformRole(item.ownerRole)?item.platformTargets:undefined
  const inputTitle=professionalInputTitle(item.ownerRole)
@@ -133,18 +133,61 @@ function ComponentDesk({item,openPlatform,onFocus,focused,onExit,onRefresh}:{ite
    <div role="group" aria-label="交付核查工具">{operations&&<Button size="sm" variant="primary" onClick={()=>open('operate')}>运行前核查</Button>}<Button size="sm" variant={!operations?'primary':'outline'} onClick={()=>open('spec')}>查看规格</Button><Button size="sm" variant="outline" disabled={!boundInput} onClick={()=>open('input')}>{inputTitle}</Button><Button size="sm" variant="outline" onClick={()=>open('evidence')}>查看交接证据</Button><Button size="sm" variant="outline" onClick={()=>open('relations')}>交付关系</Button></div>
    {platforms&&platforms.length>0&&<div role="group" aria-label="专业平台工具">{platforms.map(target=><Button key={target.id} size="sm" variant="outline" onClick={()=>launchPlatform(target)}>打开 {target.label}</Button>)}</div>}
   </div>
-  <div className={css.professionalDock}><DockLayout state={snapshot.state} canSplit={snapshot.canSplit&&Object.keys(snapshot.state.tabs).length>1} canAddTab={noAdd} canCloseTab={id=>id!==anchor} keepMounted={()=>true} renderTab={render} intents={dock} labels={labels} onRoom={setRoom}
+  <div className={css.professionalDock}><DockLayout active={active} state={snapshot.state} canSplit={snapshot.canSplit&&Object.keys(snapshot.state.tabs).length>1} canAddTab={noAdd} canCloseTab={id=>id!==anchor} keepMounted={()=>true} renderTab={render} intents={dock} labels={labels} onRoom={setRoom}
    renderTabMenuItems={(tab,dismiss)=>tab.id!==anchor?<button type="button" role="menuitem" className={css.evidenceMenuItem} onClick={()=>{dismiss();dock.floatTab(tab.id)}}>{tab.kind==='platform'?'浮动平台工作窗':tab.kind==='relations'?'浮动关系画布':'浮动证据窗'}</button>:null} dropZones="horizontal" hideSplitWhenBlocked/></div>
  </section>
 }
+// Keep a small, explicit working set. A component identity is not its grant
+// occurrence: an interrupted or changed authorization must never revive tools.
+const residentLimit=3
+type DeskGrant={key:string;grant:string}
+type DeskState={selected:string|undefined;opened:DeskGrant[]}
+function reconcileDesks(state:DeskState,grants:ReadonlyMap<string,DeskGrant>):DeskState{
+ const selected=state.selected&&grants.has(state.selected)?state.selected:undefined
+ const opened=state.opened.flatMap(previous=>{
+  const current=grants.get(previous.key)
+  if(!current)return []
+  if(current.grant===previous.grant)return [previous]
+  // A still-selected item may show its new, clean desk; never reopen an
+  // inactive desk in a different authorization occurrence.
+  return current.key===selected?[current]:[]
+ })
+ if(selected===state.selected&&opened.length===state.opened.length&&opened.every((entry,i)=>entry===state.opened[i]))return state
+ return {selected,opened}
+}
 export function ProfessionalWork({work,openPlatform,onImmersiveChange}:{work:ReturnType<typeof useProfessionalWork>;openPlatform?:OpenPlatformPage;onImmersiveChange?:(active:boolean)=>void}){
  const [focused,setFocused]=useState(false)
- const [selected,setSelected]=useState<string>()
+ const [desks,setDesks]=useState<DeskState>({selected:undefined,opened:[]})
  const [query,setQuery]=useState('')
  const [repairOnly,setRepairOnly]=useState(false)
+ const [limitBlocked,setLimitBlocked]=useState(false)
  const frame=work.frame
- const current=frame?.status==='available'?frame.items.find(item=>professionalWorkKey(item)===selected):undefined
+ const roster=frame?.status==='available'?frame.items:[]
+ const byKey=new Map(roster.map(item=>[professionalWorkKey(item),item]))
+ const grants=new Map(roster.map(item=>{
+  const key=professionalWorkKey(item)
+  return [key,{key,grant:JSON.stringify([key,item.ownerRole,item.platformTargets??[],work.occurrences.get(key)?.sequence])}] as const
+ }))
+ // Derive the renderable set before any effect runs, so unauthorized hidden
+ // pages disappear in the same commit as the visible roster.
+ const resident=reconcileDesks(desks,grants)
+ useLayoutEffect(()=>{if(resident!==desks)setDesks(resident)},[resident,desks])
+ const selected=resident.selected
+ const current=selected?byKey.get(selected):undefined
  const activeFocus=Boolean(focused&&current)
+ function select(key:string){
+  const grant=grants.get(key)
+  if(!grant)return
+  if(resident.opened.some(d=>d.key===key)){
+   setDesks({...resident,selected:key});setLimitBlocked(false);return
+  }
+  if(resident.opened.length>=residentLimit){setLimitBlocked(true);return}
+  setDesks({selected:key,opened:[...resident.opened,grant]});setLimitBlocked(false)
+ }
+ function close(key:string){
+  const opened=resident.opened.filter(d=>d.key!==key)
+  setDesks({opened,selected:selected===key?opened.at(-1)?.key:selected});setLimitBlocked(false)
+ }
  useLayoutEffect(()=>{
   if(!activeFocus){if(focused)setFocused(false);return}
   onImmersiveChange?.(true)
@@ -158,18 +201,33 @@ export function ProfessionalWork({work,openPlatform,onImmersiveChange}:{work:Ret
  const repairs=frame.items.filter(item=>item.state==='INVALIDATED').length
  const items=projectProfessionalQueue(frame.items,query,repairOnly)
  const selectedFiltered=!!current&&!items.some(item=>professionalWorkKey(item)===selected)
+ const labelFor=(item:ProfessionalWorkItem)=>{
+  const peers=roster.filter(row=>row.componentId===item.componentId)
+  if(peers.length===1)return item.componentId
+  const scope=item.componentId+' · '+item.projectId+' / '+item.demandId
+  return peers.filter(row=>row.projectId===item.projectId&&row.demandId===item.demandId).length===1?scope:scope+' · '+item.subjectHash.slice(0,12)
+ }
  return <section className={css.professionalWorkspace} data-immersive={activeFocus||undefined} aria-label="专业交付工作">
-  {!activeFocus&&<header className={css.professionalHead}><div><h2>{frame.items.every(item=>item.ownerRole==='DATA_OPS')?'运维交接':'接收交付'}</h2><small>{frame.items.length} 个已授权组件 · {frame.items.filter(item=>item.state==='INVALIDATED').length} 个待修复{frame.hasMore?' · 仅显示前 50 项':''}</small></div><div className={css.professionalActions}>{current&&<Button variant="outline" size="sm" onClick={()=>setFocused(true)}>聚焦工作区</Button>}<Button variant="outline" size="sm" onClick={work.refresh}>刷新交付</Button></div></header>}
+  {!activeFocus&&<header className={css.professionalHead}><div><h2>{frame.items.every(item=>item.ownerRole==='DATA_OPS')?'运维交接':'接收交付'}</h2><small>{frame.items.length} 个已授权组件 · {repairs} 个待修复{frame.hasMore?' · 仅显示前 50 项':''}</small></div><div className={css.professionalActions}>{current&&<Button variant="outline" size="sm" onClick={()=>setFocused(true)}>聚焦工作区</Button>}<Button variant="outline" size="sm" onClick={work.refresh}>刷新交付</Button></div></header>}
   <div className={css.professionalGrid} data-focus={activeFocus}>
-   {!activeFocus&&<aside className={css.professionalList} aria-label="组件工作清单"><label htmlFor="professional-filter">组件工作清单</label><input id="professional-filter" placeholder="搜索项目、需求或组件" value={query} onChange={e=>setQuery(e.target.value)}/>
+   {!activeFocus&&<aside className={css.professionalList} aria-label="组件工作清单">
+    {resident.opened.length>0&&<section className={css.residentDesks} aria-label="已打开工作区"><header>已打开 <span>{resident.opened.length}/{residentLimit}</span></header>{resident.opened.map(d=>{
+     const item=byKey.get(d.key)!
+     const label=labelFor(item)
+     return <div key={d.grant} className={css.residentDeskRow} data-active={d.key===selected||undefined}><button type="button" aria-label={'切换已打开工作区 '+label} aria-pressed={d.key===selected} title={label} onClick={()=>select(d.key)}>{label}</button><button type="button" aria-label={'关闭工作区 '+label} title="释放此工作区的页面和标签" onClick={()=>close(d.key)}>关闭</button></div>
+    })}</section>}
+    {limitBlocked&&resident.opened.length>=residentLimit&&<small role="status" className={css.deskLimit}>已打开 3 个工作区，请先关闭一个。</small>}
+    <label htmlFor="professional-filter">组件工作清单</label><input id="professional-filter" placeholder="搜索项目、需求或组件" value={query} onChange={e=>setQuery(e.target.value)}/>
     <div className={css.professionalFilters} role="group" aria-label="按交接状态筛选"><button type="button" aria-pressed={!repairOnly} onClick={()=>setRepairOnly(false)}>全部 {frame.items.length}</button><button type="button" aria-pressed={repairOnly} onClick={()=>setRepairOnly(true)}>待修复 {repairs}</button></div>
     {selectedFiltered&&<small role="status">当前打开项不在筛选结果内。</small>}
     <div className={css.professionalListItems}>
-     {items.map(item=><button className={css.professionalCard} type="button" key={professionalWorkKey(item)} data-work-item="" aria-pressed={professionalWorkKey(item)===selected} onClick={()=>setSelected(professionalWorkKey(item))}><small>{item.projectId} · {professionalRole(item.ownerRole)}</small><strong>{item.componentId}</strong><span>{item.title}</span><span data-risk={item.state==='INVALIDATED'||undefined}>{statuses[item.state]} · {types[item.componentType]??item.componentType}</span></button>)}
+     {items.map(item=><button className={css.professionalCard} type="button" key={professionalWorkKey(item)} data-work-item="" aria-pressed={professionalWorkKey(item)===selected} onClick={()=>select(professionalWorkKey(item))}><small>{item.projectId} · {professionalRole(item.ownerRole)}</small><strong>{item.componentId}</strong><span>{item.title}</span><span data-risk={item.state==='INVALIDATED'||undefined}>{statuses[item.state]} · {types[item.componentType]??item.componentType}</span></button>)}
      {!items.length&&<p>无匹配组件</p>}
     </div>
    </aside>}
-   {current?<ComponentDesk key={JSON.stringify([professionalWorkKey(current),current.ownerRole,current.platformTargets??[],work.occurrences.get(professionalWorkKey(current))?.sequence])} item={current} onFocus={()=>setFocused(true)} focused={activeFocus} onExit={()=>setFocused(false)} onRefresh={work.refresh} {...(openPlatform?{openPlatform}:{})}/>:<div className={css.professionalBlank}><strong>选择待处理组件</strong><p>查看该组件的交付规格、基线和交接证据。</p></div>}
+   <div className={css.professionalDeskStack}>{resident.opened.map(d=><div key={d.grant} className={css.professionalDeskSlot} hidden={d.key!==selected}><ComponentDesk item={byKey.get(d.key)!} onFocus={()=>{if(d.key===selected)setFocused(true)}} focused={activeFocus&&d.key===selected} active={d.key===selected} onExit={()=>setFocused(false)} onRefresh={work.refresh} {...(openPlatform?{openPlatform}:{})}/></div>)}
+    {!current&&<div className={css.professionalBlank}><strong>选择待处理组件</strong><p>查看该组件的交付规格、基线和交接证据。</p></div>}
+   </div>
   </div>
  </section>
 }

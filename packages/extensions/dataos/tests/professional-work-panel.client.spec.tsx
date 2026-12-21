@@ -214,3 +214,95 @@ it('locates the current professional role obligation from the spec into the exac
  expect(document.activeElement).toBe(target.querySelector('summary'))
  expect(ui.queryByRole('button',{name:/确认通过|执行核查/})).toBeNull()
 })
+
+it('switches between exact authorized components without losing the managed browser or floating evidence; closes only the requested desk',()=>{
+ const a={...item,componentId:'first',platformTargets:[{id:'dw',platform:'DATAWORKS' as const,label:'DataWorks first',url:'https://dw.test/first'}]}
+ const b={...item,componentId:'second',platformTargets:[{id:'dw',platform:'DATAWORKS' as const,label:'DataWorks second',url:'https://dw.test/second'}]}
+ const opened:string[]=[],closed:string[]=[]
+ const openPlatform:import('../src/client/PlatformPage.tsx').OpenPlatformPage=url=>{
+  opened.push(url)
+  const state={target:undefined,address:'empty' as const,loading:false,canGoBack:false,canGoForward:false,error:undefined,sandboxEnabled:undefined}
+  return {getSnapshot:()=>state,subscribe:()=>()=>{},mount:id=>{const element=document.createElement('iframe');element.src=url;document.getElementById(id)!.append(element);return()=>element.remove()},reload:()=>{},close:async()=>{closed.push(url)}}
+ }
+ const available=(items:ProfessionalWorkItem[])=>work({status:'available',items,hasMore:false})
+ const ui=render(<ProfessionalWork work={available([a,b])} openPlatform={openPlatform}/>)
+ const choose=(id:string)=>fireEvent.click([...ui.getByRole('complementary',{name:'组件工作清单'}).querySelectorAll<HTMLButtonElement>('button[data-work-item]')].find(row=>row.querySelector('strong')?.textContent===id)!)
+ choose('first')
+ const first=ui.getByRole('region',{name:'组件交付工作区'})
+ fireEvent.click(ui.getByRole('button',{name:'打开 DataWorks first'}))
+ fireEvent.click(ui.getByRole('button',{name:'退出沉浸'}))
+ // Explicitly retain a floating evidence tool as well as the page.
+ fireEvent.click(ui.getByRole('button',{name:'查看交接证据'}))
+ fireEvent.contextMenu(ui.getByRole('tab',{name:/交接证据/}))
+ fireEvent.click(ui.getByRole('menuitem',{name:'浮动证据窗'}))
+ const browser=first.querySelector('iframe')
+ expect(browser).toBeTruthy()
+ choose('second')
+ const second=ui.getByRole('region',{name:'组件交付工作区'})
+ expect(second).not.toBe(first)
+ expect(first.isConnected).toBe(true)
+ expect(first.querySelector('iframe')).toBe(browser)
+ expect(ui.queryByRole('tab',{name:/交接证据/})).toBeNull()
+ expect(closed).toEqual([])
+ fireEvent.click(ui.getByRole('button',{name:'打开 DataWorks second'}))
+ fireEvent.click(ui.getByRole('button',{name:'退出沉浸'}))
+ choose('first')
+ expect(ui.getByRole('region',{name:'组件交付工作区'})).toBe(first)
+ expect(first.querySelector('iframe')).toBe(browser)
+ expect(first.querySelector('[data-dockkit-float]')).toBeTruthy()
+ expect(opened).toEqual([a.platformTargets[0]!.url,b.platformTargets[0]!.url])
+ // Closing a background desk must not dispose the active page.
+ fireEvent.click(ui.getByRole('button',{name:'关闭工作区 second'}))
+ expect(second.isConnected).toBe(false)
+ expect(closed).toEqual([b.platformTargets[0]!.url])
+ expect(ui.getByRole('region',{name:'组件交付工作区'})).toBe(first)
+ ui.rerender(<ProfessionalWork work={available([b])} openPlatform={openPlatform}/>)
+ expect(first.isConnected).toBe(false)
+ expect(closed).toEqual([b.platformTargets[0]!.url,a.platformTargets[0]!.url])
+ expect(ui.queryByRole('region',{name:'组件交付工作区'})).toBeNull()
+})
+
+it('limits resident component workspaces without silently discarding an unclosed desk, and closes inactive grants on withdrawal',()=>{
+ const items=['one','two','three','four'].map(componentId=>({...item,componentId}))
+ const frame=(rows:ProfessionalWorkItem[],sequence?:number)=>({frame:{status:'available',items:rows,hasMore:false} as ProfessionalWorkFrame,seen:true,occurrences:new Map(rows.map((row,i)=>[JSON.stringify([row.projectId,row.demandId,row.componentId,row.subjectHash]),{fingerprint:'test',sequence:row.componentId==='one'?sequence??1:i+2}])),refresh:()=>{}})
+ const ui=render(<ProfessionalWork work={frame(items)}/>)
+ const choose=(id:string)=>fireEvent.click([...ui.getByRole('complementary',{name:'组件工作清单'}).querySelectorAll<HTMLButtonElement>('button[data-work-item]')].find(row=>row.querySelector('strong')?.textContent===id)!)
+ choose('one')
+ const first=ui.getByRole('region',{name:'组件交付工作区'})
+ choose('two');choose('three')
+ const third=ui.getByRole('region',{name:'组件交付工作区'})
+ choose('four')
+ expect(ui.getByRole('region',{name:'组件交付工作区'})).toBe(third)
+ expect(ui.getByText('已打开 3 个工作区，请先关闭一个。')).toBeTruthy()
+ expect(first.isConnected).toBe(true)
+ // Same identity can be re-granted within the same observation batch, but an
+ // inactive occurrence must not silently reopen with either old or new tools.
+ ui.rerender(<ProfessionalWork work={frame(items,10)}/>)
+ expect(first.isConnected).toBe(false)
+ expect(ui.queryByRole('button',{name:'关闭工作区 one'})).toBeNull()
+ expect(ui.getByRole('region',{name:'组件交付工作区'})).toBe(third)
+ choose('four')
+ expect(ui.getByRole('region',{name:'组件交付工作区'})).not.toBe(third)
+ expect(ui.queryByText('已打开 3 个工作区，请先关闭一个。',{exact:true})).toBeNull()
+})
+
+it('keeps same-named components from separate project/demand scopes distinguishable and independently closable',()=>{
+ const first={...item,projectId:'north',demandId:'d-north'}
+ const second={...item,projectId:'south',demandId:'d-south'}
+ const ui=render(<ProfessionalWork work={work({status:'available',items:[first,second],hasMore:false})}/>)
+ const choose=(project:string)=>fireEvent.click([...ui.getByRole('complementary',{name:'组件工作清单'}).querySelectorAll<HTMLButtonElement>('button[data-work-item]')].find(row=>row.textContent?.includes(project))!)
+ choose('north')
+ const north=ui.getByRole('region',{name:'组件交付工作区'})
+ fireEvent.click(ui.getByRole('button',{name:'查看交接证据'}))
+ choose('south')
+ const south=ui.getByRole('region',{name:'组件交付工作区'})
+ expect(south).not.toBe(north)
+ expect(south.querySelectorAll('[data-dockkit-tab]')).toHaveLength(1)
+ fireEvent.click(ui.getByRole('button',{name:'切换已打开工作区 orders · north / d-north'}))
+ expect(ui.getByRole('region',{name:'组件交付工作区'})).toBe(north)
+ expect(north.querySelectorAll('[data-dockkit-tab]')).toHaveLength(2)
+ fireEvent.click(ui.getByRole('button',{name:'关闭工作区 orders · north / d-north'}))
+ expect(north.isConnected).toBe(false)
+ expect(ui.getByRole('region',{name:'组件交付工作区'})).toBe(south)
+ expect(south.querySelectorAll('[data-dockkit-tab]')).toHaveLength(1)
+})

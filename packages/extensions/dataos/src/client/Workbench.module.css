@@ -133,6 +133,18 @@
 .professionalFilters button{padding:4px 8px;border:1px solid #dce3ee;border-radius:6px;background:#fff;font:inherit;font-size:12px;color:#526479;cursor:pointer}
 .professionalFilters button[aria-pressed=true]{border-color:#315cd5;background:#edf2ff;color:#2445a0;font-weight:600}
 .professionalFilters button:focus-visible,.reviewLocate:focus-visible{outline:2px solid #315cd5;outline-offset:2px}
+.residentDesks{display:grid;gap:4px;padding-bottom:8px;border-bottom:1px solid #e1e7ef;flex:none}
+.residentDesks header{display:flex;justify-content:space-between;color:#526479;font-size:12px}
+.residentDeskRow{display:flex;align-items:center;gap:5px;border:1px solid #dce3ee;border-radius:6px;background:#fff;min-width:0}
+.residentDeskRow[data-active]{border-color:#315cd5;background:#edf2ff}
+.residentDeskRow button{border:0;background:transparent;color:#526479;font:inherit;font-size:12px;cursor:pointer;padding:5px 7px}
+.residentDeskRow button:first-child{min-width:0;flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#182337;font-weight:500}
+.residentDeskRow button:focus-visible{outline:2px solid #315cd5;outline-offset:-2px}
+.deskLimit{color:#9a4b0d}
+.professionalDeskStack,.professionalDeskSlot{display:flex;flex-direction:column;min-height:0;min-width:0}
+.professionalDeskSlot[hidden]{display:none}
+.professionalDeskSlot:not([hidden]){flex:1 1 auto}
+.professionalDeskSlot>.professionalDesk{flex:1 1 auto}
 .professionalListItems{display:flex;flex-direction:column;gap:6px;min-height:0;overflow:auto}
 .professionalCard{display:grid;flex:none;gap:3px;text-align:left;padding:9px;border-radius:7px;border:1px solid #e1e7ef;color:#182337;background:#fff;font:inherit;cursor:pointer;overflow-wrap:anywhere}
 .professionalCard[aria-pressed=true]{border-color:#315cd5;background:#edf2ff}
@@ -191,6 +203,7 @@
 .main[data-professional-immersive] .body{box-sizing:border-box;height:100%;min-height:0;max-width:none;margin:0;padding:8px;display:flex;gap:0;overflow:hidden}
 .professionalWorkspace[data-immersive]{display:flex;flex-direction:column;flex:1 1 auto;border-radius:8px;min-height:0;min-width:0}
 .professionalWorkspace[data-immersive] .professionalGrid{display:flex;flex:1 1 auto;min-height:0;min-width:0}
+.professionalWorkspace[data-immersive] .professionalDeskStack,.professionalWorkspace[data-immersive] .professionalDeskSlot{flex:1 1 auto;min-height:0}
 .professionalWorkspace[data-immersive] .professionalDesk{flex:1 1 auto;min-height:0;gap:4px}
 .professionalWorkspace[data-immersive] .professionalDetailHead{padding:7px 12px;flex:none}
 .professionalWorkspace[data-immersive] .professionalDetailHead h2{font-size:16px}

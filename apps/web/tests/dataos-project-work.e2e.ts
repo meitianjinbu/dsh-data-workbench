@@ -22,7 +22,7 @@ const sessionSeed=fileURLToPath(new URL('../../../snapshots/web/seeded-history/s
 const demandId='v5-browser-demand'
 const bp={tenantId:'local-fixture',actorId:'local-bp',roles:['DATA_BP'],projectIds:['local-project','second-project']}
 const business={tenantId:'local-fixture',actorId:'local-business',roles:['BUSINESS'],projectIds:['local-project','second-project']}
-const orderFormal=orderFormalFixture(bp.tenantId,'v5-order-freshness')
+const orderFormal=orderFormalFixture(bp.tenantId,'v5-order-freshness',true)
 const professional={tenantId:'local-fixture',actorId:'local-bi-owner',roles:['BI_OWNER'],projectIds:['second-project']}
 const developer={tenantId:'local-fixture',actorId:'local-developer',roles:['DATA_DEVELOPER'],projectIds:['second-project']}
 const operator={tenantId:'local-fixture',actorId:'local-operator',roles:['DATA_OPS'],projectIds:['second-project']}
@@ -87,11 +87,11 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
   authorizeBaseline:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,referencesResolved:true,authorizationId:'web-baseline-fixture'}),
   authorizeHandoff:({principal,subjectHash,subject})=>{
    const componentId=isRecord(subject)&&isRecord(subject.component)&&typeof subject.component.id==='string'?subject.component.id:''
-   const recipient=componentId==='order_metric'?developer:componentId==='order_dashboard'?professional:componentId==='order_lag_alert'?operator:undefined
+   const recipient=componentId==='order_metric'||componentId==='order_event_completeness'?developer:componentId==='order_dashboard'?professional:componentId==='order_lag_alert'?operator:undefined
    if(!recipient)throw Error('Fixture handoff not recognized')
    return {actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'web-handoff-fixture',developmentContext:orderFormal.developmentContext(componentId),ownerRole:recipient.roles[0]!,recipient:{tenantId:recipient.tenantId,projectId:'second-project',actorId:recipient.actorId,role:recipient.roles[0]!}}
   },
-  verifyConsumption:({subjectHash})=>({subjectHash,independent:true,sourcesCurrent:true,evidenceRef:'web-independent-check',keys:['date'],expected:[{date:'2026-12-01',lag:5}],actual:[{date:'2026-12-02',lag:5}],componentResults:[{componentId:'order_metric',status:'PASS'},{componentId:'order_dashboard',status:'PASS'},{componentId:'order_lag_alert',status:'PASS'}]}),
+  verifyConsumption:({subjectHash,subject})=>({subjectHash,independent:true,sourcesCurrent:true,evidenceRef:'web-independent-check',keys:['date'],expected:[{date:'2026-12-01',lag:5}],actual:[{date:'2026-12-02',lag:5}],componentResults:[{componentId:'order_metric',status:'PASS'},{componentId:'order_dashboard',status:'PASS'},{componentId:'order_lag_alert',status:'PASS'},...(isRecord(subject)&&subject.demandId==='v5-order-freshness'?[{componentId:'order_event_completeness',status:'PASS'}]:[])]}),
   assessImpact:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,evidenceRef:'web-order-impact',impacts:[{componentId:'order_dashboard',reason:'时效统计窗口不一致'}]})
  })
  onTestFinished(()=>gateway.close())
@@ -317,6 +317,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     await gateway.handoffComponent(bp,{...orderCommand('handoff-metric'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_metric'})
     await gateway.handoffComponent(bp,{...orderCommand('handoff-dashboard'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_dashboard'})
     await gateway.handoffComponent(bp,{...orderCommand('handoff-ops'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_lag_alert'})
+    await gateway.handoffComponent(bp,{...orderCommand('handoff-completeness'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_event_completeness'})
     verification=await gateway.recordConsumptionVerification(bp,{...orderCommand('verify'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash})
     expect(verification.consumptionStatus).toBe('FAIL')
     await recipientWork.getByRole('button',{name:/order_dashboard/u}).waitFor({timeout:30_000})
@@ -403,6 +404,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     await developerPage.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
     const developerWork=developerPage.getByRole('region',{name:'专业交付工作'})
     await developerWork.getByRole('button',{name:/order_metric/u}).waitFor({timeout:30_000})
+    await developerWork.getByRole('button',{name:/order_event_completeness/u}).waitFor({timeout:30_000})
     expect(await developerWork.getByText('order_dashboard',{exact:true}).count()).toBe(0)
     await developerWork.getByRole('button',{name:/order_metric/u}).click()
     const developerDesk=developerWork.getByRole('region',{name:'组件交付工作区'})
@@ -445,6 +447,24 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     await developerPage.getByRole('navigation',{name:'DataOS 工作台'}).waitFor()
     expect(await dwFrame.getByRole('textbox',{name:'暂存输入'}).inputValue()).toBe('draft stays with this tab')
     if(dir)await developerPage.screenshot({path:join(dir,'01zf-project-exit-immersive-1440.png')})
+    // A second, independently handed-off metric has no platform grant.
+    // Switch through the actual roster; the first native page remains attached,
+    // hidden and isolated, then returns with the exact unsaved fixture input.
+    await developerWork.getByRole('complementary',{name:'组件工作清单'}).locator('button[data-work-item]').filter({hasText:'order_event_completeness'}).click()
+    await developerDesk.getByRole('heading',{name:'order_event_completeness',exact:true}).waitFor()
+    expect(await developerDesk.getByRole('button',{name:/打开 (DataWorks|Flink)/u}).count()).toBe(0)
+    expect(await developerPage.locator('iframe[data-sidebar-browser-frame="iframe"]').count()).toBe(2)
+    expect(await developerPage.locator('iframe[data-sidebar-browser-frame="iframe"]:visible').count()).toBe(0)
+    await developerDesk.getByRole('button',{name:'查看交接证据'}).click()
+    await developerDesk.getByText('交接依据',{exact:true}).waitFor()
+    if(dir)await developerPage.screenshot({path:join(dir,'01zf1-project-second-component-1440.png')})
+    await developerWork.getByRole('button',{name:'切换已打开工作区 order_metric',exact:true}).click()
+    await developerDesk.getByRole('heading',{name:'order_metric',exact:true}).waitFor()
+    expect(await dwFrame.getByRole('textbox',{name:'暂存输入'}).inputValue()).toBe('draft stays with this tab')
+    await developerWork.getByRole('button',{name:'关闭工作区 order_event_completeness',exact:true}).click()
+    expect(await developerWork.getByRole('button',{name:'关闭工作区 order_event_completeness',exact:true}).count()).toBe(0)
+    expect(await dwFrame.getByRole('textbox',{name:'暂存输入'}).inputValue()).toBe('draft stays with this tab')
+    if(dir)await developerPage.screenshot({path:join(dir,'01zf2-project-return-component-1440.png')})
     await developerDesk.getByRole('button',{name:'打开 DataWorks 测试入口',exact:true}).click()
     await expect.poll(()=>developerPage.locator('[data-main-focus="true"]').count()).toBe(1)
     await developerDesk.getByRole('button',{name:'交付关系',exact:true}).click()
@@ -466,6 +486,13 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     await developerPage.setViewportSize({width:1440,height:900})
     expect(await developerPage.locator('[data-conversation-scroll]:visible').count()).toBe(0)
     expect(await developerDesk.locator('iframe[data-sidebar-browser-frame="iframe"]').count()).toBe(2)
+    // Full grant loss also releases the inactive managed pages, not just the
+    // currently visible desk. No prior browser occurrence may survive.
+    await developerDesk.getByRole('button',{name:'退出沉浸',exact:true}).click()
+    await developerWork.getByRole('complementary',{name:'组件工作清单'}).locator('button[data-work-item]').filter({hasText:'order_event_completeness'}).click()
+    await developerDesk.getByRole('heading',{name:'order_event_completeness',exact:true}).waitFor()
+    expect(await developerPage.locator('iframe[data-sidebar-browser-frame="iframe"]').count()).toBe(2)
+    expect(await developerPage.locator('iframe[data-sidebar-browser-frame="iframe"]:visible').count()).toBe(0)
     developerRevoked=true
     for(const dispose of developerBindings.values())dispose()
     developerBindings.clear()
