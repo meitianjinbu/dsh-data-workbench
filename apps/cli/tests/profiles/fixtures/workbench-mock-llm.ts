@@ -46,6 +46,39 @@ class WorkbenchMockAdapter extends LlmAdapter {
       return
     }
     const toolResult = last?.role === 'tool' ? last : undefined
+    if(process.env.WORKBENCH_PROFESSIONAL_AGENT==='1'){
+      // Deterministic provider chooses the next native tool from the real prior
+      // tool receipt, not a prerecorded response or fabricated handoff.
+      let name:string,args:object
+      if(!toolResult){name='professional_context_read';args={}}
+      else{
+        if(toolResult.isError)throw Error('Professional fixture tool rejected')
+        const value=JSON.parse(toolResult.content.filter(b=>b.type==='text').map(b=>b.text).join(''))
+        if(toolResult.toolCallId==='professional-context'){
+          if(value.authorized!==false||value.item?.componentId!=='order_metric'||value.reference?.componentId!==value.item.componentId||value.item.platformTargets!==undefined)throw Error('Incorrect exact professional context')
+          const input=JSON.parse(value.item.developmentInputJson)
+          if(!input.obligations.some((o:{id:string})=>o.id==='order-lag-obligation'))throw Error('Missing formal obligation')
+          name='professional_focus_suggest';args={referenceJson:JSON.stringify(value.reference),target:'input',obligationId:'order-lag-obligation'}
+        }else{
+          if(toolResult.toolCallId!=='professional-focus'||value.authorized!==false||value.target!=='input'||value.obligationId!=='order-lag-obligation')throw Error('Missing read-only focus receipt')
+          const reply=JSON.stringify(value)
+          yield {type:'block-start',index:0,blockType:'text'}
+          yield {type:'text-delta',index:0,text:reply}
+          yield {type:'block-end',index:0,block:{type:'text',text:reply}}
+          yield {type:'usage',usage:{inputTokens:7,outputTokens:5}}
+          yield {type:'finish',reason:{kind:'stop'}}
+          return
+        }
+      }
+      const id=brandString<ToolCallId>(name==='professional_context_read'?'professional-context':'professional-focus')
+      const argumentsDelta=JSON.stringify(args)
+      yield {type:'block-start',index:0,blockType:'tool-call'}
+      yield {type:'tool-call-delta',index:0,id,name,argumentsDelta}
+      yield {type:'block-end',index:0,block:{type:'tool-call',id,name,arguments:argumentsDelta}}
+      yield {type:'usage',usage:{inputTokens:11,outputTokens:3}}
+      yield {type:'finish',reason:{kind:'tool-calls'}}
+      return
+    }
     if(process.env.WORKBENCH_BP_AGENT==='1'){
       const result=toolResult?.content.filter(b=>b.type==='text').map(b=>b.text).join('')
       const value=result?JSON.parse(result):null

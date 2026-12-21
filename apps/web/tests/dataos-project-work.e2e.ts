@@ -14,7 +14,7 @@ import {createSqliteReviewGateway} from '../../../workbench/requirements/src/sql
 import {seedFixtureNativeProducts,authorizeFixtureProductMetadata} from '../../../workbench/requirements/src/fixture-native-products.mjs'
 import {nativeDocumentHash} from '../../../workbench/requirements/src/native-contracts.mjs'
 import {installDataOSAuthority,type ProfessionalFocusReader} from '../../../workbench/requirements/src/dataos-host-plugin.ts'
-import {createScopedProfessionalAgent} from '../../../workbench/requirements/src/dataos-professional-agent.ts'
+import {createScopedProfessionalAgent,registerNativeProfessionalTools} from '../../../workbench/requirements/src/dataos-professional-agent.ts'
 import {professionalScope} from '../../../packages/extensions/dataos/src/professional-work.ts'
 import {readAnalysisFrame,readGovernanceReference} from '../../../workbench/requirements/src/dataos-analysis-reader.ts'
 import {governanceReference,resolveGovernanceReference} from '../../../packages/extensions/dataos/src/governance-reference.ts'
@@ -148,9 +148,8 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    // Intentionally misconfigured policy: the Host must never forward a BI recipient's platform entry.
    component.ownerRole==='BI_OWNER'?(misconfiguredBiPolicyCalls++,[{id:'blocked-bi',platform:'DATAWORKS',label:'错误授权测试入口',url:'https://workspace.test/blocked-bi'}]):[]
  },undefined,(principal,item)=>focusReader?.(principal,item))
- const professionalAgentService=createScopedProfessionalAgent(authority,agent=>'id' in agent&&typeof agent.id==='string'&&scaffold.ctx.agents.get(brandString<SessionId>(agent.id))===agent)
+ const professionalAgentService=createScopedProfessionalAgent(authority,agent=>'id' in agent&&typeof agent.id==='string'&&scaffold.ctx.agents.get(brandString<SessionId>(agent.id))===agent,registerNativeProfessionalTools)
  focusReader=professionalAgentService.lookup
- await scaffold.ctx.plugin(professionalAgentService.plugin)
  onTestFinished(()=>professionalAgentService.close())
  // Count distinct real Host lease contexts rather than timer ticks. The
  // navigation and main panel must share one passive carrier per roster.
@@ -424,8 +423,13 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
      const result=await scaffold.ctx.tools.execute({agent:handle.agent,signal:new AbortController().signal,calls:[{type:'tool-call',id:brandString<ToolCallId>(randomUUID()),name,arguments:JSON.stringify(args)}]})
      return result.results[0]?.result
     }
+    await handle.agent.whenIdle()
+    expect(scaffold.ctx.tools.get('professional_context_read',handle.agent)).toBeUndefined()
+    expect(scaffold.ctx.tools.get('professional_context_read')).toBeUndefined()
     expect((await dispatch('professional_context_read',{}))?.isError).toBe(true)
     await professionalAgentService.bindAgent(handle.agent,agentPeer,scope)
+    expect(scaffold.ctx.tools.get('professional_context_read',handle.agent)).toBeDefined()
+    expect(scaffold.ctx.tools.get('professional_context_read')).toBeUndefined()
     const contextResult=await dispatch('professional_context_read',{})
     expect(contextResult?.isError).toBe(false)
     if(typeof contextResult?.value!=='string')throw Error('Missing native professional read receipt')
@@ -461,6 +465,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     // Revoke the advisory separately: current assignment and workspace stay intact.
     revokeAgentPeer()
     await suggested.waitFor({state:'detached',timeout:20_000})
+    expect(scaffold.ctx.tools.get('professional_context_read',handle.agent)).toBeUndefined()
     expect((await dispatch('professional_context_read',{}))?.isError).toBe(true)
     await formalInput.getByRole('cell',{name:'order_id',exact:true}).waitFor()
     await developerDesk.getByRole('tab',{name:/研发输入/u}).locator('[data-dockkit-tab-close]').click()

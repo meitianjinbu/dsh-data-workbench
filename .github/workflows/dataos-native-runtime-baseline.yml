@@ -78,7 +78,7 @@ jobs:
             console.log("Verified all "+required.length+" required Host test files executed and passed");
           '
       - name: Native Agent investigation and persistent candidate journey
-        run: pnpm exec vitest run --config vitest.e2e.config.ts apps/cli/tests/profiles/workbench-requirements.e2e.ts -t 'N01 native Mock LLM discovers|N02 native scoped Agent|N03 native scoped Agent collaboration|N04 native committed business event|N05 native managed cold restoration' --retry=0
+        run: pnpm exec vitest run --config vitest.e2e.config.ts apps/cli/tests/profiles/workbench-requirements.e2e.ts -t 'N01 native Mock LLM discovers|N02 native scoped Agent|N03 native scoped Agent collaboration|N04 native committed business event|N05 native managed cold restoration|N06 native professional Agent' --retry=0
       - name: Install native browser test engine
         run: pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium
       - name: Native Web project and contract journey

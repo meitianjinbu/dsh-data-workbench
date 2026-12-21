@@ -14,6 +14,8 @@ import {seedFixtureNativeProducts,authorizeFixtureProductMetadata} from '../../.
 import {readAnalysisFrame} from '../../../../../workbench/requirements/src/dataos-analysis-reader.ts'
 import {readPortFrame} from '../../../../../workbench/requirements/src/dataos-port-reader.ts'
 import {validatePortCandidate} from '../../../../../workbench/requirements/src/dataos-candidate.ts'
+import {orderFormalFixture} from '../../../../../workbench/requirements/tests/fixtures/order-formal.ts'
+import {professionalScope} from '../../../../../packages/extensions/dataos/src/professional-work.ts'
 import {nativeDocumentHash} from '../../../../../workbench/requirements/src/native-contracts.mjs'
 import type {PortRequest,SaveCandidateRequest} from '../../../../../packages/extensions/dataos/src/types.ts'
 const record=(value:unknown):value is Record<string,unknown>=>typeof value==='object'&&value!==null&&!Array.isArray(value)
@@ -92,7 +94,87 @@ async function candidateProbe(draft:unknown,mode:'save'|'reopen',sessionId?:stri
 }
 
 try {
-  if(phase==='scoped-cold-prepare'||phase==='scoped-cold-answer'||phase==='scoped-cold-restore'||phase==='scoped-cold-replay'){
+  if(phase==='professional-agent-review'){
+    const path=process.env.WORKBENCH_SCOPED_DB
+    if(!path)throw Error('Missing professional fixture database')
+    const demandId='professional-order-demand',projectId='local-project',tenantId='local-fixture'
+    const bp={tenantId,actorId:'bp',roles:['DATA_BP'],projectIds:[projectId]}
+    const business={tenantId,actorId:'business',roles:['BUSINESS'],projectIds:[projectId]}
+    const developer={tenantId,actorId:'developer',roles:['DATA_DEVELOPER'],projectIds:[projectId]}
+    const order=orderFormalFixture(tenantId,demandId,true)
+    let bpPolicyCalls=0
+    await ctx.plugin(createDataOSRuntimePlugin({
+      host:{path,authorizeProductMetadata:authorizeFixtureProductMetadata,
+       authorizeBaseline:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,referencesResolved:true,authorizationId:'professional-fixture-baseline'}),
+       authorizeHandoff:({principal,subjectHash,subject})=>{
+        const componentId=record(subject)&&record(subject.component)?subject.component.id:undefined
+        if(componentId!=='order_metric'&&componentId!=='order_event_completeness')throw Error('Unexpected handoff')
+        return {actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'professional-fixture-handoff',ownerRole:'DATA_DEVELOPER',recipient:{tenantId,projectId,actorId:developer.actorId,role:'DATA_DEVELOPER'},developmentContext:order.developmentContext(componentId)}
+       }},
+      connector:{async search(){return []}},authorizeAgent:()=>{bpPolicyCalls++;return null},enableProfessionalAgents:true,
+    }))
+    const runtime=ctx.dataosRuntime,authority=runtime.authority,gateway=authority.gateway
+    const peer=()=>({signal:new AbortController().signal})
+    const businessPeer=peer(),bpPeer=peer(),agentPeer=peer(),userPeer=peer()
+    for(const [p,principal] of [[businessPeer,business],[bpPeer,bp],[userPeer,developer]] as const)authority.bind(p,principal,Date.now()+120000)
+    const revokeAgent=authority.bind(agentPeer,developer,Date.now()+120000)
+    const b=authority.lease(businessPeer)!,p=authority.lease(bpPeer)!,u=authority.lease(userPeer)!
+    const command=(id:string)=>({demandId,commandId:id,idempotencyKey:id})
+    await gateway.submitDemand(b.context,{...command('submit'),projectId,title:'订单实时链路需求',intake:{message:'订单实时链路时效',sourceRefs:[],attachments:[]}})
+    await gateway.advanceDemand(p.context,{...command('claim'),expectedRevision:1,next:'ANALYZING'})
+    const intent=await gateway.saveIntentDraft(p.context,{...command('intent'),expectedRevision:2,intent:{goal:'监控订单数据到达时效',consumptionRequirements:[{scenario:'实时经营看板'}]}})
+    let revision=3
+    for(const artifact of order.documents)await gateway.saveDomainArtifact(p.context,{...command('artifact-'+artifact.kind),expectedRevision:revision++,kind:artifact.kind,document:artifact.document})
+    await gateway.saveAgreementDraft(p.context,{...command('draft'),expectedRevision:revision++,intentRevision:1,intentHash:intent.contentHash,components:order.components,formalAgreement:order.agreement})
+    await gateway.advanceDemand(p.context,{...command('review'),expectedRevision:revision++,next:'READY_FOR_REVIEW'})
+    const ready=await gateway.prepareAgreementBaseline(p.context,{demandId,draftRevision:1})
+    const baseline=await gateway.baselineAgreement(p.context,{...command('baseline'),expectedRevision:revision++,draftRevision:1,subjectHash:ready.subjectHash})
+    for(const componentId of ['order_metric','order_event_completeness'])await gateway.handoffComponent(p.context,{...command('handoff-'+componentId),expectedRevision:revision++,agreementHash:baseline.contentHash,componentId})
+    const before=await gateway.listProfessionalWork(u.context)
+    if(before.status!=='available'||before.items.length!==2)throw Error('Missing recipient work')
+    const metric=before.items.find(item=>item.componentId==='order_metric')
+    const other=before.items.find(item=>item.componentId==='order_event_completeness')
+    const scope=metric&&professionalScope(metric),otherScope=other&&professionalScope(other)
+    if(!scope||!otherScope)throw Error('Missing exact scope')
+    const deadline=Date.now()+15000
+    let agent=ctx.agents.list().find(a=>a.session.header.origin!=='subagent')
+    while(!agent&&Date.now()<deadline){await new Promise(r=>setTimeout(r,50));agent=ctx.agents.list().find(a=>a.session.header.origin!=='subagent')}
+    if(!agent||!runtime.bindProfessionalAgent)throw Error('Missing dedicated native Agent')
+    await agent.whenIdle()
+    const readName='professional_context_read',focusName='professional_focus_suggest'
+    const names=()=>ctx.tools.getAll(agent).map(t=>t.name)
+    const absentBefore=!names().includes(readName)&&!names().includes(focusName)&&!ctx.tools.get(readName)
+    if(!absentBefore)throw Error('Unbound professional tools exposed')
+    await runtime.bindProfessionalAgent(agent,agentPeer,scope)
+    const scopedCatalog=names().includes(readName)&&names().includes(focusName)&&!ctx.tools.get(readName)
+    if(!scopedCatalog)throw Error('Professional tools not scoped')
+    const calls:string[]=[]
+    const turn=await runFixtureTurn(ctx,{task:'查看当前订单研发交接，建议定位到需核查的契约义务。只读，不执行。',onEvent(_id,event){
+      if(event.type==='assistant/message')for(const block of event.data.message.content)if(block.type==='tool-call')calls.push(block.name)
+    }})
+    const focus=JSON.parse(turn.output)
+    if(turn.sessionId!==agent.id||focus.target!=='input'||focus.obligationId!=='order-lag-obligation'||focus.reference.componentId!=='order_metric'||focus.authorized!==false)throw Error('Native focus receipt mismatch')
+    const readHost=()=>ctx.dataosAuthority.listProfessionalWork!(u.context,u.signal)
+    const advised=await readHost()
+    if(advised.status!=='available'||nativeDocumentHash(advised.items.find(item=>item.componentId==='order_metric')?.focusSuggestion)!==nativeDocumentHash(focus)||advised.items.find(item=>item.componentId==='order_event_completeness')?.focusSuggestion)throw Error('Host advisory escaped scope')
+    const policyBefore=bpPolicyCalls
+    const bpDenied=(await runtime.refreshAgent(agent)).status==='denied'&&bpPolicyCalls===policyBefore
+    let reassignmentDenied=false
+    try{await runtime.bindProfessionalAgent(agent,agentPeer,otherScope)}catch{reassignmentDenied=true}
+    if(!bpDenied||!reassignmentDenied)throw Error('Dedicated Agent context was reused')
+    // Rebinding the same exact assignment after a native turn is permitted.
+    await runtime.bindProfessionalAgent(agent,agentPeer,scope)
+    const replay=(await ctx.tools.execute({agent,signal:new AbortController().signal,calls:[{type:'tool-call',id:brandString<ToolCallId>('professional-fixture-withdraw'),name:focusName,arguments:JSON.stringify({referenceJson:JSON.stringify(focus.reference),target:'input',obligationId:'order-lag-obligation'})}]})).results[0]?.result
+    if(replay?.isError!==false)throw Error('Same-scope advisory did not recover')
+    const reattached=await readHost()
+    if(reattached.status!=='available'||!reattached.items.find(item=>item.componentId==='order_metric')?.focusSuggestion)throw Error('Missing advisory before grant withdrawal')
+    revokeAgent()
+    const after=await readHost()
+    const withdrawn=!names().includes(readName)&&!names().includes(focusName)&&after.status==='available'&&after.items.every(item=>!item.focusSuggestion)
+    if(!withdrawn||nativeDocumentHash(after)!==nativeDocumentHash(before))throw Error('Revocation changed durable handoff')
+    await runtime.releaseAgent(agent)
+    process.stdout.write('WORKBENCH_PROFESSIONAL_AGENT '+JSON.stringify({calls,focus,sessionId:turn.sessionId,usage:turn.usage,absentBefore,scopedCatalog,bpDenied,reassignmentDenied,withdrawn,unchanged:true})+'\n')
+  }else if(phase==='scoped-cold-prepare'||phase==='scoped-cold-answer'||phase==='scoped-cold-restore'||phase==='scoped-cold-replay'){
     const path=process.env.WORKBENCH_SCOPED_DB,readyPath=process.env.WORKBENCH_COLLAB_READY
     if(!path||!readyPath)throw Error('Missing cold restore fixture paths')
     const preparing=phase==='scoped-cold-prepare',answering=phase==='scoped-cold-answer',replaying=phase==='scoped-cold-replay'

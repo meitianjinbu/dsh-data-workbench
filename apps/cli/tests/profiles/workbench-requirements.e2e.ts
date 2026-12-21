@@ -613,3 +613,19 @@ it('N05 native managed cold restoration reauthorizes across processes and replay
   expect(replay).toMatchObject({sessionId:prepared.sessionId,preflights:1,actualResumes:1,recovered:{status:'settled',acknowledged:0},pendingAfter:0,resumeMarkers:1,replaying:true,calls:restored.calls,draft:restored.draft})
  }finally{await rm(dir,{recursive:true,force:true})}
 },400000)
+
+
+it('N06 native professional Agent reads exact handoff and suggests only its formal focus',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'workbench-professional-agent-'))
+ try{
+  const patch=join(dir,'professional.patch.yml')
+  await writeFile(patch,JSON.stringify([{insert:[{id:'workbench-requirement-diagnostics',name:subjectPlugin},{id:'workbench-mock-llm',name:agentMock}]},{id:'fixture-root-agent',config:{provider:'workbench-mock',model:'workbench-mock',cwd:dir}}]))
+  const {stdout,stderr}=await runLoaderSmoke({label:'workbench-professional-agent',tempDirPrefix:'workbench-professional-run-',binScript:driver,libBinScript:driver,binArgs:[basePatch,patch,'professional-agent-review'],configPath:patch,tsconfigPath:tsconfig,mode:'src',sourceImport:'tsx/esm',processTimeoutMs:90000,env:{DSH_TELEMETRY_DISABLED:'1',WORKBENCH_PROFESSIONAL_AGENT:'1',WORKBENCH_SCOPED_DB:join(dir,'requirements.db')}})
+  expect(stdout+'\n'+stderr).not.toMatch(/typert-loader[^\n]*(?:failed to register|AggregateError|failed:|ERR_MODULE_NOT_FOUND)/i)
+  const line=stdout.split('\n').find(v=>v.startsWith('WORKBENCH_PROFESSIONAL_AGENT '))
+  expect(line).toBeDefined()
+  const proof=JSON.parse(line!.slice('WORKBENCH_PROFESSIONAL_AGENT '.length))
+  expect(proof).toMatchObject({calls:['professional_context_read','professional_focus_suggest'],focus:{target:'input',obligationId:'order-lag-obligation',reference:{componentId:'order_metric',ownerRole:'DATA_DEVELOPER',authorized:false},authorized:false},absentBefore:true,scopedCatalog:true,bpDenied:true,reassignmentDenied:true,withdrawn:true,unchanged:true,sessionId:expect.any(String)})
+  expect(proof.usage.inputTokens).toBeGreaterThan(0)
+ }finally{await rm(dir,{recursive:true,force:true})}
+},110000)

@@ -13,7 +13,8 @@
     "src/delivery-snapshot.ts",
     "src/governance-reference.ts",
     "src/business-questions.ts",
-    "src/professional-work.ts"
+    "src/professional-work.ts",
+    "src/professional-input.ts"
   ],
   "references": [
     {
