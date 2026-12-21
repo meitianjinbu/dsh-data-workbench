@@ -6,11 +6,42 @@ import {decodeBusinessQuestions} from '../business-questions.ts'
 
 type WorkStream<F> = AsyncIterable<Pick<RemoteStreamItem<F>, 'value' | 'signal' | 'accept'>> & Pick<RemoteStream<F>, 'dispose'>
 type CreateStream<F> = (options: RemoteStreamOptions<F>) => WorkStream<F>
-type Follower<F> = (signal: AbortSignal, onCarrierLost: () => void) => AsyncIterable<F>
+/** Passive sharing is opt-in; ordinary followers always open an independent read. */
+export type AuthorizedFollower<F> = ((signal: AbortSignal, onCarrierLost: () => void) => AsyncIterable<F>) & {
+ readonly observe?:(signal:AbortSignal,onCarrierLost:()=>void,receive:(frame:F)=>void)=>void
+ readonly refresh?:()=>void
+ readonly isCurrent?:(frame:unknown)=>boolean
+}
+type Follower<F> = AuthorizedFollower<F>
 export type ProfessionalWorkFollower=Follower<ProfessionalWorkFrame>
 export type WorkFollower=Follower<WorkListFrame>
 export type FollowDemandAnalysis=(scope:DemandScope,signal:AbortSignal,onCarrierLost:()=>void)=>AsyncIterable<WorkListFrame>
 export type BusinessQuestionFollower=Follower<BusinessQuestionFrame>
+
+/** Deliver each role snapshot within its carrier generation. Shared observers
+ * reconcile synchronously so a disappearing question always cancels its lease;
+ * independent followers retain normal terminal semantics.
+ * @param follow - authorized display follower.
+ * @param signal - view lifetime.
+ * @param lost - synchronous withdrawal handler.
+ * @param receive - frame handler; false terminates an independent reader.
+ * @param ended - independent reader failure or completion handler.
+ * @returns nothing; the signal owns the subscription. */
+export function observeAuthorizedWork<F>(follow:AuthorizedFollower<F>,signal:AbortSignal,lost:()=>void,receive:(frame:F)=>boolean,ended:()=>void):void{
+ if(signal.aborted)return
+ const withdraw=()=>{if(!signal.aborted)lost()}
+ if(follow.observe){follow.observe(signal,withdraw,frame=>{if(!signal.aborted)receive(frame)});return}
+ void(async()=>{
+  try{
+   for await(const frame of follow(signal,withdraw)){
+    if(signal.aborted)return
+    if(follow.isCurrent&&!follow.isCurrent(frame))continue
+    if(!receive(frame))return
+   }
+  }catch{/* authorized view is unavailable */}
+  if(!signal.aborted)ended()
+ })()
+}
 
 /** Follow authorized snapshots with native DSH carrier recovery. A carrier loss withdraws
  * the current projection immediately; explicit denial and malformed frames are terminal.

@@ -44,3 +44,43 @@ describe('project attention preserves explicit scope',()=>{
   await waitFor(()=>expect(ui.getByText('Other work')).toBeTruthy())
  })
 })
+
+it('uses shared display metadata but never reuses it for the independent Session-entry authorization',async()=>{
+ const row={demandId:'a',projectId:'p1',title:'Work with a revoked entry',status:'ANALYZING',revision:2,sessionId:'s1'}
+ const display=vi.fn(async function*(signal:AbortSignal){
+  yield {status:'available',items:[row],hasMore:false} satisfies WorkListFrame
+  await new Promise<void>(resolve=>{if(signal.aborted)resolve();else signal.addEventListener('abort',()=>resolve(),{once:true})})
+ })
+ const reauthorize=vi.fn(async function*(){yield {status:'unavailable'} satisfies WorkListFrame})
+ const open=vi.fn()
+ const ui=render(<AssignedWorkPanel follow={reauthorize} observe={display} sessionAvailable={()=>true} openSession={open} attention={()=>undefined} attentionOrder={[]}/>)
+ await ui.findByText(row.title)
+ expect(display).toHaveBeenCalledTimes(1);expect(reauthorize).not.toHaveBeenCalled()
+ fireEvent.click(ui.getByRole('button',{name:'继续工作'}))
+ await waitFor(()=>expect(reauthorize).toHaveBeenCalledTimes(1))
+ expect(open).not.toHaveBeenCalled()
+})
+
+it('cancels an in-flight fresh Session check if the displayed binding is withdrawn and then restored',async()=>{
+ const row={demandId:'a',projectId:'p1',title:'Transient binding',status:'ANALYZING',revision:2,sessionId:'s1'}
+ const frame:WorkListFrame={status:'available',items:[row],hasMore:false}
+ let change=()=>{},confirm=()=>{}
+ const changeGate=new Promise<void>(resolve=>{change=resolve}),confirmation=new Promise<void>(resolve=>{confirm=resolve})
+ const display=async function*(signal:AbortSignal):AsyncIterable<WorkListFrame>{
+  yield frame;await changeGate
+  if(signal.aborted)return
+  yield {status:'available',items:[],hasMore:false};yield frame
+  await new Promise<void>(resolve=>{if(signal.aborted)resolve();else signal.addEventListener('abort',()=>resolve(),{once:true})})
+ }
+ const reauthorize=vi.fn(async function*(signal:AbortSignal){await confirmation;if(!signal.aborted)yield frame})
+ const open=vi.fn()
+ const ui=render(<AssignedWorkPanel follow={reauthorize} observe={display} sessionAvailable={()=>true} openSession={open} attention={()=>undefined} attentionOrder={[]}/>)
+ await ui.findByText(row.title)
+ fireEvent.click(ui.getByRole('button',{name:'继续工作'}))
+ await waitFor(()=>expect(reauthorize).toHaveBeenCalledTimes(1))
+ await act(async()=>{change();await changeGate})
+ expect(reauthorize.mock.calls[0]?.[0].aborted).toBe(true)
+ await act(async()=>{confirm();await confirmation})
+ expect(open).not.toHaveBeenCalled()
+ expect(ui.getByText(row.title)).toBeTruthy()
+})

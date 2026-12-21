@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import {afterEach,it,expect} from 'vitest'
-import {cleanup,fireEvent,render} from '@testing-library/react'
-import {ProfessionalWork} from '../src/client/ProfessionalWork.tsx'
+import {act,cleanup,fireEvent,render,waitFor} from '@testing-library/react'
+import {shareAuthorizedRoster} from '../src/client/shared-session-work.ts'
+import {decodeProfessionalWork} from '../src/professional-work.ts'
+import {ProfessionalWork,useProfessionalWork} from '../src/client/ProfessionalWork.tsx'
 import type {ProfessionalWorkItem,ProfessionalWorkFrame} from '../src/types.ts'
 afterEach(cleanup)
 const item:ProfessionalWorkItem={projectId:'second',demandId:'d1',title:'订单交付',aggregateRevision:8,agreementHash:'a'.repeat(64),subjectHash:'b'.repeat(64),componentId:'orders',componentType:'DATASET',workScope:'DEVELOPMENT',action:'CREATE',ownerRole:'DATA_DEVELOPER',state:'INVALIDATED',specificationJson:'{"name":"订单明细"}',developmentInputJson:null,dependencyIds:[],authorized:false}
-const work=(frame:ProfessionalWorkFrame)=>({frame,seen:true,refresh:()=>{}})
+const work=(frame:ProfessionalWorkFrame)=>({frame,seen:true,occurrences:new Map(),refresh:()=>{}})
 it('uses actual DockKit tools for an authorized component; closes floats and clears work on withdrawal',()=>{
  const frame:ProfessionalWorkFrame={status:'available',items:[item],hasMore:false}
  const ui=render(<ProfessionalWork work={work(frame)}/>)
@@ -142,4 +144,28 @@ it('shows an authorized empty professional inbox and receives the first assignme
  ui.rerender(<ProfessionalWork work={work({status:'available',items:[{...item,ownerRole:'BI_OWNER'}],hasMore:false})}/>)
  fireEvent.click(ui.getByRole('button',{name:/orders/}))
  expect(ui.getByRole('region',{name:'组件交付工作区'})).toBeTruthy()
+})
+
+it('releases old DockKit occurrences even when the same component is reassigned before React renders the intermediate empty roster',async()=>{
+ const frame:ProfessionalWorkFrame={status:'available',items:[item],hasMore:false}
+ let restore=()=>{}
+ const change=new Promise<void>(resolve=>{restore=resolve})
+ const follow=shareAuthorizedRoster<ProfessionalWorkFrame>(async function*(signal:AbortSignal):AsyncIterable<ProfessionalWorkFrame>{
+  yield frame
+  await change
+  if(signal.aborted)return
+  yield {status:'available',items:[],hasMore:false,eligibleRoles:['DATA_DEVELOPER']}
+  yield frame
+  await new Promise<void>(resolve=>{if(signal.aborted)resolve();else signal.addEventListener('abort',()=>resolve(),{once:true})})
+ },decodeProfessionalWork,{status:'unavailable'})
+ function View(){const work=useProfessionalWork(follow,true);return <ProfessionalWork work={work}/>}
+ const ui=render(<View/>)
+ await ui.findByText('orders')
+ fireEvent.click(ui.getByRole('button',{name:/orders/}))
+ const original=ui.getByRole('region',{name:'组件交付工作区'})
+ fireEvent.click(ui.getByRole('button',{name:'查看交接证据'}))
+ expect(original.querySelectorAll('[data-dockkit-tab]')).toHaveLength(2)
+ await act(async()=>{restore();await change})
+ await waitFor(()=>expect(ui.getByRole('region',{name:'组件交付工作区'})).not.toBe(original))
+ expect(ui.getByRole('region',{name:'组件交付工作区'}).querySelectorAll('[data-dockkit-tab]')).toHaveLength(1)
 })

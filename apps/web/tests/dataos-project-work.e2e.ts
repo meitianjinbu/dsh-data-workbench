@@ -6,7 +6,7 @@ import type {SessionId} from '@deepseek-ai/dsh-session'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {chromium} from 'playwright'
-import {expect,it,onTestFinished} from 'vitest'
+import {expect,it,onTestFinished,vi} from 'vitest'
 import {launchWebScaffold,seedSession,watchConsole} from './scaffold.ts'
 import {expandOwningTurnProcess,newEnglishPage,saveFailureShot} from './support.ts'
 import {createSqliteReviewGateway} from '../../../workbench/requirements/src/sqlite-gateway.mjs'
@@ -144,6 +144,13 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    // Intentionally misconfigured policy: the Host must never forward a BI recipient's platform entry.
    component.ownerRole==='BI_OWNER'?(misconfiguredBiPolicyCalls++,[{id:'blocked-bi',platform:'DATAWORKS',label:'错误授权测试入口',url:'https://workspace.test/blocked-bi'}]):[]
  })
+ // Count distinct real Host lease contexts rather than timer ticks. The
+ // navigation and main panel must share one passive carrier per roster.
+ const assignedReads=vi.spyOn(authority.gateway,'listAssignedWork')
+ const professionalReads=vi.spyOn(authority.gateway,'listProfessionalWork')
+ onTestFinished(()=>{assignedReads.mockRestore();professionalReads.mockRestore()})
+ const assignedLeases=()=>new Set(assignedReads.mock.calls.filter(([context,selector])=>selector===undefined&&authority.principalForContext(context)?.actorId===bp.actorId).map(([context])=>context))
+ const recipientLeases=()=>new Set(professionalReads.mock.calls.filter(([context])=>authority.principalForContext(context)?.actorId===professional.actorId).map(([context])=>context))
  type GatewayPeer=Parameters<typeof scaffold.ctx.typertGateway.stream>[0]['peer']
  let pagePeer:GatewayPeer|undefined
  let muxPeer:GatewayPeer|undefined
@@ -257,9 +264,12 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    }
    await capture('01-my-work-1440')
    const projectNav=page.getByRole('navigation',{name:'DataOS 工作台'}).getByRole('button',{name:'项目交付',exact:true})
+   await projectNav.waitFor({timeout:30_000})
+   expect(assignedLeases().size).toBe(1)
    await projectNav.click({timeout:30_000})
    await page.getByRole('heading',{name:'项目目录',exact:true}).waitFor()
    await work.getByRole('button',{name:'进入项目 local-project',exact:true}).waitFor({timeout:20_000})
+   expect(assignedLeases().size).toBe(1)
    expect(await work.getByText('V5 月度续约率需求',{exact:true}).count()).toBe(0)
    await capture('01p-project-directory-1440')
    await work.getByRole('button',{name:'进入项目 second-project',exact:true}).click()
@@ -297,6 +307,8 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     const recipientWork=recipientPage.getByRole('region',{name:'专业交付工作'})
     await recipientWork.getByText('当前没有已分配的交付组件',{exact:true}).waitFor({timeout:30_000})
     await recipientWork.getByText('BI 负责人',{exact:true}).waitFor()
+    await recipientPage.locator('[data-dataos-shell="navigation"]').getByText('BI 负责人',{exact:true}).waitFor()
+    expect(recipientLeases().size).toBe(1)
     expect(await recipientPage.getByRole('button',{name:'项目交付',exact:true}).count()).toBe(0)
     expect(await recipientWork.getByRole('region',{name:'组件交付工作区'}).count()).toBe(0)
     const beforeAssignment=process.env.DATAOS_WEB_EVIDENCE_DIR
@@ -308,6 +320,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     verification=await gateway.recordConsumptionVerification(bp,{...orderCommand('verify'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash})
     expect(verification.consumptionStatus).toBe('FAIL')
     await recipientWork.getByRole('button',{name:/order_dashboard/u}).waitFor({timeout:30_000})
+    expect(recipientLeases().size).toBe(1)
     expect(await recipientWork.getByText('order_metric',{exact:true}).count()).toBe(0)
     expect(await recipientPage.getByText('V5 月度续约率需求',{exact:true}).count()).toBe(0)
     expect(await recipientPage.getByRole('button',{name:'项目交付',exact:true}).count()).toBe(0)
@@ -998,6 +1011,9 @@ it('loads the business work surface through the native Remote, commits a scoped 
  await workspace.attachSession(sessionId)
  await gateway.bindDemandSession(bp,{demandId:id,sessionId})
  const authority=installDataOSAuthority(scaffold.ctx,{path,authorizeProductMetadata:authorizeFixtureProductMetadata})
+ const businessReads=vi.spyOn(authority.gateway,'listBusinessQuestions')
+ onTestFinished(()=>{businessReads.mockRestore()})
+ const businessLeases=()=>new Set(businessReads.mock.calls.filter(([context])=>authority.principalForContext(context)?.actorId===business.actorId).map(([context])=>context))
  type GatewayPeer=Parameters<typeof scaffold.ctx.typertGateway.stream>[0]['peer']
  const marker=randomUUID(),bpMarker=randomUUID(),cookie='dataos_business_e2e',expiresAt=Date.now()+300_000
  const bindings=new Map<GatewayPeer,()=>void>()
@@ -1038,6 +1054,8 @@ it('loads the business work surface through the native Remote, commits a scoped 
    await launcher.click()
    const inbox=page.getByRole('region',{name:'业务待确认工作'})
    await inbox.getByText('当前没有需要你确认的问题',{exact:true}).waitFor({timeout:30_000})
+   await page.locator('[data-dataos-shell="navigation"]').getByText('业务协作',{exact:true}).waitFor()
+   expect(businessLeases().size).toBe(1)
    await capture('05-business-inbox-empty-1440')
    await ask('q1',firstQuestion,'BUSINESS')
    await ask('q2',secondQuestion,'BUSINESS')
@@ -1059,6 +1077,7 @@ it('loads the business work surface through the native Remote, commits a scoped 
    await ask('q-late',arrivingQuestion,'BUSINESS')
    await inbox.getByText(arrivingQuestion,{exact:true}).waitFor({timeout:25_000})
    expect(await first.getByRole('textbox',{name:'你的答复'}).inputValue()).toBe('按销售 CRM 客户统计')
+   expect(businessLeases().size).toBe(1)
    await capture('05a1-business-arrival-resident-draft-1440')
    // BP is already observing My Work when the other actor commits an answer.
    const bpPage=await newEnglishPage(browser)
@@ -1087,6 +1106,7 @@ it('loads the business work surface through the native Remote, commits a scoped 
     await capture('05a-business-answer-1440')
     await submit.click()
     await inbox.getByText('答复已提交，等待 AI 继续处理',{exact:true}).waitFor({timeout:20_000})
+    await expect.poll(()=>businessLeases().size,{timeout:20_000}).toBe(2)
     await expect.poll(()=>inbox.getByText(firstQuestion,{exact:true}).count()).toBe(0)
     expect((await gateway.getCollaboration(business,{requestId:'q1'})).status).toBe('ANSWERED')
     expect((await gateway.loadDemandState(bp,{demandId:id})).issues).toEqual(expect.arrayContaining([expect.objectContaining({id:'q1',status:'INVESTIGATING'})]))

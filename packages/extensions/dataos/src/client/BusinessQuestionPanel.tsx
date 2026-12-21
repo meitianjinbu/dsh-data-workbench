@@ -2,7 +2,7 @@ import {useEffect,useRef,useState,useCallback} from 'react'
 import {Button,Tag} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {BusinessQuestion,BusinessAnswerRequest,BusinessAnswerResult} from '../types.ts'
 import {BUSINESS_ANSWER_LIMIT,decodeBusinessQuestions,decodeBusinessAnswer,sameBusinessQuestion} from '../business-questions.ts'
-import type {BusinessQuestionFollower} from './authorized-work-stream.ts'
+import {observeAuthorizedWork,type BusinessQuestionFollower} from './authorized-work-stream.ts'
 
 interface QuestionLease {question:BusinessQuestion;sequence:number;controller:AbortController}
 interface InboxSnapshot {rows:ReadonlyMap<string,QuestionLease>;hasMore:boolean}
@@ -21,33 +21,31 @@ export function useBusinessQuestions(follow:BusinessQuestionFollower){
   for(const lease of previous?.rows.values()??[])lease.controller.abort()
  },[])
  const refresh=useCallback(()=>{
-  stream.current?.abort();clear();setState({status:'loading'});setRevision(value=>value+1)
- },[clear])
+  clear();setState({status:'loading'})
+  if(follow.refresh){follow.refresh();return}
+  stream.current?.abort();setRevision(value=>value+1)
+ },[clear,follow])
  useEffect(()=>{
   const controller=new AbortController()
   stream.current=controller;clear();setState({status:'loading'})
   const withdraw=()=>{if(!controller.signal.aborted){clear();setState({status:'loading'})}}
-  void(async()=>{
-   try{
-    for await(const frame of follow(controller.signal,withdraw)){
-     if(controller.signal.aborted)return
-     const value=decodeBusinessQuestions(frame)
-     if(!value){clear();setState({status:'unavailable'});return}
-     const previous=live.current
-     const rows=new Map<string,QuestionLease>()
-     for(const question of value.items){
-      const old=previous?.rows.get(question.requestId)
-      rows.set(question.requestId,old&&!old.controller.signal.aborted&&sameBusinessQuestion(old.question,question)
-       ?old:{question,sequence:++sequence.current,controller:new AbortController()})
-     }
-     const snapshot={rows,hasMore:value.hasMore}
-     live.current=snapshot
-     for(const old of previous?.rows.values()??[])if(rows.get(old.question.requestId)!==old)old.controller.abort()
-     setSeen(true);setState({status:'available',snapshot})
-    }
-   }catch(_error){/* unavailable below */}
-   if(!controller.signal.aborted){clear();setState({status:'unavailable'})}
-  })()
+  const unavailable=()=>{clear();setState({status:'unavailable'})}
+  observeAuthorizedWork(follow,controller.signal,withdraw,frame=>{
+   const value=decodeBusinessQuestions(frame)
+   if(!value){unavailable();return false}
+   const previous=live.current
+   const rows=new Map<string,QuestionLease>()
+   for(const question of value.items){
+    const old=previous?.rows.get(question.requestId)
+    rows.set(question.requestId,old&&!old.controller.signal.aborted&&sameBusinessQuestion(old.question,question)
+     ?old:{question,sequence:++sequence.current,controller:new AbortController()})
+   }
+   const snapshot={rows,hasMore:value.hasMore}
+   live.current=snapshot
+   for(const old of previous?.rows.values()??[])if(rows.get(old.question.requestId)!==old)old.controller.abort()
+   setSeen(true);setState({status:'available',snapshot})
+   return true
+  },unavailable)
   return()=>{controller.abort();if(stream.current===controller){stream.current=undefined;clear()}}
  },[follow,revision,clear])
  const current=useCallback((lease:QuestionLease)=>!lease.controller.signal.aborted&&live.current?.rows.get(lease.question.requestId)===lease,[])

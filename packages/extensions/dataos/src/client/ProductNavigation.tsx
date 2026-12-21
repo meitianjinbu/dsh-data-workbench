@@ -3,7 +3,7 @@ import type {MainPanelId} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {PropsRuntime} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {WorkListFrame} from '../types.ts'
 import {useBusinessQuestions} from './BusinessQuestionPanel.tsx'
-import type {BusinessQuestionFollower,WorkFollower,ProfessionalWorkFollower} from './authorized-work-stream.ts'
+import {observeAuthorizedWork,type BusinessQuestionFollower,type WorkFollower,type ProfessionalWorkFollower} from './authorized-work-stream.ts'
 import {verifyAssignedWork} from './assigned-work.ts'
 import {workbenchAudience} from './workbench-projection.ts'
 import {professionalRole,useProfessionalWork} from './ProfessionalWork.tsx'
@@ -19,17 +19,11 @@ function useNavigationRoster(enabled:boolean,follow:WorkFollower){
   setFrame(undefined)
   if(!enabled)return
   const controller=new AbortController()
-  void(async()=>{
-   try{
-    for await(const raw of follow(controller.signal,()=>{if(!controller.signal.aborted)setFrame(undefined)})){
-     if(controller.signal.aborted)return
-     const next=verifyAssignedWork(raw)
-     setFrame(next??{status:'unavailable'})
-     if(!next)return
-    }
-   }catch(_error){/* surface becomes unavailable */}
-   if(!controller.signal.aborted)setFrame({status:'unavailable'})
-  })()
+  observeAuthorizedWork(follow,controller.signal,()=>setFrame(undefined),raw=>{
+   const next=verifyAssignedWork(raw)
+   setFrame(next??{status:'unavailable'})
+   return !!next
+  },()=>setFrame({status:'unavailable'}))
   return()=>controller.abort()
  },[enabled,follow])
  return enabled?frame:undefined

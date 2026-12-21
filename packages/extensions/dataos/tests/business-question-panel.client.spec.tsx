@@ -4,6 +4,8 @@ import {act,cleanup,fireEvent,render,waitFor} from '@testing-library/react'
 import {BusinessQuestionPanel,useBusinessQuestions} from '../src/client/BusinessQuestionPanel.tsx'
 import type {BusinessQuestionFrame,BusinessAnswerRequest,BusinessAnswerResult} from '../src/types.ts'
 import type {BusinessQuestionFollower} from '../src/client/authorized-work-stream.ts'
+import {shareAuthorizedRoster} from '../src/client/shared-session-work.ts'
+import {decodeBusinessQuestions} from '../src/business-questions.ts'
 afterEach(cleanup)
 const question={requestId:'q',demandId:'d',projectId:'p',title:'续约率',question:'本月续约客户按哪个范围统计？',subjectRevision:3,subjectHash:'hash'}
 const frame:BusinessQuestionFrame={status:'available',items:[question],hasMore:false}
@@ -145,4 +147,60 @@ it('keeps an in-flight response valid across unrelated arrivals and confirms onl
  expect(submit.mock.calls[0]?.[1].aborted).toBe(false)
  await act(async()=>{finish({status:'ANSWERED',requestId:'q',authorized:false});await pending})
  await ui.findByText('答复已提交，等待 AI 继续处理')
+})
+
+it('shares the navigation observation, invalidates an in-flight answer on coordinated refresh and sees the fresh inbox',async()=>{
+ let current=frame,finish:(value:BusinessAnswerResult)=>void=()=>{}
+ const pending=new Promise<BusinessAnswerResult>(resolve=>{finish=resolve})
+ const open=vi.fn(async function*(signal:AbortSignal){yield current;await waitAbort(signal)})
+ const shared=shareAuthorizedRoster<BusinessQuestionFrame>(open,decodeBusinessQuestions,{status:'unavailable'})
+ const submit=vi.fn((_input:BusinessAnswerRequest,_signal:AbortSignal)=>pending)
+ function Navigation(){
+  const inbox=useBusinessQuestions(shared)
+  return <div><output aria-label="导航问题数">{inbox.state.status==='available'?inbox.state.snapshot.rows.size:inbox.state.status}</output><button onClick={inbox.refresh}>刷新授权</button></div>
+ }
+ const ui=render(<><Navigation/><Harness follow={shared} submit={submit}/></>)
+ await ui.findByText(question.question)
+ expect(open).toHaveBeenCalledTimes(1)
+ expect(ui.getByLabelText('导航问题数').textContent).toBe('1')
+ fireEvent.click(ui.getByRole('button',{name:'回答问题'}))
+ fireEvent.change(ui.getByRole('textbox',{name:'你的答复'}),{target:{value:'Private draft'}})
+ fireEvent.click(ui.getByRole('button',{name:'提交答复'}))
+ await waitFor(()=>expect(submit).toHaveBeenCalledTimes(1))
+ current={status:'available',items:[],hasMore:false}
+ fireEvent.click(ui.getByRole('button',{name:'刷新授权'}))
+ expect(submit.mock.calls[0]?.[1].aborted).toBe(true)
+ await ui.findByText('当前没有需要你确认的问题')
+ expect(open).toHaveBeenCalledTimes(2)
+ expect(ui.getByLabelText('导航问题数').textContent).toBe('0')
+ await act(async()=>{finish({status:'ANSWERED',requestId:'q',authorized:false});await pending})
+ expect(ui.queryByText('答复已提交，等待 AI 继续处理')).toBeNull()
+ expect(ui.queryByText(question.question)).toBeNull()
+})
+
+it('does not revive the old answer lease when a question disappears and returns within one React batch',async()=>{
+ let release=()=>{},finish:(value:BusinessAnswerResult)=>void=()=>{}
+ const change=new Promise<void>(resolve=>{release=resolve})
+ const pending=new Promise<BusinessAnswerResult>(resolve=>{finish=resolve})
+ const follow=shareAuthorizedRoster<BusinessQuestionFrame>(async function*(signal:AbortSignal):AsyncIterable<BusinessQuestionFrame>{
+  yield frame
+  await change
+  if(signal.aborted)return
+  yield {status:'available',items:[],hasMore:false}
+  yield frame
+  await waitAbort(signal)
+ },decodeBusinessQuestions,{status:'unavailable'})
+ const submit=vi.fn((_input:BusinessAnswerRequest,_signal:AbortSignal)=>pending)
+ const ui=render(<Harness follow={follow} submit={submit}/>)
+ await ui.findByText(question.question)
+ fireEvent.click(ui.getByRole('button',{name:'回答问题'}))
+ fireEvent.change(ui.getByRole('textbox',{name:'你的答复'}),{target:{value:'Old authorized draft'}})
+ fireEvent.click(ui.getByRole('button',{name:'提交答复'}))
+ await waitFor(()=>expect(submit).toHaveBeenCalledTimes(1))
+ await act(async()=>{release();await change})
+ expect(submit.mock.calls[0]?.[1].aborted).toBe(true)
+ expect(ui.queryByRole('textbox',{name:'你的答复'})).toBeNull()
+ expect(ui.getByText(question.question)).toBeTruthy()
+ await act(async()=>{finish({status:'ANSWERED',requestId:'q',authorized:false});await pending})
+ expect(ui.queryByText('答复已提交，等待 AI 继续处理')).toBeNull()
 })

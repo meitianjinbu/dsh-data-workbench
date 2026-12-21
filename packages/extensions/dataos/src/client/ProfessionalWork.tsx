@@ -1,36 +1,44 @@
-import {lazy,Suspense,useEffect,useLayoutEffect,useMemo,useState,useSyncExternalStore} from 'react'
+import {lazy,Suspense,useEffect,useLayoutEffect,useMemo,useRef,useCallback,useState,useSyncExternalStore} from 'react'
 import {Button,Tag,JsonTree} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {DockController,DockLayout,dockPaneIds,findTabPane,type DockLabels,type HalvesFit,type PaneId,type TabRecord} from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import {decodeProfessionalWork,professionalWorkKey,professionalInputTitle,canUseProfessionalPlatformRole} from '../professional-work.ts'
 import type {ProfessionalWorkFrame,ProfessionalWorkItem,ProfessionalPlatformTarget} from '../types.ts'
-import type {ProfessionalWorkFollower} from './authorized-work-stream.ts'
+import {observeAuthorizedWork,type ProfessionalWorkFollower} from './authorized-work-stream.ts'
 import {PlatformPage,type OpenPlatformPage} from './PlatformPage.tsx'
 import {OperationsReadiness} from './OperationsReadiness.tsx'
 import {DevelopmentInput,type ObligationFocus} from './DevelopmentInput.tsx'
 import {projectProfessionalRelations,decodeBoundDevelopmentInput} from './professional-context.ts'
 import css from './Workbench.module.css'
+type GrantOccurrence={fingerprint:string;sequence:number}
+type ProfessionalObservation={frame:ProfessionalWorkFrame|undefined;occurrences:ReadonlyMap<string,GrantOccurrence>}
 export function useProfessionalWork(follow:ProfessionalWorkFollower,enabled:boolean){
- const [frame,setFrame]=useState<ProfessionalWorkFrame>()
+ const [projection,setProjection]=useState<ProfessionalObservation>({frame:undefined,occurrences:new Map()})
  const [seen,setSeen]=useState(false)
  const [revision,setRevision]=useState(0)
+ const current=useRef<ReadonlyMap<string,GrantOccurrence>>(new Map()),sequence=useRef(0)
+ const clear=useCallback((frame?:ProfessionalWorkFrame)=>{
+  current.current=new Map();setProjection({frame,occurrences:current.current})
+ },[])
  useEffect(()=>{
-  setFrame(undefined)
+  clear()
   if(!enabled)return
   const controller=new AbortController()
-  const clear=()=>{if(!controller.signal.aborted)setFrame(undefined)}
-  void(async()=>{
-   try{for await(const raw of follow(controller.signal,clear)){
-    if(controller.signal.aborted)return
-    const next=decodeProfessionalWork(raw)
-    setFrame(next??{status:'unavailable'})
-    if(next?.status==='available')setSeen(true)
-    else return
-   }}catch{/* fail closed */}
-   if(!controller.signal.aborted)setFrame({status:'unavailable'})
-  })()
+  observeAuthorizedWork(follow,controller.signal,()=>clear(),raw=>{
+   const next=decodeProfessionalWork(raw)
+   if(next?.status!=='available'){clear({status:'unavailable'});return false}
+   const occurrences=new Map<string,GrantOccurrence>()
+   for(const item of next.items){
+    const key=professionalWorkKey(item),fingerprint=JSON.stringify([item.ownerRole,item.platformTargets??[]])
+    const old=current.current.get(key)
+    occurrences.set(key,old?.fingerprint===fingerprint?old:{fingerprint,sequence:++sequence.current})
+   }
+   current.current=occurrences
+   setProjection({frame:next,occurrences});setSeen(true)
+   return true
+  },()=>clear({status:'unavailable'}))
   return()=>controller.abort()
- },[follow,enabled,revision])
- return {frame:enabled?frame:undefined,seen:enabled&&seen,refresh:()=>{setFrame(undefined);setRevision(v=>v+1)}}
+ },[follow,enabled,revision,clear])
+ return {frame:enabled?projection.frame:undefined,seen:enabled&&seen,occurrences:projection.occurrences,refresh:()=>{clear();if(follow.refresh)follow.refresh();else setRevision(v=>v+1)}}
 }
 const RelationCanvas=lazy(()=>import('./RelationCanvas.tsx').then(module=>({default:module.RelationCanvas})))
 const labels:DockLabels={emptyPane:'打开交付工具',splitPane:'拆分工作窗',splitPaneDisabled:'工作窗已达上限',splitPaneNarrow:'窗口宽度不足',closeTab:'关闭交付工具',addTab:'打开交付工具',dockFloat:'停靠工具',closeFloat:'关闭浮动工具',dropZone:{center:'合并标签',left:'左侧对照',right:'右侧对照',top:'上方对照',bottom:'下方对照'}}
@@ -146,7 +154,7 @@ export function ProfessionalWork({work,openPlatform,onImmersiveChange}:{work:Ret
     {items.map(item=><button className={css.professionalCard} type="button" key={professionalWorkKey(item)} aria-pressed={professionalWorkKey(item)===selected} onClick={()=>setSelected(professionalWorkKey(item))}><small>{item.projectId} · {professionalRole(item.ownerRole)}</small><strong>{item.componentId}</strong><span>{item.title}</span><span data-risk={item.state==='INVALIDATED'||undefined}>{statuses[item.state]} · {types[item.componentType]??item.componentType}</span></button>)}
     {!items.length&&<p>无匹配组件</p>}
    </aside>}
-   {current?<ComponentDesk key={JSON.stringify([professionalWorkKey(current),current.ownerRole,current.platformTargets??[]])} item={current} onFocus={()=>setFocused(true)} focused={activeFocus} onExit={()=>setFocused(false)} onRefresh={work.refresh} {...(openPlatform?{openPlatform}:{})}/>:<div className={css.professionalBlank}><strong>选择待处理组件</strong><p>查看该组件的交付规格、基线和交接证据。</p></div>}
+   {current?<ComponentDesk key={JSON.stringify([professionalWorkKey(current),current.ownerRole,current.platformTargets??[],work.occurrences.get(professionalWorkKey(current))?.sequence])} item={current} onFocus={()=>setFocused(true)} focused={activeFocus} onExit={()=>setFocused(false)} onRefresh={work.refresh} {...(openPlatform?{openPlatform}:{})}/>:<div className={css.professionalBlank}><strong>选择待处理组件</strong><p>查看该组件的交付规格、基线和交接证据。</p></div>}
   </div>
  </section>
 }
