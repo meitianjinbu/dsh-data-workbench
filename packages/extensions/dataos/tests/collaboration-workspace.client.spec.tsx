@@ -84,7 +84,8 @@ it('refreshes the receipt fact in the bound collaboration without recreating the
  const ui=render(<CollaborationWorkspace {...props} work={pendingWork}>{native}</CollaborationWorkspace>)
  await ui.findByText('协作答复待 AI 接续')
  fireEvent.click(ui.getByRole('button',{name:'协同执行'}))
- const draft=ui.getByRole<HTMLTextAreaElement>('textbox',{name:'Native draft'})
+ const draft=ui.getByRole('textbox',{name:'Native draft'})
+ if(!(draft instanceof HTMLTextAreaElement))throw new Error('Expected native textarea')
  fireEvent.change(draft,{target:{value:'unsent handoff context'}})
  observed={...frame,analysis:{...frame.analysis,execution:{agent:'unavailable',resume:'empty'}}}
  ui.rerender(<CollaborationWorkspace {...props} work={work}>{native}</CollaborationWorkspace>)

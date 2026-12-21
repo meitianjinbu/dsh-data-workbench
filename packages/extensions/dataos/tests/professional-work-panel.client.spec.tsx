@@ -46,6 +46,15 @@ it('keeps a distinct managed page per authorized DockKit tab and disposes pages 
  fireEvent.click(ui.getByRole('button',{name:'打开 Flink 开发'}))
  expect(desk.querySelectorAll('iframe')).toHaveLength(2)
  expect(desk.querySelector('iframe')).toBe(dw)
+ // Re-observing the same granted handoff updates its state without remounting
+ // professional tools; a changed grant below still disposes them.
+ const observed={...item,state:'REHANDED_OFF' as const,aggregateRevision:9,platformTargets:platformTargets.map(target=>({...target}))}
+ ui.rerender(<ProfessionalWork work={work({status:'available',items:[observed],hasMore:false})} openPlatform={openPlatform}/>)
+ expect(ui.getByRole('region',{name:'组件交付工作区'})).toBe(desk)
+ expect(desk.querySelectorAll('iframe')).toHaveLength(2)
+ expect(desk.querySelector('iframe')).toBe(dw)
+ expect(ui.getByText(/已有重新交接记录/)).toBeTruthy()
+ expect(closed).toEqual([])
  ui.rerender(<ProfessionalWork work={work({status:'available',items:[item],hasMore:false})} openPlatform={openPlatform}/>)
  expect(desk.querySelectorAll('iframe')).toHaveLength(0)
  expect(closed.sort()).toEqual(platformTargets.map(t=>t.url).sort())

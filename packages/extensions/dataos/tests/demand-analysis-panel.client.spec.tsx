@@ -179,7 +179,8 @@ it('keeps an authorized contract editor mounted across receipt-only updates, the
  const ui=render(<DemandAnalysisPanel {...props} work={pendingWork}/>)
  await ui.findByText('协作答复待 AI 接续')
  fireEvent.click(ui.getByRole('button',{name:'查看可复用契约'}))
- const editor=ui.getByRole<HTMLInputElement>('textbox',{name:'unsaved draft'})
+ const editor=ui.getByRole('textbox',{name:'unsaved draft'})
+ if(!(editor instanceof HTMLInputElement))throw new Error('Expected contract input')
  fireEvent.change(editor,{target:{value:'keep draft'}})
  observed={...frame,analysis:{...frame.analysis,contractCatalog:{...catalog,items:[]},execution:{agent:'unavailable',resume:'empty'}}}
  ui.rerender(<DemandAnalysisPanel {...props} work={work}/>)

@@ -456,7 +456,8 @@ test('agreement draft binds current intent and derives only actual work',()=>{
  assert.deepEqual(store.getAgreementBaseline(bp,'d1'),baseline)
  const handoff={demandId:'d1',componentId:'bi',agreementHash:baseline.contentHash,expectedRevision:7,commandId:'handoff-bi',idempotencyKey:'handoff-bi'}
  rejects('CAPABILITY_UNAVAILABLE',()=>store.handoffComponent(bp,handoff))
- const permit=({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'fixture-handoff',ownerRole:'BI_OWNER'})
+ const recipient={tenantId:'a',actorId:'bi-owner',roles:['BI_OWNER'],projectIds:['p-1']}
+ const permit=({principal,subjectHash,subject})=>({actorId:principal.actorId,subjectHash,dependenciesReady:true,sourcesCurrent:true,authorizationId:'fixture-handoff',ownerRole:'BI_OWNER',...(subject.component.id==='bi'?{recipient:{tenantId:'a',projectId:'p-1',actorId:'bi-owner',role:'BI_OWNER'}}:{})})
  rejects('FORBIDDEN',()=>store.handoffComponent(bp,handoff,x=>({...permit(x),dependenciesReady:false})))
  const bi=store.handoffComponent(bp,handoff,permit)
  assert.equal(bi.packages[0].authorized,true)
@@ -476,6 +477,12 @@ test('agreement draft binds current intent and derives only actual work',()=>{
  assert.equal(result.authorized,false)
  assert.deepEqual(store.recordConsumptionVerification(bp,check,independent),result)
  assert.deepEqual(store.listConsumptionVerifications(bp,'d1'),[result])
+ const recipientBefore=store.listProfessionalWork(recipient)
+ assert.equal(recipientBefore.status,'available')
+ assert.equal(recipientBefore.items.length,1)
+ assert.equal(recipientBefore.items[0].componentId,'bi')
+ assert.equal(recipientBefore.items[0].state,'HANDED_OFF')
+ assert.equal(recipientBefore.items[0].authorized,false)
  const invalidation={demandId:'d1',agreementHash:baseline.contentHash,verificationRevision:1,expectedRevision:10,commandId:'invalidate-bi',idempotencyKey:'invalidate-bi'}
  const assess=({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,evidenceRef:'fixture-impact',impacts:[{componentId:'bi',reason:'Wrong month filter'}]})
  rejects('CAPABILITY_UNAVAILABLE',()=>store.invalidateComponents(bp,invalidation))
@@ -485,6 +492,11 @@ test('agreement draft binds current intent and derives only actual work',()=>{
  assert.deepEqual(store.invalidateComponents(bp,invalidation,assess),invalidated)
  assert.deepEqual(store.listComponentInvalidations(bp,'d1'),invalidated)
  assert.deepEqual(store.getComponentState(bp,'d1').map(x=>[x.componentId,x.status]),[['bi','INVALIDATED'],['metric','HANDED_OFF']])
+ const recipientInvalidated=store.listProfessionalWork(recipient)
+ assert.equal(recipientInvalidated.items[0].state,'INVALIDATED')
+ assert.equal(recipientInvalidated.items[0].subjectHash,recipientBefore.items[0].subjectHash)
+ assert.ok(recipientInvalidated.items[0].aggregateRevision>recipientBefore.items[0].aggregateRevision)
+ for(const denied of [{...recipient,actorId:'another'},{...recipient,projectIds:['other']},{...recipient,tenantId:'b'},{...recipient,roles:['DATA_DEVELOPER']}])assert.deepEqual(store.listProfessionalWork(denied),{status:'unavailable'})
  const retry={...check,expectedRevision:11,commandId:'retry',idempotencyKey:'retry'}
  rejects('COMPONENT_REPAIR_REQUIRED',()=>store.recordConsumptionVerification(bp,retry,independent))
  const repair={demandId:'d1',componentId:'bi',agreementHash:baseline.contentHash,verificationRevision:1,expectedRevision:11,commandId:'repair',idempotencyKey:'repair'}
@@ -494,6 +506,11 @@ test('agreement draft binds current intent and derives only actual work',()=>{
  const repairedRecord=store.rehandoffComponent(bp,repair,repaired)
  assert.deepEqual(store.rehandoffComponent(bp,repair,repaired),repairedRecord)
  assert.ok(store.getComponentState(bp,'d1').every(x=>x.status==='HANDED_OFF'))
+ const recipientRepaired=store.listProfessionalWork(recipient)
+ assert.equal(recipientRepaired.items[0].state,'REHANDED_OFF')
+ assert.equal(recipientRepaired.items[0].subjectHash,recipientBefore.items[0].subjectHash)
+ assert.equal(recipientRepaired.items[0].authorized,false)
+ assert.ok(!('implementationRef' in recipientRepaired.items[0]))
  const second=store.recordConsumptionVerification(bp,{...retry,expectedRevision:12},x=>{
    assert.equal(x.subject.currentComponents.find(c=>c.componentId==='bi').repair.implementationRef,'dashboard:v2')
    const proof=independent(x);return {...proof,actual:proof.expected}

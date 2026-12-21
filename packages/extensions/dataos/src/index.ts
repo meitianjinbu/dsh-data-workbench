@@ -19,6 +19,35 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   }
 }
 
+// SQLite development cadence; observe persisted work, never Agent runtime state.
+async function* observeWorkFrames<F extends {status:'available'|'unavailable'}>(
+  lifetime:AbortSignal,generation:AbortSignal,unavailable:F,repeat:boolean,read:()=>Promise<F>,
+):AsyncIterable<F>{
+  try{
+    let previous:string|undefined
+    while(!generation.aborted){
+      let wake:(()=>void)|undefined
+      const invalidated=new Promise<F>(resolve=>{
+        wake=()=>resolve(unavailable)
+        if(generation.aborted)wake()
+        else generation.addEventListener('abort',wake,{once:true})
+      })
+      try{
+        const result=await Promise.race([invalidated,read()])
+        if(lifetime.aborted)return
+        if(generation.aborted||result.status!=='available'){yield unavailable;return}
+        const fingerprint=JSON.stringify(result)
+        if(fingerprint!==previous){previous=fingerprint;yield result}
+        if(!repeat){await invalidated;break}
+      }finally{if(wake)generation.removeEventListener('abort',wake)}
+      if(generation.aborted)break
+      // Serialized reads and changed frames only. Cancellation clears the timer.
+      await delay(8_000,undefined,{signal:generation})
+    }
+    if(!lifetime.aborted)yield unavailable
+  }catch{if(!lifetime.aborted)yield unavailable}
+}
+
 /** One native stream is bound to a single trusted authorization generation. */
 export default class DataOSRemote extends TypertRemoteService {
   static inject = ['typert', 'dataosAuthority']
@@ -146,34 +175,14 @@ export default class DataOSRemote extends TypertRemoteService {
     if(request.scope==='demand'||request.scope==='demand-analysis')selector={projectId:request.projectId,demandId:request.demandId}
     const lifetime=AbortSignal.any([signal,peer.signal,this.lifetime.signal])
     const generation=AbortSignal.any([lifetime,lease.signal])
-    try{
-      let previous:string|undefined
-      // Lightweight DB metadata only. The focused view requests full evidence
-      // when its exact assignment, revision or pending-receipt fact changes.
-      while(!generation.aborted){
-        let wake:(()=>void)|undefined
-        const invalidated=new Promise<WorkListFrame>(resolve=>{
-          wake=()=>resolve(unavailable)
-          if(generation.aborted)wake()
-          else generation.addEventListener('abort',wake,{once:true})
-        })
-        try{
-          const read=analysis?authority.readAnalysis!(lease.context,generation,selector!):authority.listAssignedWork(lease.context,generation,selector)
-          const result=await Promise.race([invalidated,read])
-          if(lifetime.aborted)return
-          if(generation.aborted||result.status!=='available'){yield unavailable;return}
-          const fingerprint=JSON.stringify(result)
-          if(fingerprint!==previous){previous=fingerprint;yield result}
-          if(analysis){await invalidated;break}
-        }finally{if(wake)generation.removeEventListener('abort',wake)}
-        // No overlapping reads and no unchanged payloads; an abort clears the timer.
-        await delay(8_000,undefined,{signal:generation})
-      }
-      if(!lifetime.aborted)yield unavailable
-    }catch{if(!lifetime.aborted)yield unavailable}
+    // Full investigation is still a single scoped read; list and exact-demand
+    // metadata re-observe committed domain facts.
+    yield* observeWorkFrames<WorkListFrame>(lifetime,generation,unavailable,!analysis,()=>analysis
+      ?authority.readAnalysis!(lease.context,generation,selector!)
+      :authority.listAssignedWork!(lease.context,generation,selector))
   }
 
-  /** Independent read-only assignment from the deployment-authorized recipient. */
+  /** Re-observe read-only handoff and platform grants for the exact authorized recipient. */
   @Remote({mode:'stream'})
   async *followProfessionalWork(request:ProfessionalWorkRequest,signal:AbortSignal):AsyncIterable<ProfessionalWorkFrame>{
     const unavailable:ProfessionalWorkFrame={status:'unavailable'}
@@ -184,21 +193,7 @@ export default class DataOSRemote extends TypertRemoteService {
     if(!lease||!authority.listProfessionalWork){yield unavailable;return}
     const lifetime=AbortSignal.any([signal,peer.signal,this.lifetime.signal])
     const generation=AbortSignal.any([lifetime,lease.signal])
-    let wake:(()=>void)|undefined
-    const invalidated=new Promise<ProfessionalWorkFrame>(resolve=>{
-      wake=()=>resolve(unavailable)
-      if(generation.aborted)wake()
-      else generation.addEventListener('abort',wake,{once:true})
-    })
-    try{
-      const frame=await Promise.race([invalidated,authority.listProfessionalWork(lease.context,generation)])
-      if(lifetime.aborted)return
-      if(generation.aborted||frame.status!=='available'){yield unavailable;return}
-      yield frame
-      await invalidated
-      if(!lifetime.aborted)yield unavailable
-    }catch{if(!lifetime.aborted)yield unavailable}
-    finally{if(wake)generation.removeEventListener('abort',wake)}
+    yield* observeWorkFrames<ProfessionalWorkFrame>(lifetime,generation,unavailable,true,()=>authority.listProfessionalWork!(lease.context,generation))
   }
 
   /** Current business recipient snapshot; clear on authorization invalidation. */
