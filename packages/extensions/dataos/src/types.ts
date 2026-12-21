@@ -57,14 +57,26 @@ export type BusinessAnswerResult = {status:'ANSWERED';requestId:string;authorize
 export interface ProfessionalPlatformTarget {id:string;platform:'DATAWORKS'|'FLINK';label:string;url:string}
 
 /** Exact recipient projection; the handoff is read-only, not execution permission. */
+export type ProfessionalHandoffState='HANDED_OFF'|'INVALIDATED'|'REHANDED_OFF'
 export interface ProfessionalWorkItem {
  projectId:string;demandId:string;title:string;aggregateRevision:number;agreementHash:string;subjectHash:string
  componentId:string;componentType:string;workScope:string;action:string;ownerRole:string
- state:'HANDED_OFF'|'INVALIDATED'|'REHANDED_OFF'
+ state:ProfessionalHandoffState
  specificationJson:string;developmentInputJson:string|null;dependencyIds:string[];authorized:false
  platformTargets?:ProfessionalPlatformTarget[]
+ focusSuggestion?:ProfessionalFocusSuggestion
 }
 export type ProfessionalInboxRole='BI_OWNER'|'DATA_DEVELOPER'|'DATA_OPS'|'DATA_OWNER'
+/** Immutable identity of a single handoff; never a recipient or authorization token. */
+export interface ProfessionalHandoffScope {
+ projectId:string;demandId:string;componentId:string;agreementHash:string;subjectHash:string;ownerRole:ProfessionalInboxRole
+}
+export interface ProfessionalContextReference extends ProfessionalHandoffScope {
+ kind:'DataOSProfessionalReference';aggregateRevision:number;state:ProfessionalHandoffState;authorized:false
+}
+export interface ProfessionalFocusSuggestion {
+ kind:'DataOSProfessionalFocus';reference:ProfessionalContextReference;target:'spec'|'input'|'evidence'|'relations'|'operate';obligationId?:string;authorized:false
+}
 export type ProfessionalWorkFrame={status:'available';items:ProfessionalWorkItem[];hasMore:boolean;eligibleRoles?:never}|{status:'available';items:[];hasMore:false;eligibleRoles:ProfessionalInboxRole[]}|{status:'unavailable'}
 export interface ProfessionalWorkRequest {scope:'professional'}
 

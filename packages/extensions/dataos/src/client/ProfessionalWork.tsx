@@ -1,7 +1,7 @@
 import {lazy,Suspense,useEffect,useLayoutEffect,useMemo,useRef,useCallback,useState,useSyncExternalStore} from 'react'
 import {Button,Tag,JsonTree} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {DockController,DockLayout,dockPaneIds,findTabPane,type DockLabels,type HalvesFit,type PaneId,type TabRecord} from '@deepseek-ai/dsh-client-ui-dockkit/client'
-import {decodeProfessionalWork,professionalWorkKey,professionalInputTitle,canUseProfessionalPlatformRole} from '../professional-work.ts'
+import {decodeProfessionalWork,decodeProfessionalFocus,professionalWorkKey,professionalInputTitle,canUseProfessionalPlatformRole} from '../professional-work.ts'
 import type {ProfessionalWorkFrame,ProfessionalWorkItem,ProfessionalPlatformTarget} from '../types.ts'
 import {observeAuthorizedWork,type ProfessionalWorkFollower} from './authorized-work-stream.ts'
 import {PlatformPage,type OpenPlatformPage} from './PlatformPage.tsx'
@@ -75,6 +75,7 @@ function ComponentDesk({item,openPlatform,onFocus,focused,active,onExit,onRefres
  const operations=item.ownerRole==='DATA_OPS'
  const platforms=canUseProfessionalPlatformRole(item.ownerRole)?item.platformTargets:undefined
  const inputTitle=professionalInputTitle(item.ownerRole)
+ const focus=decodeProfessionalFocus(item.focusSuggestion,item)
  const boundInput=useMemo(()=>decodeBoundDevelopmentInput(item),[item])
  const [{dock,anchor}]=useState(()=>{const dock=new DockController({closeEmptyPanes:true});dock.setExpanded(true);const kind=operations?'operate':'spec';const anchor=dock.openContent({kind,title:titles[kind],contentId:workTabKey(item,kind)});return {dock,anchor}})
  const snapshot=useSyncExternalStore(dock.subscribe,dock.getSnapshot,dock.getSnapshot)
@@ -131,6 +132,7 @@ function ComponentDesk({item,openPlatform,onFocus,focused,active,onExit,onRefres
   {item.state==='REHANDED_OFF'&&<div className={css.professionalAlert}>已有重新交接记录。以下仅展示原始交接，不推断新执行授权。</div>}
   <div className={css.professionalToolbar}>
    <div role="group" aria-label="交付核查工具">{operations&&<Button size="sm" variant="primary" onClick={()=>open('operate')}>运行前核查</Button>}<Button size="sm" variant={!operations?'primary':'outline'} onClick={()=>open('spec')}>查看规格</Button><Button size="sm" variant="outline" disabled={!boundInput} onClick={()=>open('input')}>{inputTitle}</Button><Button size="sm" variant="outline" onClick={()=>open('evidence')}>查看交接证据</Button><Button size="sm" variant="outline" onClick={()=>open('relations')}>交付关系</Button></div>
+   {active&&focus&&<div role="group" aria-label="AI 核查建议"><Button size="sm" variant="outline" onClick={()=>{if(focus.obligationId)locateObligation(focus.obligationId);else open(focus.target)}}>AI 建议：{focus.obligationId?'定位契约义务':focus.target==='input'?inputTitle:focus.target==='spec'?'查看规格':focus.target==='evidence'?'查看交接证据':focus.target==='relations'?'查看交付关系':'运行前核查'}</Button></div>}
    {platforms&&platforms.length>0&&<div role="group" aria-label="专业平台工具">{platforms.map(target=><Button key={target.id} size="sm" variant="outline" onClick={()=>launchPlatform(target)}>打开 {target.label}</Button>)}</div>}
   </div>
   <div className={css.professionalDock}><DockLayout active={active} state={snapshot.state} canSplit={snapshot.canSplit&&Object.keys(snapshot.state.tabs).length>1} canAddTab={noAdd} canCloseTab={id=>id!==anchor} keepMounted={()=>true} renderTab={render} intents={dock} labels={labels} onRoom={setRoom}

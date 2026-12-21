@@ -103,6 +103,15 @@ export function createSqliteReviewGateway({ path, authenticate, verifier, author
     async listProfessionalWork(context,observeEmpty=false){
       return store.listProfessionalWork(await identity(context),observeEmpty)
     },
+    async readProfessionalWork(context,request){
+      const fields=['projectId','demandId','componentId','agreementHash','subjectHash','ownerRole']
+      requestFields(request,fields)
+      if(Object.keys(request).length!==fields.length||fields.some(field=>request[field].length>512)||
+        !/^[a-f0-9]{64}$/.test(request.agreementHash)||!/^[a-f0-9]{64}$/.test(request.subjectHash)||
+        !['DATA_DEVELOPER','DATA_OPS','BI_OWNER','DATA_OWNER'].includes(request.ownerRole))fail('INVALID_INPUT')
+      const scope=structuredClone(request)
+      return store.listProfessionalWork(await identity(context),false,scope)
+    },
     async listAssignedWork(context,selector){
       return store.listAssignedWork(await identity(context,'DATA_BP'),selector)
     },

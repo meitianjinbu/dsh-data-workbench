@@ -1,6 +1,7 @@
 import {describe,expect,it,vi} from 'vitest'
 import type {Context} from '@deepseek-ai/cordis'
-import type {DataOSRemoteAuthority} from '../../../packages/extensions/dataos/src/types.ts'
+import type {DataOSRemoteAuthority,ProfessionalWorkItem} from '../../../packages/extensions/dataos/src/types.ts'
+import {professionalReference,professionalFocus} from '../../../packages/extensions/dataos/src/professional-work.ts'
 import {installDataOSAuthorityWithGateway} from './dataos-host-plugin.ts'
 import type {HostReviewGateway} from './domain-gateway.ts'
 import type {AnalysisPrincipal} from './analysis.mjs'
@@ -103,6 +104,33 @@ describe('trusted native Host gateway composition',()=>{
   revoke()
   expect(await exposed.listProfessionalWork?.(lease.context,lease.signal)).toEqual({status:'unavailable'})
   expect(policy).not.toHaveBeenCalled()
+  await dispose()
+ })
+ it('only decorates a current authorized professional item with valid read-only focus',async()=>{
+  let exposed:DataOSRemoteAuthority|undefined,dispose:(()=>void|Promise<void>)|undefined
+  const ctx={effect(activate:()=>()=>void|Promise<void>){dispose=activate()},provide(name:string,value:unknown){if(name==='dataosAuthority')exposed=value as DataOSRemoteAuthority}} as unknown as Context
+  const denied=async()=>{throw Error('FORBIDDEN')}
+  const item:ProfessionalWorkItem={projectId:'p',demandId:'d',componentId:'c',title:'delivery',componentType:'DASHBOARD',workScope:'BI',action:'CREATE',ownerRole:'BI_OWNER',aggregateRevision:7,agreementHash:'a'.repeat(64),subjectHash:'b'.repeat(64),state:'HANDED_OFF',specificationJson:'{"type":"DASHBOARD"}',developmentInputJson:null,dependencyIds:[],authorized:false}
+  const valid=professionalFocus(item,professionalReference(item),'evidence')!
+  const reader=vi.fn(()=>valid as unknown)
+  const policy=vi.fn(()=>[])
+  const gateway:HostReviewGateway={resolveDemandProductPort:denied,loadDemandState:denied,getDemand:denied,getAgreementBaseline:denied,getComponentState:denied,listConsumptionVerifications:denied,listContractChangeCandidates:denied,getContractChangeCandidate:denied,saveContractChangeCandidate:denied,listAssignedWork:denied,listProfessionalWork:async()=>({status:'available',items:[item],hasMore:false}),close:()=>{}}
+  const authority=installDataOSAuthorityWithGateway(ctx,{createGateway:()=>gateway,resolveProfessionalPlatforms:policy,readProfessionalFocus:reader})
+  if(!exposed||!dispose)throw Error('missing composition')
+  const peer={signal:new AbortController().signal},principal={tenantId:'t',actorId:'recipient',roles:['BI_OWNER'],projectIds:['p']}
+  authority.bind(peer,principal,Date.now()+60000)
+  const lease=authority.lease(peer)!
+  const base={status:'available',items:[item],hasMore:false}
+  expect(await exposed.listProfessionalWork?.(lease.context,lease.signal)).toEqual({...base,items:[{...item,focusSuggestion:valid}]})
+  expect(reader).toHaveBeenCalledWith(principal,item)
+  for(const malformed of [{...valid,target:'platform'},{...valid,reference:{...valid.reference,aggregateRevision:6}},{...valid,authorized:true}]){
+   reader.mockReturnValueOnce(malformed)
+   expect(await exposed.listProfessionalWork?.(lease.context,lease.signal)).toEqual(base)
+  }
+  expect(policy).not.toHaveBeenCalled()
+  authority.invalidate()
+  expect(await exposed.listProfessionalWork?.(lease.context,lease.signal)).toEqual({status:'unavailable'})
+  expect(reader).toHaveBeenCalledTimes(4)
   await dispose()
  })
  it('fails before allocating a gateway for invalid editor origin and propagates factory failure',()=>{

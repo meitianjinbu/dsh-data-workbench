@@ -2,7 +2,7 @@
  * Implementations must enforce identity, transaction, revision and idempotency
  * semantics; the interface is not itself an authorization or conformance proof. */
 import type {ResumeEvent} from './resume-dispatch.mjs'
-import type {CandidateListResult,ProfessionalWorkFrame,WorkListFrame,WorkSelector,BusinessQuestion,BusinessQuestionFrame,BusinessAnswerResult} from '../../../packages/extensions/dataos/src/types.ts'
+import type {CandidateListResult,ProfessionalHandoffScope,ProfessionalWorkFrame,WorkListFrame,WorkSelector,BusinessQuestion,BusinessQuestionFrame,BusinessAnswerResult} from '../../../packages/extensions/dataos/src/types.ts'
 
 /** Untrusted request payloads are validated by the gateway and domain store.
  * Host identity is supplied separately; declarations do not confer authority. */
@@ -32,6 +32,7 @@ export interface DomainReviewGateway {
  saveContractChangeCandidate:Read
  listContractChangeCandidates:Read<Extract<CandidateListResult,{status:'available'}>>
  listProfessionalWork?:(context:unknown,observeEmpty?:boolean)=>Promise<ProfessionalWorkFrame>
+ readProfessionalWork?:(context:unknown,scope:ProfessionalHandoffScope)=>Promise<ProfessionalWorkFrame>
  listAssignedWork:(context:unknown,selector?:WorkSelector)=>Promise<Extract<WorkListFrame,{status:'available'}>>
  getContractChangeCandidate:Read
  discoverNativeProducts:Read

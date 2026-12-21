@@ -3,6 +3,7 @@ import {mkdir,readFile} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
 import {brandString} from '@deepseek-ai/dsh-brand'
 import type {SessionId} from '@deepseek-ai/dsh-session'
+import type {ToolCallId} from '@deepseek-ai/dsh-llm'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {chromium} from 'playwright'
@@ -12,7 +13,9 @@ import {expandOwningTurnProcess,newEnglishPage,saveFailureShot} from './support.
 import {createSqliteReviewGateway} from '../../../workbench/requirements/src/sqlite-gateway.mjs'
 import {seedFixtureNativeProducts,authorizeFixtureProductMetadata} from '../../../workbench/requirements/src/fixture-native-products.mjs'
 import {nativeDocumentHash} from '../../../workbench/requirements/src/native-contracts.mjs'
-import {installDataOSAuthority} from '../../../workbench/requirements/src/dataos-host-plugin.ts'
+import {installDataOSAuthority,type ProfessionalFocusReader} from '../../../workbench/requirements/src/dataos-host-plugin.ts'
+import {createScopedProfessionalAgent} from '../../../workbench/requirements/src/dataos-professional-agent.ts'
+import {professionalScope} from '../../../packages/extensions/dataos/src/professional-work.ts'
 import {readAnalysisFrame,readGovernanceReference} from '../../../workbench/requirements/src/dataos-analysis-reader.ts'
 import {governanceReference,resolveGovernanceReference} from '../../../packages/extensions/dataos/src/governance-reference.ts'
 import {orderFormalFixture} from './dataos-order-formal-fixture.ts'
@@ -133,6 +136,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  expect(bothProjects).toMatchObject({status:'available',items:expect.arrayContaining([expect.objectContaining(expectedWork),expect.objectContaining({demandId:'v5-order-freshness',projectId:'second-project'})]),hasMore:false})
  expect(bothProjects.items).toHaveLength(2)
  let misconfiguredBiPolicyCalls=0
+ let focusReader:ProfessionalFocusReader|undefined
  const authority=installDataOSAuthority(scaffold.ctx,{path,authorizeProductMetadata:authorizeFixtureProductMetadata,
   // Test-only carrier grants: no real enterprise platform or production role mapping.
   resolveProfessionalPlatforms:({principal,component})=>principal.actorId===developer.actorId&&principal.tenantId===developer.tenantId&&component.projectId==='second-project'&&component.componentId==='order_metric'&&component.ownerRole==='DATA_DEVELOPER'?
@@ -143,7 +147,11 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
      {id:'flink-ops-fixture',platform:'FLINK',label:'Flink 运维测试入口',url:'https://workspace.test/operations/flink'}]:
    // Intentionally misconfigured policy: the Host must never forward a BI recipient's platform entry.
    component.ownerRole==='BI_OWNER'?(misconfiguredBiPolicyCalls++,[{id:'blocked-bi',platform:'DATAWORKS',label:'错误授权测试入口',url:'https://workspace.test/blocked-bi'}]):[]
- })
+ },undefined,(principal,item)=>focusReader?.(principal,item))
+ const professionalAgentService=createScopedProfessionalAgent(authority,agent=>'id' in agent&&typeof agent.id==='string'&&scaffold.ctx.agents.get(brandString<SessionId>(agent.id))===agent)
+ focusReader=professionalAgentService.lookup
+ await scaffold.ctx.plugin(professionalAgentService.plugin)
+ onTestFinished(()=>professionalAgentService.close())
  // Count distinct real Host lease contexts rather than timer ticks. The
  // navigation and main panel must share one passive carrier per roster.
  const assignedReads=vi.spyOn(authority.gateway,'listAssignedWork')
@@ -401,6 +409,31 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
      const platform=new URL(route.request().url()).pathname==='/dataworks'?'DataWorks':'Flink'
      return route.fulfill({contentType:'text/html; charset=utf-8',body:`<!doctype html><html lang="zh"><head><style>body{font:15px system-ui;color:#17263b;padding:28px;margin:0;background:#f4f7fb}main{border:1px solid #cbd6e6;border-radius:12px;background:white;padding:24px}h1{font-size:22px;margin:0 0 12px}p{color:#5d6b7e}input{padding:10px;border:1px solid #9eacc0;border-radius:6px;width:280px}</style></head><body><main><h1>${platform} 承载测试夹具</h1><p>此页面仅验证跨源页面交互与标签生命周期，不是企业平台。</p><label>暂存输入 <input aria-label="暂存输入"></label></main></body></html>`})
     })
+    // Use the real DSH native tool dispatcher with a live Agent. These calls
+    // are deterministic fixture dispatch, not a model-selected turn or SSO.
+    const agentPeer={signal:new AbortController().signal}
+    const revokeAgentPeer=authority.bind(agentPeer,developer,expiresAt)
+    const agentLease=authority.lease(agentPeer)!
+    const developerItems=await authority.gateway.listProfessionalWork(agentLease.context)
+    const metric=developerItems.status==='available'?developerItems.items.find(item=>item.componentId==='order_metric'):undefined
+    const scope=metric&&professionalScope(metric)
+    if(!scope)throw Error('Missing exact developer handoff')
+    const handle=await scaffold.ctx.agents.create({sessionId:brandString<SessionId>('dataos-professional-fixture'),meta:{cwd:scaffold.workspaceCwd},setup:agentCtx=>scaffold.ctx.agentPresets.mount(agentCtx).then(()=>undefined)})
+    onTestFinished(async()=>{professionalAgentService.releaseAgent(handle.agent);revokeAgentPeer();await handle.dispose()})
+    const dispatch=async(name:string,args:object)=>{
+     const result=await scaffold.ctx.tools.execute({agent:handle.agent,signal:new AbortController().signal,calls:[{type:'tool-call',id:brandString<ToolCallId>(randomUUID()),name,arguments:JSON.stringify(args)}]})
+     return result.results[0]?.result
+    }
+    expect((await dispatch('professional_context_read',{}))?.isError).toBe(true)
+    await professionalAgentService.bindAgent(handle.agent,agentPeer,scope)
+    const contextResult=await dispatch('professional_context_read',{})
+    expect(contextResult?.isError).toBe(false)
+    if(typeof contextResult?.value!=='string')throw Error('Missing native professional read receipt')
+    const receipt=JSON.parse(contextResult.value)
+    expect(receipt).toMatchObject({reference:{...scope,authorized:false},item:{componentId:'order_metric'},authorized:false})
+    expect(receipt.item).not.toHaveProperty('platformTargets')
+    const adviceResult=await dispatch('professional_focus_suggest',{referenceJson:JSON.stringify(receipt.reference),target:'input',obligationId:'order-lag-obligation'})
+    expect(adviceResult?.isError).toBe(false)
     await developerPage.goto(scaffold.authenticatedUrl,{waitUntil:'load'})
     const developerWork=developerPage.getByRole('region',{name:'专业交付工作'})
     await developerWork.getByRole('button',{name:/order_metric/u}).waitFor({timeout:30_000})
@@ -414,13 +447,22 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     await developerReview.getByRole('button',{name:'定位义务：订单到达时效不超过 5 分钟',exact:true}).waitFor()
     if(dir)await developerPage.screenshot({path:join(dir,'01zd0-developer-role-review-1440.png')})
     await developerWork.getByRole('button',{name:'聚焦工作区',exact:true}).click()
-    await developerReview.getByRole('button',{name:'定位义务：订单到达时效不超过 5 分钟',exact:true}).click()
+    const suggested=developerDesk.getByRole('button',{name:'AI 建议：定位契约义务',exact:true})
+    await suggested.waitFor()
+    expect(await developerDesk.getByRole('tab',{name:/研发输入/u}).count()).toBe(0)
+    await suggested.click()
     const formalInput=developerDesk.getByRole('region',{name:'正式研发输入',exact:true})
     await formalInput.getByRole('cell',{name:'order_id',exact:true}).waitFor({timeout:20_000})
     const developerObligation=formalInput.locator('details[data-obligation-id="order-lag-obligation"]')
     await expect.poll(()=>developerObligation.evaluate(el=>el.hasAttribute('open')&&el.ownerDocument.activeElement===el.querySelector('summary'))).toBe(true)
     await formalInput.getByText('fixture:order-lag-check',{exact:true}).waitFor()
     if(dir)await developerPage.screenshot({path:join(dir,'01zi-project-formal-input-1440.png')})
+    if(dir)await developerPage.screenshot({path:join(dir,'01zi1-professional-ai-focus-1440.png')})
+    // Revoke the advisory separately: current assignment and workspace stay intact.
+    revokeAgentPeer()
+    await suggested.waitFor({state:'detached',timeout:20_000})
+    expect((await dispatch('professional_context_read',{}))?.isError).toBe(true)
+    await formalInput.getByRole('cell',{name:'order_id',exact:true}).waitFor()
     await developerDesk.getByRole('tab',{name:/研发输入/u}).locator('[data-dockkit-tab-close]').click()
     await developerDesk.getByRole('button',{name:'打开 DataWorks 测试入口',exact:true}).click()
     const dw=developerDesk.getByRole('region',{name:'DataWorks 测试入口',exact:true})

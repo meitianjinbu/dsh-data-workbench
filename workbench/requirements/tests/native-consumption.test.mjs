@@ -282,6 +282,13 @@ test('component work is visible only to the exact authorized recipient and curre
   assert.equal(item.specificationJson,JSON.stringify({name:'assigned'}));
   assert.equal(item.authorized,false);
   assert.ok(!('recipient' in item));
+  const {projectId,demandId,componentId,agreementHash,subjectHash,ownerRole}=item;
+  const exact={projectId,demandId,componentId,agreementHash,subjectHash,ownerRole};
+  assert.deepEqual(await g.readProfessionalWork(recipient,exact),{status:'available',items:[item],hasMore:false});
+  for(const input of [{...exact,projectId:'p2'},{...exact,demandId:'other-project'},{...exact,componentId:'role-only'},{...exact,subjectHash:'0'.repeat(64)},{...exact,agreementHash:'0'.repeat(64)},{...exact,ownerRole:'BI_OWNER'}])assert.deepEqual(await g.readProfessionalWork(recipient,input),{status:'unavailable'});
+  for(const p of [{...recipient,actorId:'dev-2'},{...recipient,tenantId:'b'},{...recipient,roles:['BUSINESS']},{...recipient,projectIds:['p2']}])assert.deepEqual(await g.readProfessionalWork(p,exact),{status:'unavailable'});
+  await assert.rejects(()=>g.readProfessionalWork(recipient,{...exact,actorId:recipient.actorId}),e=>e.code==='INVALID_INPUT');
+
   for(const p of [{...recipient,actorId:'dev-2'},{...recipient,tenantId:'b'},{...recipient,roles:['BUSINESS']},{...recipient,projectIds:[]}]){
    assert.deepEqual(await g.listProfessionalWork(p),{status:'unavailable'});
   }

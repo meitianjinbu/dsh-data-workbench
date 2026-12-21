@@ -2,7 +2,7 @@
 import {afterEach,it,expect} from 'vitest'
 import {act,cleanup,fireEvent,render,waitFor} from '@testing-library/react'
 import {shareAuthorizedRoster} from '../src/client/shared-session-work.ts'
-import {decodeProfessionalWork} from '../src/professional-work.ts'
+import {decodeProfessionalWork,professionalReference,professionalFocus} from '../src/professional-work.ts'
 import {ProfessionalWork,useProfessionalWork} from '../src/client/ProfessionalWork.tsx'
 import type {ProfessionalWorkItem,ProfessionalWorkFrame} from '../src/types.ts'
 afterEach(cleanup)
@@ -197,13 +197,17 @@ it('locates the current professional role obligation from the spec into the exac
  const obligation={id:'o1',subjectRef:ref('DeliveryComponent',dev.componentId),assertion:'研发时效核查',methodRef:'fixture:lag',expected:5,requiredBefore:'ACCEPTANCE',critical:true,ownerRole:'DATA_DEVELOPER'}
  const other={...obligation,id:'o2',assertion:'BP 独立验收',ownerRole:'DATA_BP'}
  const input={id:'development:'+handoff,tenantId:'t',revision:1,demandId:dev.demandId,agreementRef:ref('Agreement','agreement'),handoffId:handoff,intentRef:ref('BusinessIntent','intent'),semanticRef:ref('SemanticSpecification','sem'),proposalRef:ref('SolutionProposal','proposal'),bindings:[],obligations:[obligation,other],deferredIssueIds:[],evidenceRefs:[],decisionRefs:[],componentId:dev.componentId,componentRevision:1,target:'DATA',specification:{type:'METRIC'},dependencyIds:[]}
- const frame:ProfessionalWorkFrame={status:'available',items:[{...dev,developmentInputJson:JSON.stringify(input)}],hasMore:false}
+ const bound={...dev,developmentInputJson:JSON.stringify(input)}
+ const focus=professionalFocus(bound,professionalReference(bound),'input','o1')!
+ expect(focus).toBeDefined()
+ const frame:ProfessionalWorkFrame={status:'available',items:[{...bound,focusSuggestion:focus}],hasMore:false}
  const ui=render(<ProfessionalWork work={work(frame)}/>)
  fireEvent.click(ui.getByRole('button',{name:/orders/}))
  const review=ui.getByRole('region',{name:'研发核查'})
  expect(review.textContent).toContain('未核验')
  expect(review.querySelector('details')?.open).toBe(false)
- fireEvent.click(ui.getByRole('button',{name:'定位义务：研发时效核查'}))
+ expect(ui.queryByRole('tab',{name:/研发输入/})).toBeNull()
+ fireEvent.click(ui.getByRole('button',{name:'AI 建议：定位契约义务'}))
  const formal=ui.getByRole('region',{name:'正式研发输入'})
  const target=formal.querySelector('details[data-obligation-id="o1"]') as HTMLDetailsElement
  expect(target.open).toBe(true)
@@ -213,6 +217,8 @@ it('locates the current professional role obligation from the spec into the exac
  expect(ui.getAllByRole('tab',{name:/研发输入/})).toHaveLength(1)
  expect(document.activeElement).toBe(target.querySelector('summary'))
  expect(ui.queryByRole('button',{name:/确认通过|执行核查/})).toBeNull()
+ ui.rerender(<ProfessionalWork work={work({status:'available',items:[{...bound,aggregateRevision:bound.aggregateRevision+1,focusSuggestion:focus}],hasMore:false})}/>)
+ expect(ui.queryByRole('button',{name:'AI 建议：定位契约义务'})).toBeNull()
 })
 
 it('switches between exact authorized components without losing the managed browser or floating evidence; closes only the requested desk',()=>{
