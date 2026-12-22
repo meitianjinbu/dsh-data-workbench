@@ -5,6 +5,7 @@ import {decodeProfessionalWork,decodeProfessionalFocus,decodeProfessionalReviewS
 import type {ProfessionalWorkFrame,ProfessionalWorkItem,ProfessionalPlatformTarget} from '../types.ts'
 import {observeAuthorizedWork,type ProfessionalWorkFollower} from './authorized-work-stream.ts'
 import {PlatformPage,type OpenPlatformPage} from './PlatformPage.tsx'
+import type {VerifyPlatformLaunch} from './platform-launch.ts'
 import {ProfessionalDelegation,type SubmitProfessionalReview,type StopProfessionalReview} from './ProfessionalDelegation.tsx'
 import {OperationsReadiness} from './OperationsReadiness.tsx'
 import {DevelopmentInput,type ObligationFocus} from './DevelopmentInput.tsx'
@@ -82,7 +83,7 @@ function Specification({json}:{json:string}){
  return <><h3>组件规格</h3>{fields.length>0&&<dl className={css.professionalFields}>{fields.map(([key,value])=><div key={key}><dt>{fieldLabels[key]??key}</dt><dd>{String(value)}</dd></div>)}</dl>}<details open={!fields.length}><summary>原始规格</summary><JsonTree label="组件规格" data={data} labels={treeLabels}/></details></>
 }
 function HashValue({value}:{value:string}){return <details><summary><code>{value.slice(0,12)}…</code></summary><code>{value}</code></details>}
-function ComponentDesk({item,openPlatform,submitReview,stopReview,onFocus,focused,active,onExit,onRefresh}:{item:ProfessionalWorkItem;openPlatform?:OpenPlatformPage;submitReview?:SubmitProfessionalReview;stopReview?:StopProfessionalReview;onFocus:()=>void;focused:boolean;active:boolean;onExit:()=>void;onRefresh:()=>void}){
+function ComponentDesk({item,openPlatform,verifyPlatform,submitReview,stopReview,onFocus,focused,active,onExit,onRefresh}:{item:ProfessionalWorkItem;openPlatform?:OpenPlatformPage;verifyPlatform?:VerifyPlatformLaunch;submitReview?:SubmitProfessionalReview;stopReview?:StopProfessionalReview;onFocus:()=>void;focused:boolean;active:boolean;onExit:()=>void;onRefresh:()=>void}){
  const operations=item.ownerRole==='DATA_OPS'
  const platforms=canUseProfessionalPlatformRole(item.ownerRole)?item.platformTargets:undefined
  const inputTitle=professionalInputTitle(item.ownerRole)
@@ -123,7 +124,7 @@ function ComponentDesk({item,openPlatform,submitReview,stopReview,onFocus,focuse
  }
  const render=(tab:TabRecord)=>{
   const target=tab.kind==='platform'?platforms?.find(t=>platformKey(item,t)===tab.contentId):undefined
-  if(target)return <PlatformPage target={target} {...(openPlatform?{openPlatform}:{})}/>
+  if(target)return <PlatformPage item={item} target={target} active={active&&findTabPane(snapshot.state,tab.id).activeTabId===tab.id} {...(openPlatform?{openPlatform}:{})} {...(verifyPlatform?{verifyPlatform}:{})}/>
   const kind=validKind(item,tab)
   if(kind==='operate')return <div className={css.professionalPane}><OperationsReadiness item={item} onLocateObligation={locateObligation}/></div>
   if(kind==='spec')return <div className={css.professionalPane}><header><strong>{types[item.componentType]??item.componentType}</strong><Tag tone="neutral">{actions[item.action]??item.action} · {scopes[item.workScope]??item.workScope}</Tag></header>
@@ -171,7 +172,7 @@ function reconcileDesks(state:DeskState,grants:ReadonlyMap<string,DeskGrant>):De
  if(selected===state.selected&&opened.length===state.opened.length&&opened.every((entry,i)=>entry===state.opened[i]))return state
  return {selected,opened}
 }
-export function ProfessionalWork({work,openPlatform,submitReview,stopReview,onImmersiveChange}:{work:ReturnType<typeof useProfessionalWork>;openPlatform?:OpenPlatformPage;submitReview?:SubmitProfessionalReview;stopReview?:StopProfessionalReview;onImmersiveChange?:(active:boolean)=>void}){
+export function ProfessionalWork({work,openPlatform,verifyPlatform,submitReview,stopReview,onImmersiveChange}:{work:ReturnType<typeof useProfessionalWork>;openPlatform?:OpenPlatformPage;verifyPlatform?:VerifyPlatformLaunch;submitReview?:SubmitProfessionalReview;stopReview?:StopProfessionalReview;onImmersiveChange?:(active:boolean)=>void}){
  const [focused,setFocused]=useState(false)
  const [desks,setDesks]=useState<DeskState>({selected:undefined,opened:[]})
  const [query,setQuery]=useState('')
@@ -241,7 +242,7 @@ export function ProfessionalWork({work,openPlatform,submitReview,stopReview,onIm
      {!items.length&&<p>无匹配组件</p>}
     </div>
    </aside>}
-   <div className={css.professionalDeskStack}>{resident.opened.map(d=><div key={d.grant} className={css.professionalDeskSlot} hidden={d.key!==selected}><ComponentDesk item={byKey.get(d.key)!} onFocus={()=>{if(d.key===selected)setFocused(true)}} focused={activeFocus&&d.key===selected} active={d.key===selected} onExit={()=>setFocused(false)} onRefresh={work.refresh} {...(submitReview?{submitReview}:{})} {...(stopReview?{stopReview}:{})} {...(openPlatform?{openPlatform}:{})}/></div>)}
+   <div className={css.professionalDeskStack}>{resident.opened.map(d=><div key={d.grant} className={css.professionalDeskSlot} hidden={d.key!==selected}><ComponentDesk item={byKey.get(d.key)!} onFocus={()=>{if(d.key===selected)setFocused(true)}} focused={activeFocus&&d.key===selected} active={d.key===selected} onExit={()=>setFocused(false)} onRefresh={work.refresh} {...(submitReview?{submitReview}:{})} {...(stopReview?{stopReview}:{})} {...(openPlatform?{openPlatform}:{})} {...(verifyPlatform?{verifyPlatform}:{})}/></div>)}
     {!current&&<div className={css.professionalBlank}><strong>选择待处理组件</strong><p>查看该组件的交付规格、基线和交接证据。</p></div>}
    </div>
   </div>

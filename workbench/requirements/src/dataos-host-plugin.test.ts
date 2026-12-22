@@ -7,6 +7,7 @@ import {createProfessionalPlatformPolicy} from './dataos-platform-policy.ts'
 import type {ProfessionalPlatformGrant} from './dataos-platform-policy.ts'
 import type {HostReviewGateway} from './domain-gateway.ts'
 import type {AnalysisPrincipal} from './analysis.mjs'
+import {nativeDocumentHash} from './native-contracts.mjs'
 
 describe('trusted native Host gateway composition',()=>{
  it('uses only the supplied gateway, rechecks opaque identity, and revokes before close',async()=>{
@@ -227,5 +228,48 @@ describe('checked enterprise platform launch policy',()=>{
   const policy=createProfessionalPlatformPolicy({origins:mutable,source:{read:()=>evil}})
   mutable.DATAWORKS.push('https://evil.test')
   expect(policy(hostInput)).toBeUndefined()
+ })
+})
+
+describe('owned asset catalog Host boundary',()=>{
+ it('requires live domain ownership, returns exact read-only metadata and withholds foreign or revoked records',async()=>{
+  let exposed:DataOSRemoteAuthority|undefined,dispose:(()=>void|Promise<void>)|undefined
+  const ctx=Object.assign({} as Context,{effect(activate:()=>()=>void|Promise<void>){dispose=activate()},provide(name:string,value:DataOSRemoteAuthority){if(name==='dataosAuthority')exposed=value}})
+  const denied=async()=>{throw Error('FORBIDDEN')}
+  const document={kind:'DataProduct',apiVersion:'v1.1.0',id:'renewal',version:'1',domain:'sales',description:{purpose:'Renewal analysis',secret:'no'},outputPorts:[{id:'monthly',name:'Monthly',url:'private-endpoint'}],servers:[{password:'secret'}]}
+  const ref={kind:'DataProduct' as const,domainId:'sales',id:'renewal',version:'1',contentHash:nativeDocumentHash(document)}
+  const publication={status:'PUBLISHED' as const,releaseHash:'a'.repeat(64)}
+  const item={ref,name:'Renewal',publication}
+  const inventory={status:'available' as const,domainId:'sales',items:[item],hasMore:false,authorized:false as const,dataAccessGranted:false as const}
+  const revision={revision:{ref,document,status:'CANDIDATE' as const,authorized:false as const},publication,authorized:false as const,dataAccessGranted:false as const}
+  const list=vi.fn<NonNullable<HostReviewGateway['listOwnedNativeRevisions']>>(async()=>inventory)
+  const read=vi.fn<NonNullable<HostReviewGateway['readOwnedNativeRevision']>>(async()=>revision)
+  const gateway:HostReviewGateway={resolveDemandProductPort:denied,loadDemandState:denied,getDemand:denied,getAgreementBaseline:denied,getComponentState:denied,listConsumptionVerifications:denied,listContractChangeCandidates:denied,getContractChangeCandidate:denied,saveContractChangeCandidate:denied,listAssignedWork:denied,listOwnedNativeRevisions:list,readOwnedNativeRevision:read,close:()=>{}}
+  const authority=installDataOSAuthorityWithGateway(ctx,{createGateway:()=>gateway})
+  if(!exposed||!dispose)throw Error('missing composition')
+  const peer={signal:new AbortController().signal}
+  try{
+   authority.bind(peer,{tenantId:'tenant',actorId:'bp',roles:['DATA_BP'],projectIds:['project'],domainIds:['sales']},Date.now()+60_000)
+   const bp=authority.lease(peer)!
+   expect(await exposed.readOwnedAssets?.(bp.context,{scope:'domains'},bp.signal)).toEqual({status:'unavailable'})
+   expect(await exposed.readOwnedAssets?.(bp.context,{scope:'revision',ref},bp.signal)).toEqual({status:'unavailable'})
+   expect(read).not.toHaveBeenCalled()
+   const revoke=authority.bind(peer,{tenantId:'tenant',actorId:'owner',roles:['DATA_OWNER'],domainIds:['sales','sales']},Date.now()+60_000)
+   const lease=authority.lease(peer)!
+   const base={status:'available',hasMore:false,authorized:false,dataAccessGranted:false}
+   expect(await exposed.readOwnedAssets?.(lease.context,{scope:'domains'},lease.signal)).toEqual({...base,scope:'domains',domains:['sales']})
+   expect(await exposed.readOwnedAssets?.(lease.context,{scope:'inventory',domainId:'sales'},lease.signal)).toEqual({...base,scope:'inventory',domainId:'sales',items:[item]})
+   expect(list).toHaveBeenCalledWith(lease.context,{domainId:'sales',limit:50})
+   expect(await exposed.readOwnedAssets?.(lease.context,{scope:'inventory',domainId:'finance'},lease.signal)).toEqual({status:'unavailable'})
+   expect(list).toHaveBeenCalledTimes(1)
+   list.mockResolvedValueOnce({...inventory,items:[{...item,ref:{...ref,domainId:'finance'}}]})
+   expect(await exposed.readOwnedAssets?.(lease.context,{scope:'inventory',domainId:'sales'},lease.signal)).toEqual({status:'unavailable'})
+   expect(await exposed.readOwnedAssets?.(lease.context,{scope:'revision',ref},lease.signal)).toEqual({...base,scope:'revision',ref,name:'renewal',publication,apiVersion:'v1.1.0',purpose:'Renewal analysis',ports:[{id:'monthly',name:'Monthly',direction:'output'}],schemas:[]})
+   read.mockResolvedValueOnce({...revision,revision:{...revision.revision,document:{...document,description:{purpose:'tampered'}}}})
+   expect(await exposed.readOwnedAssets?.(lease.context,{scope:'revision',ref},lease.signal)).toEqual({status:'unavailable'})
+   read.mockImplementationOnce(async()=>{revoke();return revision})
+   expect(await exposed.readOwnedAssets?.(lease.context,{scope:'revision',ref},lease.signal)).toEqual({status:'unavailable'})
+   expect(await exposed.readOwnedAssets?.(lease.context,{scope:'domains'},lease.signal)).toEqual({status:'unavailable'})
+  }finally{await dispose()}
  })
 })

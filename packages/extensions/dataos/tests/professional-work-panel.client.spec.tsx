@@ -29,7 +29,7 @@ it('uses actual DockKit tools for an authorized component; closes floats and cle
  expect(ui.queryByText('orders')).toBeNull()
  expect(ui.getByText('专业交付权限不可用。')).toBeTruthy()
 })
-it('keeps a distinct managed page per authorized DockKit tab and disposes pages when its grant changes',()=>{
+it('keeps a distinct managed page per authorized DockKit tab and disposes pages when its grant changes',async()=>{
  const platformTargets:NonNullable<ProfessionalWorkItem['platformTargets']>=[{id:'dw',platform:'DATAWORKS',label:'DataWorks 开发',url:'https://dw.test/project'},{id:'flink',platform:'FLINK',label:'Flink 开发',url:'https://flink.test/project'}]
  const frame:ProfessionalWorkFrame={status:'available',items:[{...item,platformTargets}],hasMore:false}
  const closed:string[]=[]
@@ -37,27 +37,29 @@ it('keeps a distinct managed page per authorized DockKit tab and disposes pages 
   const state={target:undefined,address:'empty' as const,loading:false,canGoBack:false,canGoForward:false,error:undefined,sandboxEnabled:undefined}
   return {getSnapshot:()=>state,subscribe:()=>()=>{},mount:id=>{const element=document.createElement('iframe');element.src=url;document.getElementById(id)!.append(element);return()=>element.remove()},reload:()=>{},close:async()=>{closed.push(url)}}
  }
- const ui=render(<ProfessionalWork work={work(frame)} openPlatform={openPlatform}/>)
+ const verifyPlatform=async()=>true
+ const ui=render(<ProfessionalWork work={work(frame)} openPlatform={openPlatform} verifyPlatform={verifyPlatform}/>)
  fireEvent.click(ui.getByRole('button',{name:/orders/}))
  fireEvent.click(ui.getByRole('button',{name:'打开 DataWorks 开发'}))
  const desk=ui.getByRole('region',{name:'组件交付工作区'})
+ await waitFor(()=>expect(desk.querySelector('iframe')).toBeTruthy())
  const dw=desk.querySelector('iframe')
  expect(dw?.src).toBe(platformTargets[0]!.url)
  fireEvent.click(ui.getByRole('button',{name:'打开 DataWorks 开发'}))
  expect(desk.querySelectorAll('iframe')).toHaveLength(1)
  fireEvent.click(ui.getByRole('button',{name:'打开 Flink 开发'}))
- expect(desk.querySelectorAll('iframe')).toHaveLength(2)
+ await waitFor(()=>expect(desk.querySelectorAll('iframe')).toHaveLength(2))
  expect(desk.querySelector('iframe')).toBe(dw)
  // Re-observing the same granted handoff updates its state without remounting
  // professional tools; a changed grant below still disposes them.
  const observed={...item,state:'REHANDED_OFF' as const,aggregateRevision:9,platformTargets:platformTargets.map(target=>({...target}))}
- ui.rerender(<ProfessionalWork work={work({status:'available',items:[observed],hasMore:false})} openPlatform={openPlatform}/>)
+ ui.rerender(<ProfessionalWork work={work({status:'available',items:[observed],hasMore:false})} openPlatform={openPlatform} verifyPlatform={verifyPlatform}/>)
  expect(ui.getByRole('region',{name:'组件交付工作区'})).toBe(desk)
  expect(desk.querySelectorAll('iframe')).toHaveLength(2)
  expect(desk.querySelector('iframe')).toBe(dw)
  expect(ui.getByText(/已有重新交接记录/)).toBeTruthy()
  expect(closed).toEqual([])
- ui.rerender(<ProfessionalWork work={work({status:'available',items:[item],hasMore:false})} openPlatform={openPlatform}/>)
+ ui.rerender(<ProfessionalWork work={work({status:'available',items:[item],hasMore:false})} openPlatform={openPlatform} verifyPlatform={verifyPlatform}/>)
  expect(desk.querySelectorAll('iframe')).toHaveLength(0)
  expect(closed.sort()).toEqual(platformTargets.map(t=>t.url).sort())
  expect(ui.queryByRole('button',{name:'打开 DataWorks 开发'})).toBeNull()
@@ -256,7 +258,7 @@ it('locates the current professional role obligation from the spec into the exac
  expect(ui.queryByRole('button',{name:'AI 建议：定位契约义务'})).toBeNull()
 })
 
-it('switches between exact authorized components without losing the managed browser or floating evidence; closes only the requested desk',()=>{
+it('switches between exact authorized components without losing the managed browser or floating evidence; closes only the requested desk',async()=>{
  const a={...item,componentId:'first',platformTargets:[{id:'dw',platform:'DATAWORKS' as const,label:'DataWorks first',url:'https://dw.test/first'}]}
  const b={...item,componentId:'second',platformTargets:[{id:'dw',platform:'DATAWORKS' as const,label:'DataWorks second',url:'https://dw.test/second'}]}
  const opened:string[]=[],closed:string[]=[]
@@ -266,11 +268,13 @@ it('switches between exact authorized components without losing the managed brow
   return {getSnapshot:()=>state,subscribe:()=>()=>{},mount:id=>{const element=document.createElement('iframe');element.src=url;document.getElementById(id)!.append(element);return()=>element.remove()},reload:()=>{},close:async()=>{closed.push(url)}}
  }
  const available=(items:ProfessionalWorkItem[])=>work({status:'available',items,hasMore:false})
- const ui=render(<ProfessionalWork work={available([a,b])} openPlatform={openPlatform}/>)
+ const verifyPlatform=async()=>true
+ const ui=render(<ProfessionalWork work={available([a,b])} openPlatform={openPlatform} verifyPlatform={verifyPlatform}/>)
  const choose=(id:string)=>fireEvent.click([...ui.getByRole('complementary',{name:'组件工作清单'}).querySelectorAll<HTMLButtonElement>('button[data-work-item]')].find(row=>row.querySelector('strong')?.textContent===id)!)
  choose('first')
  const first=ui.getByRole('region',{name:'组件交付工作区'})
  fireEvent.click(ui.getByRole('button',{name:'打开 DataWorks first'}))
+ await waitFor(()=>expect(first.querySelector('iframe')).toBeTruthy())
  fireEvent.click(ui.getByRole('button',{name:'退出沉浸'}))
  // Explicitly retain a floating evidence tool as well as the page.
  fireEvent.click(ui.getByRole('button',{name:'查看交接证据'}))
@@ -286,6 +290,7 @@ it('switches between exact authorized components without losing the managed brow
  expect(ui.queryByRole('tab',{name:/交接证据/})).toBeNull()
  expect(closed).toEqual([])
  fireEvent.click(ui.getByRole('button',{name:'打开 DataWorks second'}))
+ await waitFor(()=>expect(second.querySelector('iframe')).toBeTruthy())
  fireEvent.click(ui.getByRole('button',{name:'退出沉浸'}))
  choose('first')
  expect(ui.getByRole('region',{name:'组件交付工作区'})).toBe(first)
@@ -297,7 +302,7 @@ it('switches between exact authorized components without losing the managed brow
  expect(second.isConnected).toBe(false)
  expect(closed).toEqual([b.platformTargets[0]!.url])
  expect(ui.getByRole('region',{name:'组件交付工作区'})).toBe(first)
- ui.rerender(<ProfessionalWork work={available([b])} openPlatform={openPlatform}/>)
+ ui.rerender(<ProfessionalWork work={available([b])} openPlatform={openPlatform} verifyPlatform={verifyPlatform}/>)
  expect(first.isConnected).toBe(false)
  expect(closed).toEqual([b.platformTargets[0]!.url,a.platformTargets[0]!.url])
  expect(ui.queryByRole('region',{name:'组件交付工作区'})).toBeNull()
@@ -418,4 +423,39 @@ it('restores a durable unconfirmed result without replaying it and allows an exp
  await waitFor(()=>expect(submitted).toHaveLength(1))
  expect(submitted[0]).toMatchObject({reference,question:'重新核查当前证据'})
  expect(submitted[0]!.requestId).not.toBe('previous-process')
+})
+
+it('does not launch or reload a managed platform page until a fresh exact grant succeeds',async()=>{
+ const granted={...item,platformTargets:[{id:'dw',platform:'DATAWORKS' as const,label:'DataWorks 开发',url:'https://dw.test/project'}]}
+ const frame:ProfessionalWorkFrame={status:'available',items:[granted],hasMore:false}
+ const attempts:Array<{resolve:(value:boolean)=>void;signal:AbortSignal}>=[]
+ const openCalls:string[]=[],closed:string[]=[],reloads:string[]=[]
+ const verifyPlatform=(_item:ProfessionalWorkItem,_target:NonNullable<ProfessionalWorkItem['platformTargets']>[number],signal:AbortSignal)=>new Promise<boolean>(resolve=>attempts.push({resolve,signal}))
+ const openPlatform:import('../src/client/PlatformPage.tsx').OpenPlatformPage=url=>{
+  openCalls.push(url)
+  const state={target:undefined,address:'empty' as const,loading:false,canGoBack:false,canGoForward:false,error:undefined,sandboxEnabled:undefined}
+  return {getSnapshot:()=>state,subscribe:()=>()=>{},mount:()=>()=>{},reload:()=>{reloads.push(url)},close:async()=>{closed.push(url)}}
+ }
+ const ui=render(<ProfessionalWork work={work(frame)} openPlatform={openPlatform} verifyPlatform={verifyPlatform}/>)
+ fireEvent.click(ui.getByRole('button',{name:/orders/}))
+ fireEvent.click(ui.getByRole('button',{name:'打开 DataWorks 开发'}))
+ expect(openCalls).toEqual([])
+ expect(attempts).toHaveLength(1)
+ await act(async()=>attempts[0]!.resolve(false))
+ expect(ui.getByText('平台入口授权已变化或不可用。')).toBeTruthy()
+ expect(openCalls).toEqual([])
+ fireEvent.click(ui.getByRole('button',{name:'重新核对入口'}))
+ await act(async()=>attempts[1]!.resolve(true))
+ expect(openCalls).toEqual(['https://dw.test/project'])
+ fireEvent.click(ui.getByRole('button',{name:'重新加载入口'}))
+ expect(reloads).toEqual([])
+ await act(async()=>attempts[2]!.resolve(false))
+ expect(reloads).toEqual([])
+ expect(closed).toEqual(openCalls)
+ expect(ui.getByText('平台入口授权已变化或不可用。')).toBeTruthy()
+ fireEvent.click(ui.getByRole('button',{name:'重新核对入口'}))
+ ui.rerender(<ProfessionalWork work={work({status:'unavailable'})} openPlatform={openPlatform} verifyPlatform={verifyPlatform}/>)
+ expect(attempts[3]!.signal.aborted).toBe(true)
+ await act(async()=>attempts[3]!.resolve(true))
+ expect(openCalls).toHaveLength(1)
 })

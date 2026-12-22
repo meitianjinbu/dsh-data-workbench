@@ -2,7 +2,8 @@
 import {setTimeout as delay} from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService, type TypertResource } from '@deepseek-ai/dsh-typert-protocol'
-import type { PortFrame, PortRequest, DataOSRemoteAuthority, CandidateRequest, CandidateResult, SaveCandidateRequest, SaveCandidateResult, CandidateRevisionResult, CandidateRecoveryRequest, CandidateRecoveryResult, CandidateListRequest, CandidateListResult, WorkListRequest, WorkListFrame, WorkSelector, BusinessQuestionListRequest, BusinessQuestionFrame, BusinessAnswerRequest, BusinessAnswerResult, ProfessionalWorkRequest, ProfessionalWorkFrame, ProfessionalReviewRequest, ProfessionalReviewStopRequest, ProfessionalReviewResult } from './types.ts'
+import type { PortFrame, PortRequest, DataOSRemoteAuthority, CandidateRequest, CandidateResult, SaveCandidateRequest, SaveCandidateResult, CandidateRevisionResult, CandidateRecoveryRequest, CandidateRecoveryResult, CandidateListRequest, CandidateListResult, WorkListRequest, WorkListFrame, WorkSelector, BusinessQuestionListRequest, BusinessQuestionFrame, BusinessAnswerRequest, BusinessAnswerResult, ProfessionalWorkRequest, ProfessionalWorkFrame, ProfessionalReviewRequest, ProfessionalReviewStopRequest, ProfessionalReviewResult, OwnedAssetQuery, OwnedAssetFrame } from './types.ts'
+import {decodeOwnedAssetQuery} from './owned-assets.ts'
 import {decodeProfessionalReviewRequest,decodeProfessionalReviewStopRequest,decodeProfessionalReviewResult} from './professional-work.ts'
 export type * from './types.ts'
 
@@ -181,6 +182,24 @@ export default class DataOSRemote extends TypertRemoteService {
     yield* observeWorkFrames<WorkListFrame>(lifetime,generation,unavailable,!analysis,()=>analysis
       ?authority.readAnalysis!(lease.context,generation,selector!)
       :authority.listAssignedWork!(lease.context,generation,selector))
+  }
+
+  /** Observe the exact domain-owned metadata within one trusted peer generation.
+   * @param input - Domain grant inventory, exact domain, or immutable revision selector.
+   * @param signal - Caller cancellation.
+   * @returns Bounded display metadata; never a document or data-plane grant.
+   */
+  @Remote({mode:'stream'})
+  async *followOwnedAssets(input:OwnedAssetQuery,signal:AbortSignal):AsyncIterable<OwnedAssetFrame>{
+    const unavailable:OwnedAssetFrame={status:'unavailable'}
+    const peer=this.ctx.invocation?.peer,request=decodeOwnedAssetQuery(input)
+    if(!peer||!request){yield unavailable;return}
+    const authority=this.ctx.dataosAuthority
+    const lease=authority.lease(peer)
+    if(!lease||!authority.readOwnedAssets){yield unavailable;return}
+    const lifetime=AbortSignal.any([signal,peer.signal,this.lifetime.signal])
+    const generation=AbortSignal.any([lifetime,lease.signal])
+    yield* observeWorkFrames<OwnedAssetFrame>(lifetime,generation,unavailable,true,()=>authority.readOwnedAssets!(lease.context,request,generation))
   }
 
   /** Re-observe read-only handoff and platform grants for the exact authorized recipient. */

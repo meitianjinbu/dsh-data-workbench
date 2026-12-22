@@ -1,8 +1,9 @@
 import type { RemoteStream, RemoteStreamItem, RemoteStreamOptions } from '@deepseek-ai/dsh-api-gateway/client'
-import type { WorkListFrame, ProfessionalWorkFrame, BusinessQuestionFrame, DemandScope, PortFrame } from '../types.ts'
+import type { WorkListFrame, ProfessionalWorkFrame, BusinessQuestionFrame, DemandScope, PortFrame, OwnedAssetFrame, OwnedAssetQuery } from '../types.ts'
 import { verifyAssignedWork } from './assigned-work.ts'
 import {decodeProfessionalWork} from '../professional-work.ts'
 import {decodeBusinessQuestions} from '../business-questions.ts'
+import {decodeOwnedAssetFrame} from '../owned-assets.ts'
 
 type WorkStream<F> = AsyncIterable<Pick<RemoteStreamItem<F>, 'value' | 'signal' | 'accept'>> & Pick<RemoteStream<F>, 'dispose'>
 type CreateStream<F> = (options: RemoteStreamOptions<F>) => WorkStream<F>
@@ -94,4 +95,8 @@ export function createAuthorizedPortFollower(create:CreateStream<PortFrame>,open
 
 export function createProfessionalWorkFollower(create:CreateStream<ProfessionalWorkFrame>,open:(signal:AbortSignal)=>AsyncIterable<ProfessionalWorkFrame>):ProfessionalWorkFollower{
  return createAuthorizedFollower(create,open,decodeProfessionalWork,{status:'unavailable'},'DataOS recipient component work')
+}
+
+export function createOwnedAssetFollower(create:CreateStream<OwnedAssetFrame>,open:(signal:AbortSignal)=>AsyncIterable<OwnedAssetFrame>,query:OwnedAssetQuery):AuthorizedFollower<OwnedAssetFrame>{
+ return createAuthorizedFollower(create,open,value=>decodeOwnedAssetFrame(value,query),{status:'unavailable'},'DataOS domain asset metadata')
 }

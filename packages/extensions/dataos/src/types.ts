@@ -86,9 +86,22 @@ export interface ProfessionalReviewState {reference:ProfessionalContextReference
 export type ProfessionalWorkFrame={status:'available';items:ProfessionalWorkItem[];hasMore:boolean;eligibleRoles?:never}|{status:'available';items:[];hasMore:false;eligibleRoles:ProfessionalInboxRole[]}|{status:'unavailable'}
 export interface ProfessionalWorkRequest {scope:'professional'}
 
+/** Domain-owned metadata only; no publication action or data-plane permission. */
+export interface OwnedAssetRef {kind:'DataProduct'|'DataContract';domainId:string;id:string;version:string;contentHash:string}
+export type OwnedAssetPublication={status:'NOT_APPLICABLE'|'NOT_PUBLISHED'}|{status:'PUBLISHED';releaseHash:string}
+export type OwnedAssetQuery={scope:'domains'}|{scope:'inventory';domainId:string}|{scope:'revision';ref:OwnedAssetRef}
+export interface OwnedAssetItem {ref:OwnedAssetRef;name:string;publication:OwnedAssetPublication}
+type OwnedAssetAvailable={status:'available';authorized:false;dataAccessGranted:false;hasMore:boolean}
+export type OwnedAssetFrame={status:'unavailable'}|OwnedAssetAvailable&(
+ {scope:'domains';domains:string[]}
+ |{scope:'inventory';domainId:string;items:OwnedAssetItem[]}
+ |{scope:'revision';ref:OwnedAssetRef;name:string;publication:OwnedAssetPublication;apiVersion:string;purpose?:string;ports:{id:string;name:string;direction:'input'|'output'}[];schemas:{name:string;fields:{name:string;logicalType:string}[];hasMore:boolean}[]}
+)
+
 /** Host composition only; credentials never cross the wire. */
 export interface DataOSRemoteAuthority {
   lease(peer: PeerScope): { context: object; signal: AbortSignal } | undefined
+  readOwnedAssets?(context:object,request:OwnedAssetQuery,signal:AbortSignal):Promise<OwnedAssetFrame>
   listProfessionalWork?(context:object,signal:AbortSignal):Promise<ProfessionalWorkFrame>
   delegateProfessionalReview?(context:object,request:ProfessionalReviewRequest,signal:AbortSignal):Promise<ProfessionalReviewResult>
   stopProfessionalReview?(context:object,request:ProfessionalReviewStopRequest,signal:AbortSignal):Promise<ProfessionalReviewResult>

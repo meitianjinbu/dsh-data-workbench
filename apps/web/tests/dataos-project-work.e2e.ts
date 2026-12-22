@@ -11,6 +11,8 @@ import {expect,it,onTestFinished,vi} from 'vitest'
 import {launchWebScaffold,seedSession,watchConsole} from './scaffold.ts'
 import {expandOwningTurnProcess,newEnglishPage,saveFailureShot} from './support.ts'
 import {createSqliteReviewGateway} from '../../../workbench/requirements/src/sqlite-gateway.mjs'
+import {createSqliteDemandStore} from '../../../workbench/requirements/src/sqlite-commands.mjs'
+import type {OwnedAssetQuery} from '../../../packages/extensions/dataos/src/types.ts'
 import {seedFixtureNativeProducts,authorizeFixtureProductMetadata} from '../../../workbench/requirements/src/fixture-native-products.mjs'
 import {nativeDocumentHash} from '../../../workbench/requirements/src/native-contracts.mjs'
 import {installDataOSAuthority,type ProfessionalFocusReader,type ProfessionalReviewBridge} from '../../../workbench/requirements/src/dataos-host-plugin.ts'
@@ -86,6 +88,15 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  onTestFinished(()=>scaffold.close())
  const path=join(scaffold.harnessHome,'dataos-browser.sqlite')
  seedFixtureNativeProducts(path)
+ // Keep the same published v1 fixture, and register an unpublished v2 and an
+ // inaccessible foreign-domain contract through the native standard registry.
+ const registry=createSqliteDemandStore(path)
+ const unpublishedProduct={apiVersion:'v1.1.0',kind:'DataProduct',id:'fixture-renewal-product',version:'2.0.0',domain:'sales',description:{purpose:'Candidate renewal metadata'},team:{name:'sales-data'},outputPorts:[{id:'monthly',name:'monthly',contractId:'fixture-renewal-contract',version:'1.0.0'}]}
+ const foreignContract={apiVersion:'v3.2.0',kind:'DataContract',id:'fixture-finance-contract',version:'1.0.0',domain:'finance',description:{purpose:'Synthetic foreign domain metadata'},schema:[{name:'finance',properties:[{name:'finance_id',logicalType:'string'}]}]}
+ try{
+  registry.registerNativeRevision(dataOwner,{domainId:'sales',document:unpublishedProduct})
+  registry.registerNativeRevision({...dataOwner,domainIds:['finance']},{domainId:'finance',document:foreignContract})
+ }finally{registry.close()}
  const gateway=createSqliteReviewGateway({path,authenticate:actor=>actor===bp?bp:actor===business?business:null,authorizeProductMetadata:authorizeFixtureProductMetadata,
   // Fixture-only policy callbacks; the Web surface receives persisted evidence, never these grants.
   authorizeBaseline:({principal,subjectHash})=>({actorId:principal.actorId,subjectHash,humanConfirmed:true,specificationValidated:true,sourcesCurrent:true,referencesResolved:true,authorizationId:'web-baseline-fixture'}),
@@ -188,6 +199,17 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
  const assignedLeases=()=>new Set(assignedReads.mock.calls.filter(([context,selector])=>selector===undefined&&authority.principalForContext(context)?.actorId===bp.actorId).map(([context])=>context))
  const recipientLeases=()=>new Set(professionalReads.mock.calls.filter(([context])=>authority.principalForContext(context)?.actorId===professional.actorId).map(([context])=>context))
  type GatewayPeer=Parameters<typeof scaffold.ctx.typertGateway.stream>[0]['peer']
+ // Exercise the same real Remote on an admitted peer for out-of-scope requests,
+ // rather than fabricating an identity or making the UI offer forbidden choices.
+ async function firstOwnedAssetFrame(peer:GatewayPeer,request:OwnedAssetQuery){
+  const controller=new AbortController()
+  const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(5000)])
+  try{
+   const stream=await scaffold.ctx.typertGateway.stream({namespace:'dataos',method:'followOwnedAssets',args:{request},peer,signal})
+   for await(const frame of stream)return frame
+   throw Error('Owned asset Remote returned no frame')
+  }finally{controller.abort()}
+ }
  let pagePeer:GatewayPeer|undefined
  let muxPeer:GatewayPeer|undefined
  // The isolated E2E deployment owns this random, HttpOnly browser-context
@@ -274,6 +296,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await deniedPage.getByRole('main',{name:'DataOS 我的工作'}).waitFor({timeout:30_000})
    expect(await deniedPage.getByRole('navigation',{name:'Global panels'}).count()).toBe(0)
    expect(await deniedPage.getByRole('navigation',{name:'DataOS 工作台'}).getByRole('button',{name:'项目交付'}).count()).toBe(0)
+   expect(await deniedPage.getByRole('button',{name:'领域资产',exact:true}).count()).toBe(0)
    await deniedLauncher.click()
    const deniedWork=deniedPage.getByRole('region',{name:'项目工作空间'})
    await deniedWork.waitFor()
@@ -309,6 +332,9 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
    await capture('01-my-work-1440')
    const projectNav=page.getByRole('navigation',{name:'DataOS 工作台'}).getByRole('button',{name:'项目交付',exact:true})
    await projectNav.waitFor({timeout:30_000})
+   expect(await page.getByRole('button',{name:'领域资产',exact:true}).count()).toBe(0)
+   if(!muxPeer)throw Error('Missing admitted BP fixture peer')
+   expect(await firstOwnedAssetFrame(muxPeer,{scope:'domains'})).toEqual({status:'unavailable'})
    expect(assignedLeases().size).toBe(1)
    await projectNav.click({timeout:30_000})
    await page.getByRole('heading',{name:'项目目录',exact:true}).waitFor()
@@ -354,6 +380,7 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
     await recipientPage.locator('[data-dataos-shell="navigation"]').getByText('BI 负责人',{exact:true}).waitFor()
     expect(recipientLeases().size).toBe(1)
     expect(await recipientPage.getByRole('button',{name:'项目交付',exact:true}).count()).toBe(0)
+    expect(await recipientPage.getByRole('button',{name:'领域资产',exact:true}).count()).toBe(0)
     expect(await recipientWork.getByRole('region',{name:'组件交付工作区'}).count()).toBe(0)
     const beforeAssignment=process.env.DATAOS_WEB_EVIDENCE_DIR
     if(beforeAssignment)await recipientPage.screenshot({path:join(beforeAssignment,'01z0-recipient-empty-1440.png')})
@@ -375,22 +402,28 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
      await ownerPage.locator('[data-dataos-shell="navigation"]').getByText('数据负责人',{exact:true}).waitFor()
      expect(await ownerPage.getByRole('button',{name:'项目交付',exact:true}).count()).toBe(0)
      expect(await ownerWork.getByRole('region',{name:'组件交付工作区'}).count()).toBe(0)
-     // The same native peer proves separate domain-owned metadata access
-     // through the Host gateway; these results are not a Client asset UI.
+     // Check the native registry independently, then read the same exact
+     // versions through the real authenticated browser and Remote.
      const ownerPeer=ownerBindings.keys().next().value
      const ownerLease=ownerPeer&&authority.lease(ownerPeer)
      if(!ownerLease)throw Error('Missing authenticated Data Owner peer lease')
      const inventory=await authority.gateway.listOwnedNativeRevisions(ownerLease.context,{domainId:'sales'})
      expect(inventory).toMatchObject({status:'available',domainId:'sales',hasMore:false,authorized:false,dataAccessGranted:false})
-     expect(inventory.items).toHaveLength(2)
-     const productItem=inventory.items.find(row=>row.ref.kind==='DataProduct')
+     expect(inventory.items).toHaveLength(3)
+     const productItem=inventory.items.find(row=>row.ref.kind==='DataProduct'&&row.ref.version==='1.0.0')
+     const candidateItem=inventory.items.find(row=>row.ref.kind==='DataProduct'&&row.ref.version==='2.0.0')
      const contractItem=inventory.items.find(row=>row.ref.kind==='DataContract')
-     if(!productItem||!contractItem)throw Error('Missing domain-owned native revisions')
+     if(!productItem||!candidateItem||!contractItem)throw Error('Missing domain-owned native revisions')
      expect(productItem).toMatchObject({ref:{id:'fixture-renewal-product'},publication:{status:'PUBLISHED'}})
+     expect(candidateItem).toMatchObject({ref:{id:'fixture-renewal-product',contentHash:nativeDocumentHash(unpublishedProduct)},publication:{status:'NOT_PUBLISHED'}})
      expect(contractItem).toMatchObject({ref:{id:'fixture-renewal-contract'},publication:{status:'NOT_APPLICABLE'}})
      expect(await authority.gateway.readOwnedNativeRevision(ownerLease.context,productItem.ref)).toMatchObject({revision:{ref:productItem.ref},publication:productItem.publication,authorized:false,dataAccessGranted:false})
      expect(await authority.gateway.readOwnedNativeRevision(ownerLease.context,contractItem.ref)).toMatchObject({revision:{ref:contractItem.ref},publication:contractItem.publication,authorized:false,dataAccessGranted:false})
-     await expect(authority.gateway.listOwnedNativeRevisions(ownerLease.context,{domainId:'foreign-domain'})).rejects.toMatchObject({code:'FORBIDDEN'})
+     await expect(authority.gateway.listOwnedNativeRevisions(ownerLease.context,{domainId:'finance'})).rejects.toMatchObject({code:'FORBIDDEN'})
+     if(!ownerPeer)throw Error('Missing authenticated owner peer')
+     expect(await firstOwnedAssetFrame(ownerPeer,{scope:'inventory',domainId:'finance'})).toEqual({status:'unavailable'})
+     expect(await firstOwnedAssetFrame(ownerPeer,{scope:'revision',ref:{kind:'DataContract',domainId:'finance',id:foreignContract.id,version:foreignContract.version,contentHash:nativeDocumentHash(foreignContract)}})).toEqual({status:'unavailable'})
+     expect(await firstOwnedAssetFrame(ownerPeer,{scope:'revision',ref:{...productItem.ref,contentHash:nativeDocumentHash(unpublishedProduct)}})).toEqual({status:'unavailable'})
      if(beforeAssignment)await ownerPage.screenshot({path:join(beforeAssignment,'01zq-owner-empty-1440.png')})
      await gateway.handoffComponent(bp,{...orderCommand('handoff-owner'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash,componentId:'order_access_dataset'})
      verification=await gateway.recordConsumptionVerification(bp,{...orderCommand('verify'),expectedRevision:orderRevision++,agreementHash:baseline.contentHash})
@@ -422,10 +455,56 @@ it('loads real DataOS Web package, resumes assigned work, opens contract, restor
      await ownerDesk.getByRole('button',{name:'查看交接证据',exact:true}).click()
      await ownerDesk.getByText('交接依据',{exact:true}).waitFor()
      await ownerDesk.getByText('已核对接收人、当前项目成员资格与角色。本记录是交接依据，不是独立验收结论或执行授权。',{exact:true}).waitFor()
+     // Domain assets are long-lived ownership metadata, not the project-side
+     // artifact desk. Navigate to the catalog even while the assigned deliverable exists.
+     const assetNav=ownerPage.getByRole('navigation',{name:'DataOS 工作台'}).getByRole('button',{name:'领域资产',exact:true})
+     await assetNav.waitFor({timeout:20_000})
+     await assetNav.click()
+     const assets=ownerPage.getByRole('main',{name:'DataOS 领域资产'})
+     await assets.getByText('资产元数据可见，不代表数据访问、发布或执行授权。',{exact:true}).waitFor()
+     const domainSelect=assets.getByRole('combobox',{name:'领域'})
+     await expect.poll(()=>domainSelect.inputValue()).toBe('sales')
+     expect(await domainSelect.locator('option').allTextContents()).toEqual(['sales'])
+     const assetVersions=assets.getByRole('region',{name:'资产版本'})
+     const productVersion=assetVersions.getByRole('button',{name:'fixture-renewal-product · 1.0.0',exact:true})
+     const candidateVersion=assetVersions.getByRole('button',{name:'fixture-renewal-product · 2.0.0',exact:true})
+     const contractVersion=assetVersions.getByRole('button',{name:'fixture-renewal-contract · 1.0.0',exact:true})
+     await productVersion.waitFor({timeout:20_000})
+     await candidateVersion.waitFor()
+     await contractVersion.waitFor()
+     expect(await assetVersions.getByRole('button',{name:/fixture-finance-contract/u}).count()).toBe(0)
+     if(beforeAssignment)await ownerPage.screenshot({path:join(beforeAssignment,'01zu-owner-domain-inventory-1440.png')})
+     await productVersion.click()
+     const assetDetail=assets.getByRole('region',{name:'资产版本详情'})
+     await assetDetail.getByText('已发布',{exact:true}).waitFor()
+     await assetDetail.getByRole('heading',{name:'输出端口',exact:true}).waitFor()
+     await assetDetail.getByText('monthly',{exact:true}).waitFor()
+     if(beforeAssignment)await ownerPage.screenshot({path:join(beforeAssignment,'01zv-owner-published-product-1440.png')})
+     await candidateVersion.click()
+     await assetDetail.getByText('未发布',{exact:true}).waitFor()
+     expect(await assetDetail.getByText('已发布',{exact:true}).count()).toBe(0)
+     expect(await assetDetail.getByText('发布证据',{exact:true}).count()).toBe(0)
+     if(beforeAssignment)await ownerPage.screenshot({path:join(beforeAssignment,'01zw-owner-registered-product-1440.png')})
+     await contractVersion.click()
+     await assetDetail.getByText('契约文档',{exact:true}).waitFor()
+     await assetDetail.getByRole('heading',{name:'契约结构',exact:true}).waitFor()
+     await assetDetail.getByText('account_id',{exact:true}).waitFor()
+     expect(await assetDetail.getByText('string',{exact:true}).count()).toBeGreaterThan(0)
+     expect(await assetDetail.getByText('SELECT COUNT(*) FROM duplicates',{exact:true}).count()).toBe(0)
+     expect(await assets.getByRole('button',{name:/发布|执行|授权数据|访问数据|查询数据|打开 DataWorks|打开 Flink/u}).count()).toBe(0)
+     expect(await ownerPage.locator('[data-conversation-scroll]:visible').count()).toBe(0)
+     if(beforeAssignment)await ownerPage.screenshot({path:join(beforeAssignment,'01zx-owner-contract-structure-1440.png')})
+     // Withdraw the same peer on the live detail, not after leaving or reloading.
      ownerRevoked=true
      for(const dispose of ownerBindings.values())dispose()
      ownerBindings.clear()
      await expect(authority.gateway.readOwnedNativeRevision(ownerLease.context,productItem.ref)).rejects.toMatchObject({code:'UNAUTHENTICATED'})
+     await assets.getByRole('status').filter({hasText:'领域资产权限不可用。'}).waitFor({timeout:20_000})
+     await assetNav.waitFor({state:'detached',timeout:20_000})
+     expect(await assetDetail.count()).toBe(0)
+     expect(await assets.getByText(/fixture-renewal-(product|contract)|account_id/u).count()).toBe(0)
+     if(beforeAssignment)await ownerPage.screenshot({path:join(beforeAssignment,'01zy-owner-domain-withdrawn-1440.png')})
+     await ownerPage.getByRole('navigation',{name:'DataOS 工作台'}).getByRole('button',{name:'我的工作',exact:true}).click()
      await ownerWork.getByText('专业交付权限不可用。',{exact:true}).waitFor({timeout:20_000})
      expect(await ownerDesk.count()).toBe(0)
      expect(await ownerWork.getByText('order_access_dataset',{exact:true}).count()).toBe(0)

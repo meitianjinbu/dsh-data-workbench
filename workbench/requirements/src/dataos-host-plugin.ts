@@ -7,6 +7,7 @@ import { createDataOSAuthority, type DataOSAuthority } from './dataos-authority.
 import { validatePortCandidate } from './dataos-candidate.ts'
 import { nativeDocumentHash } from './native-contracts.mjs'
 import { readAnalysisFrame, type ExecutionReader } from './dataos-analysis-reader.ts'
+import {readOwnedAssetFrame} from './dataos-owned-assets.ts'
 import { readPortFrame, readPortBaselineFrame } from './dataos-port-reader.ts'
 import DataOSRemote from './dataos-remote.ts'
 import {decodeProfessionalWork,decodeProfessionalPlatformTargets,canUseProfessionalPlatformRole,decodeProfessionalFocus,decodeProfessionalReviewState,decodeProfessionalReviewRequest,decodeProfessionalReviewStopRequest,decodeProfessionalReviewResult} from '../../../packages/extensions/dataos/src/professional-work.ts'
@@ -82,6 +83,7 @@ export function installDataOSAuthorityWithGateway<G extends HostReviewGateway>(c
   ctx.provide('dataosHostAuthority', authority)
   ctx.provide('dataosAuthority', {
     lease: peer => authority.lease(peer),
+    readOwnedAssets:(context,request,signal)=>readOwnedAssetFrame(authority,context,request,signal),
     readAnalysis:(context,signal,selector)=>readAnalysisFrame(gateway,context,selector,signal,composition.executionReader),
     listBusinessQuestions:async(context,signal):Promise<BusinessQuestionFrame>=>{
       const unavailable:BusinessQuestionFrame={status:'unavailable'}

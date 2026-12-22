@@ -14,7 +14,8 @@
     "src/governance-reference.ts",
     "src/business-questions.ts",
     "src/professional-work.ts",
-    "src/professional-input.ts"
+    "src/professional-input.ts",
+    "src/owned-assets.ts"
   ],
   "references": [
     {
